@@ -6,11 +6,11 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/ExecSam/cryptimus/releases/download/v0.24.1/oryxis-windows-x86_64.zip",
-            "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+            "hash": "ce34188204eb2cb6b3bb5a7b9870cc7b8c6ffaeb32c8030d640100431b3319eb"
         },
         "arm64": {
             "url": "https://github.com/ExecSam/cryptimus/releases/download/v0.24.1/oryxis-windows-aarch64.zip",
-            "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+            "hash": "dbdbd89610da0d962c98492f9e6ee527e19fe7793ba002a7ad021d7268f0a02e"
         }
     },
     "bin": "oryxis.exe",
