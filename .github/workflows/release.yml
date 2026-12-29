@@ -4,9 +4,11 @@ on:
   push:
     tags:
       - 'v*'
-  # Manual trigger for testing the build/package steps (e.g. the macOS
-  # .dmg) without cutting a release. The publishing jobs below are gated
-  # on a tag ref, so a manual run only produces downloadable artifacts.
+    # A trial: the build/package steps without cutting a release. The
+    # publishing jobs below are gated on a tag ref, so it only produces
+    # downloadable artifacts, like a manual run.
+    branches:
+      - 'trial/**'
   workflow_dispatch:
 
 permissions:

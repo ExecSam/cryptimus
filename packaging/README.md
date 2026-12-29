@@ -22,8 +22,8 @@ through.
 
 1. Set the version in `crates/oryxis-app/Cargo.toml` and write
    `.github/release-notes.md`.
-2. Run the Release workflow by hand on the branch. It builds and tries
-   everything and publishes nothing.
+2. Push to a branch named `trial/<anything>`. That builds and tries everything
+   and publishes nothing. Delete the branch afterwards.
 3. Push the tag `v<version>`. That publishes.
 
 Releases are Windows only until the repository variable
