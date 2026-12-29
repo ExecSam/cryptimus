@@ -1,6 +1,6 @@
 # Tries what release.yml packaged, on the runner: each installer and the
 # portable zip lays down its files, the program starts and stays up, the MCP
-# server answers, and the uninstaller leaves nothing behind.
+# server runs, and the uninstaller leaves nothing behind.
 $ErrorActionPreference = 'Stop'
 
 # Never the real profile.
@@ -14,9 +14,9 @@ function Test-Program([string]$dir) {
     $pins = & "$dir\oryxis.exe" --font-pins | Out-String | ConvertFrom-Json
     if (-not $pins) { throw 'oryxis.exe --font-pins printed nothing' }
 
-    $hello = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'
-    $answer = $hello | & "$dir\oryxis-mcp.exe" 2>&1 | Out-String
-    Write-Host "mcp: $($answer.Trim())"
+    # There is no open vault here, so it says that and exits with an error.
+    $answer = '' | & "$dir\oryxis-mcp.exe" 2>&1 | Out-String
+    if ($answer -notmatch 'No vault could be served') { throw "oryxis-mcp.exe said: $answer" }
 
     $app = Start-Process "$dir\oryxis.exe" -PassThru
     if ($app.WaitForExit(15000)) { throw "oryxis.exe ended by itself with exit code $($app.ExitCode)" }
@@ -44,3 +44,7 @@ Write-Host '== portable zip'
 $dir = Join-Path $env:RUNNER_TEMP 'portable'
 Expand-Archive oryxis-windows-x86_64.zip $dir -Force
 Test-Program $dir
+
+Write-Host 'All packages work.'
+# Not the exit code oryxis-mcp.exe left behind.
+exit 0
