@@ -104,7 +104,7 @@ jobs:
         run: |
           mkdir -p dist
           cp oryxis-stripped dist/oryxis
-          cp README.md resources/logo_64.png resources/oryxis.desktop dist/
+          cp README.md LICENSE NOTICE resources/logo_64.png resources/oryxis.desktop dist/
           cd dist && tar czf ../oryxis-nightly-linux-x86_64.tar.gz *
           # Bare binary asset for in-app self-update (no installer for nightly).
           cd .. && cp oryxis-stripped oryxis-nightly-linux-x86_64.bin
@@ -174,7 +174,7 @@ jobs:
         run: |
           mkdir -p dist
           cp oryxis-stripped dist/oryxis
-          cp README.md resources/logo_64.png resources/oryxis.desktop dist/
+          cp README.md LICENSE NOTICE resources/logo_64.png resources/oryxis.desktop dist/
           cd dist && tar czf ../oryxis-nightly-linux-aarch64.tar.gz *
           cd .. && cp oryxis-stripped oryxis-nightly-linux-aarch64.bin
       # The .deb the apt repository's `nightly` suite serves (publish-apt.yml),
@@ -246,7 +246,7 @@ jobs:
         run: |
           mkdir -p dist
           cp target/${{ matrix.target }}/release/oryxis dist/
-          cp README.md resources/logo_64.png dist/
+          cp README.md LICENSE NOTICE resources/logo_64.png dist/
           # Gatekeeper steps, including what the bare .bin below is for.
           cp resources/INSTALL-macOS.md dist/
           cd dist && tar czf ../oryxis-nightly-macos-${{ matrix.arch }}.tar.gz *
@@ -269,6 +269,7 @@ jobs:
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
           cp target/${{ matrix.target }}/release/oryxis "$APP/Contents/MacOS/oryxis"
           cp resources/Oryxis.icns "$APP/Contents/Resources/Oryxis.icns"
+          cp LICENSE NOTICE "$APP/Contents/Resources/"
           sed "s/__VERSION__/${VERSION}/g" resources/Info.plist > "$APP/Contents/Info.plist"
           # Ad-hoc only, never the Developer ID path the release job
           # takes: notarization is a round trip to Apple per submission,
@@ -321,7 +322,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist
           Copy-Item target\release-with-split-debuginfo-packed\oryxis.exe dist\
-          Copy-Item README.md dist\
+          Copy-Item README.md, LICENSE, NOTICE dist\
           Copy-Item resources\logo_64.png dist\
           Compress-Archive -Path dist\* -DestinationPath oryxis-nightly-windows-x86_64.zip
           New-Item -ItemType Directory -Force -Path pdb
@@ -358,7 +359,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist
           Copy-Item target\aarch64-pc-windows-msvc\release\oryxis.exe dist\
-          Copy-Item README.md dist\
+          Copy-Item README.md, LICENSE, NOTICE dist\
           Copy-Item resources\logo_64.png dist\
           Compress-Archive -Path dist\* -DestinationPath oryxis-nightly-windows-aarch64.zip
           # Bare exe asset for in-app self-update (no installer for nightly).
@@ -458,6 +459,8 @@ jobs:
         run: |
           set -euo pipefail
           MACOS_NOTES=$(cat macos-notes.md 2>/dev/null || true)
+          # The bare binaries have no room for their terms: beside them.
+          cp LICENSE NOTICE dist/
           # Drop any previous nightly release and its tag (suppress 404
           # so the very first run still succeeds). `--cleanup-tag`
           # nukes the rolling tag so the next `gh release create` can

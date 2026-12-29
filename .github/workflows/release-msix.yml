@@ -206,6 +206,7 @@ jobs:
             $layout = "layout\$arch"
             New-Item -ItemType Directory -Force -Path $layout | Out-Null
             Copy-Item "exe\$arch\oryxis.exe" $layout -Force
+            Copy-Item LICENSE, NOTICE $layout -Force
             Copy-Item resources\msix\Assets $layout -Recurse -Force
             $manifest = $template.
               Replace('@IDENTITY_NAME@', $env:MSIX_IDENTITY).

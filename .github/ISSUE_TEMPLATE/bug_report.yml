@@ -37,7 +37,7 @@ body:
         - Windows installer (per-user)
         - winget
         - Scoop
-        - AUR (oryxis-bin)
+        - AUR (cryptimus-bin)
         - .deb package
         - AppImage
         - Tarball

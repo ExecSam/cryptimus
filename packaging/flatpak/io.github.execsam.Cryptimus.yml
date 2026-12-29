@@ -1,0 +1,41 @@
+id: io.github.execsam.Cryptimus
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: oryxis
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # The vaults: without it the sandbox drops them when the app closes.
+  - --persist=.oryxis
+
+modules:
+  - name: cryptimus
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/cryptimus/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      - cargo build --release --offline --locked -p oryxis-app
+      - install -Dm755 target/release/oryxis /app/bin/oryxis
+      - install -Dm644 LICENSE NOTICE -t /app/share/licenses/io.github.execsam.Cryptimus/
+      - install -Dm644 resources/io.github.execsam.Cryptimus.desktop /app/share/applications/io.github.execsam.Cryptimus.desktop
+      - install -Dm644 resources/io.github.execsam.Cryptimus.metainfo.xml /app/share/metainfo/io.github.execsam.Cryptimus.metainfo.xml
+      - install -Dm644 resources/logo_64.png /app/share/icons/hicolor/64x64/apps/io.github.execsam.Cryptimus.png
+      - install -Dm644 resources/logo_128.png /app/share/icons/hicolor/128x128/apps/io.github.execsam.Cryptimus.png
+      - install -Dm644 resources/logo_256.png /app/share/icons/hicolor/256x256/apps/io.github.execsam.Cryptimus.png
+    sources:
+      # The release this package is. Flathub also wants its commit pinned:
+      # add `commit:` once the tag exists (packaging/README.md).
+      - type: git
+        url: https://github.com/ExecSam/cryptimus.git
+        tag: v0.24.1
+      - cargo-sources.json

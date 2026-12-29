@@ -1,0 +1,35 @@
+{
+    "version": "0.24.1",
+    "description": "Modern SSH client built in Rust, with an encrypted vault",
+    "homepage": "https://github.com/ExecSam/cryptimus",
+    "license": "AGPL-3.0-or-later",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/ExecSam/cryptimus/releases/download/v0.24.1/oryxis-windows-x86_64.zip",
+            "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "arm64": {
+            "url": "https://github.com/ExecSam/cryptimus/releases/download/v0.24.1/oryxis-windows-aarch64.zip",
+            "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+    },
+    "bin": "oryxis.exe",
+    "shortcuts": [
+        [
+            "oryxis.exe",
+            "Cryptimus"
+        ]
+    ],
+    "persist": "data",
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/ExecSam/cryptimus/releases/download/v$version/oryxis-windows-x86_64.zip"
+            },
+            "arm64": {
+                "url": "https://github.com/ExecSam/cryptimus/releases/download/v$version/oryxis-windows-aarch64.zip"
+            }
+        }
+    }
+}

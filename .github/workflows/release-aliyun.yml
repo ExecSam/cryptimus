@@ -219,7 +219,10 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           make_latest: false
-          files: aliyun.json
+          files: |
+            aliyun.json
+            LICENSE
+            NOTICE
 
       # The catalog file the app actually reads. Pushed over the deploy
       # key rather than the workflow token because the main ruleset (PR

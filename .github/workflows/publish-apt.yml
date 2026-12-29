@@ -45,6 +45,8 @@ on:
 
 jobs:
   apt:
+    # The bucket and its keys are Oryxis's: this fork has no apt repository.
+    if: github.repository == 'wilsonglasser/oryxis'
     runs-on: ubuntu-latest
     # One writer per suite, and the two suites never share a group: a
     # group holds ONE pending run, so a queued release would be cancelled

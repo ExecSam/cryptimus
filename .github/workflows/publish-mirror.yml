@@ -50,6 +50,8 @@ on:
 
 jobs:
   publish:
+    # The bucket and its keys are Oryxis's: this fork has no mirror.
+    if: github.repository == 'wilsonglasser/oryxis'
     runs-on: ubuntu-latest
     env:
       BUCKET: oryxis-dl

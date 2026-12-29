@@ -1,8 +1,8 @@
 [Desktop Entry]
-Name=Oryxis
+Name=Cryptimus
 Comment=Modern SSH client built in Rust
 Exec=oryxis %u
-Icon=app.oryxis.Oryxis
+Icon=io.github.execsam.Cryptimus
 Terminal=false
 Type=Application
 Categories=Network;RemoteAccess;

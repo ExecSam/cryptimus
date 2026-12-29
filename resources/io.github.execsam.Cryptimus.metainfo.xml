@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 Wilson Glasser and the Cryptimus authors -->
+<component type="desktop-application">
+  <id>io.github.execsam.Cryptimus</id>
+
+  <name>Cryptimus</name>
+  <summary>Rust-native SSH client</summary>
+
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+
+  <developer id="io.github.execsam">
+    <name>ExecSam</name>
+  </developer>
+
+  <description>
+    <p>
+      Cryptimus is a modern, Rust-native SSH client with a focus on privacy and
+      speed, based on Oryxis. It keeps your connections in a local encrypted
+      vault, syncs them directly between your devices over a peer-to-peer link,
+      and embeds a full terminal.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Encrypted local vault (Argon2id + ChaCha20Poly1305) for hosts, keys and identities</li>
+      <li>Peer-to-peer device sync over QUIC, with no mandatory cloud</li>
+      <li>Embedded terminal with split panes and session groups</li>
+      <li>Jump hosts, SOCKS/HTTP/command proxies and SFTP</li>
+      <li>Standalone port forwarding (local, remote and dynamic)</li>
+      <li>Per-session AI chat with command execution</li>
+      <li>Kubernetes and cloud integrations</li>
+      <li>17 interface languages, with right-to-left support</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.execsam.Cryptimus.desktop</launchable>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Hosts</caption>
+      <image>https://raw.githubusercontent.com/ExecSam/cryptimus/main/docs/assets/readme/hosts.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Terminal</caption>
+      <image>https://raw.githubusercontent.com/ExecSam/cryptimus/main/docs/assets/readme/terminal.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>SFTP</caption>
+      <image>https://raw.githubusercontent.com/ExecSam/cryptimus/main/docs/assets/readme/sftp.png</image>
+    </screenshot>
+  </screenshots>
+
+  <url type="homepage">https://github.com/ExecSam/cryptimus</url>
+  <url type="bugtracker">https://github.com/ExecSam/cryptimus/issues</url>
+  <url type="vcs-browser">https://github.com/ExecSam/cryptimus</url>
+
+  <categories>
+    <category>Network</category>
+    <category>RemoteAccess</category>
+  </categories>
+
+  <keywords>
+    <keyword>ssh</keyword>
+    <keyword>terminal</keyword>
+    <keyword>sftp</keyword>
+    <keyword>remote</keyword>
+  </keywords>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <!-- The date of the tag. -->
+    <release version="0.24.1" date="2026-12-29">
+      <description>
+        <p>
+          The first Cryptimus release: a new interface, export and import
+          item by item, an app lock, and vaults encrypted as a whole.
+        </p>
+      </description>
+    </release>
+  </releases>
+</component>
