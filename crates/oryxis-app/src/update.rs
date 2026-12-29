@@ -1148,6 +1148,18 @@ pub fn extract_portable_exe(archive: &std::path::Path) -> Result<PathBuf, String
     Ok(exe)
 }
 
+/// Put the MCP server that came with `exe` ([`extract_portable_exe`]) beside
+/// the running app, so the two stay from one build. Nothing runs that copy
+/// (AI clients start the one under `.oryxis/bin`), so it is not held open.
+pub fn replace_portable_mcp(exe: &std::path::Path) {
+    let name = "oryxis-mcp.exe";
+    let done = std::env::current_exe()
+        .and_then(|current| std::fs::copy(exe.with_file_name(name), current.with_file_name(name)));
+    if let Err(e) = done {
+        tracing::warn!("the MCP server beside the app was not updated: {e}");
+    }
+}
+
 /// Windows in-place self-replace (nightly and portable-zip updates) via
 /// a detached helper (`update_helper`). The running process can't
 /// replace its own `.exe`, so we stage the new binary and start a copy

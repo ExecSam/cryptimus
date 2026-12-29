@@ -67,8 +67,10 @@ impl Default for SyncConfig {
 /// actually syncing through it, as if the user had configured it by
 /// hand; it must never flow into `SyncConfig::default()` again.
 pub fn legacy_hosted_signaling() -> (Option<String>, Option<String>) {
+    // CI passes a secret that does not exist as an empty string.
+    let set = |v: &&str| !v.is_empty();
     (
-        option_env!("ORYXIS_SIGNALING_URL").map(str::to_string),
-        option_env!("ORYXIS_SIGNALING_TOKEN").map(str::to_string),
+        option_env!("ORYXIS_SIGNALING_URL").filter(set).map(str::to_string),
+        option_env!("ORYXIS_SIGNALING_TOKEN").filter(set).map(str::to_string),
     )
 }

@@ -399,7 +399,11 @@ impl Oryxis {
         let apply = match artifact {
             UpdateArtifact::Binary => crate::update::apply_binary_update(&path),
             UpdateArtifact::PortableArchive => crate::update::extract_portable_exe(&path)
-                .and_then(|exe| crate::update::apply_binary_update(&exe)),
+                .and_then(|exe| {
+                    crate::update::apply_binary_update(&exe)?;
+                    crate::update::replace_portable_mcp(&exe);
+                    Ok(())
+                }),
             UpdateArtifact::AppImage => crate::update::apply_appimage_update(&path),
             UpdateArtifact::Installer => crate::update::launch_installer(&path),
             // Never downloaded (see `UpdateStartDownload`), so never applied.

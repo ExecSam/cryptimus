@@ -125,8 +125,11 @@ What it does **not** protect:
 
 ## Binaries
 
-There are no ready-made downloads of Cryptimus yet: build it from this
-repository. The plugins it downloads are published and signed by
+The Windows downloads on the
+[releases page](https://github.com/ExecSam/cryptimus/releases) are built from
+this repository by GitHub Actions. They carry no Windows code-signing
+certificate; the app checks its updates against its own key instead. There are
+no macOS or Linux downloads yet. The plugins it downloads are published and signed by
 [Oryxis](https://github.com/wilsonglasser/oryxis).
 
 ## Out of scope

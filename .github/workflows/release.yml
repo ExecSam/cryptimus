@@ -29,9 +29,14 @@ env:
   ORYXIS_GITHUB_CLIENT_ID: ${{ vars.ORYXIS_GITHUB_CLIENT_ID }}
   ORYXIS_GITHUB_APP_SLUG: ${{ vars.ORYXIS_GITHUB_APP_SLUG }}
 
+# A release is Windows only unless the repository variable
+# RELEASE_ALL_PLATFORMS is `true`: nothing else has been tried on a real
+# machine yet. The jobs of the other platforms, and the ones that need their
+# files (offline bundle, AUR), carry that condition.
 jobs:
   build-linux-x86:
     name: Linux x86_64
+    if: vars.RELEASE_ALL_PLATFORMS == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
@@ -121,6 +126,7 @@ jobs:
 
   build-linux-arm:
     name: Linux ARM64
+    if: vars.RELEASE_ALL_PLATFORMS == 'true'
     runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v5
@@ -192,6 +198,7 @@ jobs:
 
   build-macos:
     name: macOS ${{ matrix.label }}
+    if: vars.RELEASE_ALL_PLATFORMS == 'true'
     runs-on: macos-latest
     # Intel (issue #283) is CROSS-compiled on the Apple Silicon runner:
     # GitHub has no Intel macOS images left, so the leg is built here and
@@ -407,20 +414,22 @@ jobs:
             target/
           key: ${{ matrix.cache_key }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ matrix.cache_key }}-
-      # Only the app: the other workspace binaries (MCP, relay, cloud
-      # plugins, signer) ship from their own tags.
-      - run: cargo build --locked --release -p oryxis-app ${{ matrix.target_flag }}
-      # One name per architecture, so both exes sit side by side at the
+      # With the MCP server beside it: the only one that opens an encrypted
+      # vault (`mcp_install::bundled_binary`). The other workspace binaries
+      # (relay, cloud plugins, signer) ship from their own tags.
+      - run: cargo build --locked --release -p oryxis-app -p oryxis-mcp ${{ matrix.target_flag }}
+      # One name per architecture, so all of them sit side by side at the
       # root of the one zip SignPath signs.
-      - name: Stage exe
+      - name: Stage exes
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path stage | Out-Null
           Copy-Item ${{ matrix.bin_dir }}\oryxis.exe stage\oryxis-${{ matrix.arch }}.exe -Force
+          Copy-Item ${{ matrix.bin_dir }}\oryxis-mcp.exe stage\oryxis-mcp-${{ matrix.arch }}.exe -Force
       - uses: actions/upload-artifact@v7
         with:
           name: windows-exe-unsigned-${{ matrix.arch }}
-          path: stage\oryxis-${{ matrix.arch }}.exe
+          path: stage\*.exe
           retention-days: 3
           overwrite: true
 
@@ -444,8 +453,10 @@ jobs:
         run: |
           set -euo pipefail
           ls -l exes-in
-          test -f exes-in/oryxis-x86_64.exe
-          test -f exes-in/oryxis-aarch64.exe
+          for a in x86_64 aarch64; do
+            test -f "exes-in/oryxis-$a.exe"
+            test -f "exes-in/oryxis-mcp-$a.exe"
+          done
       - name: Upload exes for SignPath
         if: env.SIGNPATH_API_TOKEN != ''
         id: upload
@@ -524,8 +535,10 @@ jobs:
             src=signed-2
           fi
           for a in x86_64 aarch64; do
-            test -f "$src/oryxis-$a.exe"
-            cp "$src/oryxis-$a.exe" exes-out/
+            for f in "oryxis-$a.exe" "oryxis-mcp-$a.exe"; do
+              test -f "$src/$f"
+              cp "$src/$f" exes-out/
+            done
           done
           ls -l exes-out
       - uses: actions/upload-artifact@v7
@@ -553,16 +566,17 @@ jobs:
         with:
           name: windows-exe-signed
           path: signed
-      - name: Place the signed exe
+      - name: Place the signed exes
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path bin | Out-Null
           Copy-Item signed\oryxis-${{ matrix.arch }}.exe bin\oryxis.exe -Force
+          Copy-Item signed\oryxis-mcp-${{ matrix.arch }}.exe bin\oryxis-mcp.exe -Force
       - name: Package portable zip
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist
-          Copy-Item bin\oryxis.exe dist\
+          Copy-Item bin\oryxis.exe, bin\oryxis-mcp.exe dist\
           Copy-Item README.md, LICENSE, NOTICE dist\
           Copy-Item resources\logo_64.png dist\
           Compress-Archive -Path dist\* -DestinationPath oryxis-windows-${{ matrix.arch }}.zip
@@ -624,6 +638,12 @@ jobs:
           # and the one the auto-updater picks when the running exe lives
           # under LOCALAPPDATA.
           makensis "/DVERSION=$version" "/DARCH=${{ matrix.arch }}" "/DBINPATH=..\bin" installer-user.nsi
+      # The runner is x86_64, so only that build can be started here.
+      - name: Install, start and uninstall
+        if: matrix.arch == 'x86_64'
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./.github/scripts/try_windows_package.ps1
       # NSIS writes both installers to the repo root
       # (OutFile "..\oryxis-*-setup-${ARCH}.exe").
       - uses: actions/upload-artifact@v7
@@ -755,29 +775,19 @@ jobs:
   release:
     name: Create Release
     needs: [build-linux-x86, build-linux-arm, build-macos, sign-windows-installers]
-    if: startsWith(github.ref, 'refs/tags/v')
+    # A platform that was left out is `skipped`, which would skip this job too
+    # without `!cancelled()`. One that failed still stops the release.
+    if: >-
+      ${{ !cancelled() && !failure() && startsWith(github.ref, 'refs/tags/v')
+          && needs.sign-windows-installers.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
       - uses: actions/download-artifact@v8
         with:
-          name: oryxis-linux-x86_64
-      - uses: actions/download-artifact@v8
-        with:
-          name: oryxis-linux-aarch64
-      - uses: actions/download-artifact@v8
-        with:
-          name: oryxis-macos-aarch64
-      - uses: actions/download-artifact@v8
-        with:
-          name: oryxis-macos-x86_64
-      - uses: actions/download-artifact@v8
-        with:
-          name: oryxis-windows-x86_64
-      - uses: actions/download-artifact@v8
-        with:
-          name: oryxis-windows-aarch64
+          pattern: oryxis-*
+          merge-multiple: true
 
       # Two Ed25519 signatures per asset. `<asset>.release.sig` holds the
       # version and a signature over the version, the file name and the
@@ -809,7 +819,10 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          name: Cryptimus ${{ github.ref_name }}
+          # Written by hand. Generated ones would list, and notify, everyone
+          # who ever contributed to Oryxis.
+          body_path: .github/release-notes.md
           files: |
             oryxis-linux-x86_64.tar.gz
             oryxis-linux-x86_64.deb
@@ -849,7 +862,7 @@ jobs:
   bundle:
     name: Offline bundle
     needs: [release]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: vars.RELEASE_ALL_PLATFORMS == 'true' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       # A full checkout: the catalog under `plugins/` is the pin, and
@@ -996,7 +1009,7 @@ jobs:
     # Skip prerelease tags: Arch pkgver forbids hyphens, so v1.0.0-rc.1
     # would fail makepkg, and a hyphen-free scheme would wrongly publish
     # the RC to every AUR user. Stable tags only.
-    if: ${{ !contains(github.ref_name, '-') }}
+    if: ${{ vars.RELEASE_ALL_PLATFORMS == 'true' && !contains(github.ref_name, '-') }}
     runs-on: ubuntu-latest
     env:
       AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
@@ -1046,6 +1059,7 @@ jobs:
   winget:
     name: Publish to winget
     needs: [release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: windows-latest
     env:
       WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}

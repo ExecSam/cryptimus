@@ -35,7 +35,17 @@ It is a fork of [Oryxis](https://github.com/wilsonglasser/oryxis) by Wilson Glas
 
 ## Install
 
-There are no ready-made downloads yet. [Build it from source](#building-from-source): it is one `cargo` command.
+**Windows 10 and 11**
+
+| | 64-bit (most PCs) | ARM64 |
+|---|---|---|
+| Installer, just for you | [Download](https://github.com/ExecSam/cryptimus/releases/latest/download/oryxis-user-setup-x86_64.exe) | [Download](https://github.com/ExecSam/cryptimus/releases/latest/download/oryxis-user-setup-aarch64.exe) |
+| Installer, for every user of the PC | [Download](https://github.com/ExecSam/cryptimus/releases/latest/download/oryxis-setup-x86_64.exe) | [Download](https://github.com/ExecSam/cryptimus/releases/latest/download/oryxis-setup-aarch64.exe) |
+| Portable zip | [Download](https://github.com/ExecSam/cryptimus/releases/latest/download/oryxis-windows-x86_64.zip) | [Download](https://github.com/ExecSam/cryptimus/releases/latest/download/oryxis-windows-aarch64.zip) |
+
+Windows may say it protected your PC, because the files carry no paid code-signing certificate. **More info > Run anyway** gets past it. If you would rather not, build it yourself.
+
+**macOS and Linux:** no downloads yet. [Build it from source](#building-from-source): it is one `cargo` command.
 
 On first launch, choose a master password or carry on without one. You can add one later in **Settings > Security & Privacy**, and you should: see the [security model](#security-model).
 

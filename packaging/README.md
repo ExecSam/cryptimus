@@ -18,6 +18,18 @@ Oryxis cannot be installed side by side from Arch or Debian packages.
 Without its key or token a job skips the publishing step and the release goes
 through.
 
+## Making a release
+
+1. Set the version in `crates/oryxis-app/Cargo.toml` and write
+   `.github/release-notes.md`.
+2. Run the Release workflow by hand on the branch. It builds and tries
+   everything and publishes nothing.
+3. Push the tag `v<version>`. That publishes.
+
+Releases are Windows only until the repository variable
+`RELEASE_ALL_PLATFORMS` is `true`. The Arch package and the offline bundle need
+the other platforms and wait for that too.
+
 ## Before the first release: the signing key
 
 Every release file is signed, and an installed app takes no update signed with
