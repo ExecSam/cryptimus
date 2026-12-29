@@ -11,12 +11,13 @@ use uuid::Uuid;
 /// iced's zero-arg boot signature.
 pub static AUTO_CONNECT: OnceLock<Uuid> = OnceLock::new();
 
-/// Inherited vault master password, populated by `main.rs` when the
-/// parent process spawned us with `--inherit-vault` and piped the
-/// password through stdin. Used at boot to silently unlock the vault so
-/// the user doesn't have to re-type after an in-place relaunch. Boot
-/// takes it out, so no copy stays here after the vault locks.
-pub static AUTO_PASSWORD: Mutex<Option<zeroize::Zeroizing<String>>> = Mutex::new(None);
+/// The keys of the vault the process before this one had open
+/// (`VaultKeys::to_handover`), populated by `main.rs` when that process
+/// spawned us with `--inherit-vault` and piped them through stdin. Used at
+/// boot to silently unlock the vault so the user doesn't have to re-type
+/// after an in-place relaunch. Boot takes them out, so no copy stays here
+/// after the vault locks.
+pub static INHERITED_KEYS: Mutex<Option<zeroize::Zeroizing<String>>> = Mutex::new(None);
 
 /// The settings every window is opened with, assembled in `main.rs`
 /// from the persisted geometry before iced boots. The app runs as an
@@ -106,15 +107,15 @@ pub(crate) const DEFAULT_TERM_ROWS: u32 = 40;
 /// Default width of the right-side editor drawer; the live value is
 /// `Oryxis::panel_width` (drag-resizable, persisted). Layout math must
 /// read the field, never this constant.
-pub(crate) const PANEL_WIDTH: f32 = 420.0;
+pub(crate) const PANEL_WIDTH: f32 = 340.0;
 /// Clamp band for the drawer resize drag: the floor keeps the form
 /// rows usable, the ceiling keeps some content visible next to it.
 pub(crate) const PANEL_WIDTH_MIN: f32 = 340.0;
 pub(crate) const PANEL_WIDTH_MAX: f32 = 720.0;
 pub(crate) const SIDEBAR_WIDTH_COLLAPSED: f32 = 56.0;
 /// Width of the vertical nav rail when expanded to show section labels.
-pub(crate) const NAV_RAIL_WIDTH_EXPANDED: f32 = 190.0;
-pub(crate) const CARD_WIDTH: f32 = 280.0;
+pub(crate) const NAV_RAIL_WIDTH_EXPANDED: f32 = 184.0;
+pub(crate) const CARD_WIDTH: f32 = 350.0;
 
 // `DashNavItem` moved into the keynav module with the rest of the
 // focus-zone types; re-export so existing call sites keep working.
@@ -369,9 +370,9 @@ pub struct Oryxis {
     /// work, so a crash or a kill still leaves the last arrangement on
     /// disk instead of only the four orderly exit doors doing.
     pub(crate) open_tabs_signature: u64,
-    /// Whether the ZMODEM staging sweep (`zmodem_sweep_task`) has run
-    /// in this process.
-    pub(crate) zmodem_swept: bool,
+    /// The vaults whose ZMODEM staging folder was looked through
+    /// (`zmodem_sweep_task`) since they opened.
+    pub(crate) zmodem_swept: std::collections::HashSet<uuid::Uuid>,
     /// Where the tab a Duplicate is about to spawn should land in the
     /// STRIP (never in `self.tabs`, whose indices half the app holds).
     /// Armed by `handle_duplicate_tab`, consumed by
@@ -1328,21 +1329,11 @@ pub struct Oryxis {
     /// would vanish before they can act on it. `None` = no dialog.
     pub(crate) error_dialog: Option<crate::state::ErrorDialog>,
 
-    /// Curated list of local terminals (PowerShell, cmd, WSL distros,
-    /// manual entries, ...). The auto-scan runs once on first open and
-    /// persists into the `local_terminals` setting; this caches that
-    /// list. `None` means never scanned (the next open triggers the
-    /// one-time scan). Machine-local: never synced or exported.
-    pub(crate) local_terminals: Option<Vec<crate::state::LocalTerminalEntry>>,
     /// A rescan of `local_terminals` is running. Read by the "connect at
     /// launch" queue, which holds a Local host that names a curated
     /// terminal until the list exists instead of failing it for a scan
     /// that simply had not finished yet.
     pub(crate) local_terminals_scanning: bool,
-    /// "Always open X" preference: the id of the terminal to open without
-    /// a picker, or `None` for "always ask". Backed by the
-    /// `local_terminal_default` setting.
-    pub(crate) local_terminal_default: Option<uuid::Uuid>,
     /// "Add terminal manually" form, shown in a modal opened from the
     /// Settings → Terminal card.
     pub(crate) local_terminal_form: crate::state::LocalTerminalForm,
@@ -1415,17 +1406,6 @@ impl Oryxis {
         }
     }
 
-    /// Whether the Logs surface (sub-nav pill, sidebar entry, burger
-    /// menu item) should render at all. Auto-hidden until the feature
-    /// is real for this user: a recording toggle is on, or the vault
-    /// already holds recorded data (issue #38, zero-config visibility).
-    pub(crate) fn logs_surface_visible(&self) -> bool {
-        self.vaults.cur().prefs.session_logging
-            || self.vaults.cur().prefs.connection_history
-            || self.vaults.cur().logs_total > 0
-            || self.vaults.cur().session_logs_total > 0
-    }
-
     /// Vertical offset (px) that toolbar dropdown anchors should use
     /// to land below the toolbar buttons on the dashboard, regardless
     /// of layout mode. Stack of contributions, top to bottom:
@@ -1488,10 +1468,14 @@ impl Oryxis {
     ) -> (f32, f32) {
         let b = bounds.get();
         if b.width > 0.0 {
-            let x = if crate::i18n::is_rtl_layout() {
-                b.x + menu_width
-            } else {
-                b.x + b.width - menu_width
+            // A trigger near the leading edge hangs its menu from there,
+            // so the menu opens over the page and not over the nav rail.
+            let leading = b.x < self.cur_window_size().width / 2.0;
+            let x = match (crate::i18n::is_rtl_layout(), leading) {
+                (false, true) => b.x,
+                (false, false) => b.x + b.width - menu_width,
+                (true, true) => b.x + menu_width,
+                (true, false) => b.x + b.width,
             };
             (x.max(0.0), b.y + b.height + 2.0)
         } else {
@@ -1535,13 +1519,18 @@ impl Oryxis {
     /// "Recent hosts", the Windows JumpList): each host with the vault
     /// holding it, newest first. A host two vaults hold (an import keeps
     /// its id) is listed once, from the vault that used it last.
+    ///
+    /// `from` picks the vaults: these doors are outside the window, so a
+    /// locked vault's hosts never stand there (`lock_outside`).
     pub(crate) fn recent_connections_everywhere(
         &self,
         n: usize,
+        from: impl Fn(&crate::vault_slots::OpenVault) -> bool,
     ) -> Vec<(Uuid, &oryxis_core::models::connection::Connection)> {
         let mut recent: Vec<(Uuid, &oryxis_core::models::connection::Connection)> = self
             .vaults
             .all()
+            .filter(|v| from(v))
             .flat_map(|v| v.connections.iter().filter(|c| c.last_used.is_some()).map(move |c| (v.id, c)))
             .collect();
         recent.sort_by_key(|(_, c)| std::cmp::Reverse(c.last_used));
@@ -1613,7 +1602,7 @@ impl Oryxis {
     }
 
     pub fn title(&self) -> String {
-        "Oryxis".into()
+        "Cryptimus".into()
     }
 
     /// The daemon's per-window forms of `title` / `theme` / `view`. With
@@ -1622,8 +1611,14 @@ impl Oryxis {
     /// several vaults it names the window's vault too ("Work - Oryxis",
     /// "db01 · Work - Oryxis"). One window on one vault keeps the plain
     /// name.
+    ///
+    /// A window whose vault is not open names nothing: the taskbar,
+    /// Alt+Tab and every screen share read the title past the lock screen.
     pub fn title_for(&self, window: iced::window::Id) -> String {
         let target = (Some(window) != resident_window_id()).then_some(window);
+        if !self.vault_shown_outside(self.vault_of_window(target)) {
+            return self.title();
+        }
         let vault = (self.vault_count() > 1).then(|| self.vault_name(self.vault_of_window(target)));
         match (self.extra_windows.is_empty(), vault) {
             (true, None) => self.title(),
@@ -1646,7 +1641,7 @@ impl Oryxis {
 
     pub fn theme(&self) -> Theme {
         Theme::custom(
-            String::from("Oryxis Dark"),
+            String::from(crate::theme::AppTheme::DEFAULT.name()),
             iced::theme::palette::Seed {
                 background: OryxisColors::t().bg_primary,
                 text: OryxisColors::t().text_primary,

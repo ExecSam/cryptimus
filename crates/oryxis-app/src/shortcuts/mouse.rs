@@ -8,7 +8,7 @@
 
 use iced::Task;
 
-use crate::app::{SftpMessage, Message, Oryxis};
+use crate::app::{Message, Oryxis};
 use crate::hotkeys::{FamilyMatch, HotkeyAction};
 use crate::state::View;
 
@@ -155,6 +155,10 @@ impl Oryxis {
         &mut self,
         button: iced::mouse::Button,
     ) -> Task<Message> {
+        // A press is a chord as any key is: none works on a locked vault.
+        if !self.vaults.cur().unlocked() {
+            return Task::none();
+        }
         if self.editing_hotkey.is_some() {
             return self.handle_hotkey_mouse_capture(button);
         }
@@ -218,30 +222,7 @@ impl Oryxis {
         // sidebar's Files tab does, and only while it is the visible tab.
         if self.sftp_surface_visible() {
             let side = self.cur_sftp().focused_side;
-            let pane = self.cur_sftp().pane(side);
-            let current = if pane.is_remote {
-                pane.remote_path.clone()
-            } else {
-                pane.local_path.display().to_string()
-            };
-            let pane = self.sftp.pane_mut(side);
-            let target = if back {
-                pane.nav_go_back(current)
-            } else {
-                pane.nav_go_forward(current)
-            };
-            let Some(target) = target else {
-                return Some(Task::none());
-            };
-            let is_remote = self.cur_sftp().pane(side).is_remote;
-            return Some(Task::done(if is_remote {
-                Message::Sftp(SftpMessage::SftpNavigateRemote(side, target))
-            } else {
-                Message::Sftp(SftpMessage::SftpNavigateLocal(
-                    side,
-                    std::path::PathBuf::from(target),
-                ))
-            }));
+            return Some(self.sftp_nav_step(side, back));
         }
         if !self.sidebar_tab_shown(crate::state::TerminalSidebarTab::Files) {
             return None;

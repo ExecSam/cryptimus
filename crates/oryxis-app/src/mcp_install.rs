@@ -37,15 +37,54 @@ pub(crate) fn launcher_path() -> Result<PathBuf, PluginError> {
     Ok(launcher_dir()?.join(cache::binary_name("mcp")))
 }
 
-/// `true` when the stable launcher exists on disk. Doesn't validate
-/// that it matches the cached version; if a sync failed mid-way we'd
-/// rather keep the old launcher reachable than report "not installed".
-pub(crate) fn is_installed() -> bool {
-    launcher_path().map(|p| p.exists()).unwrap_or(false)
+/// The `oryxis-mcp` beside the app's own executable, built from the same
+/// source. The only one that opens an encrypted vault: the plugin published
+/// upstream does not know the format. A harness run never sees it, like the
+/// other binaries beside the app (`plugins::dev_binary_present`).
+fn bundled_binary() -> Option<PathBuf> {
+    #[cfg(feature = "harness")]
+    if crate::harness::is_sandboxed() {
+        return None;
+    }
+    let path = std::env::current_exe().ok()?.with_file_name(cache::binary_name("mcp"));
+    path.is_file().then_some(path)
 }
 
-/// Copy the currently-active cached MCP binary into the stable
-/// launcher path, atomically. Call this after a successful plugin
+/// Whether the server clients spawn can open an encrypted vault.
+pub(crate) fn opens_encrypted_vaults() -> bool {
+    bundled_binary().is_some()
+}
+
+/// Put the app's own `oryxis-mcp` where the clients spawn it, unless it is
+/// there already. Off the calling thread: it copies a whole executable.
+pub(crate) fn lay_bundled_launcher() {
+    let (Some(source), Ok(dest)) = (bundled_binary(), launcher_path()) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let stamp = |path: &std::path::Path| std::fs::metadata(path).and_then(|m| Ok((m.len(), m.modified()?)));
+        if let (Ok(ours), Ok(there)) = (stamp(&source), stamp(&dest))
+            && ours.0 == there.0
+            && ours.1 <= there.1
+        {
+            return;
+        }
+        if let Err(e) = sync_launcher_from_cache() {
+            tracing::warn!(target = "oryxis::mcp", error = %e, "the bundled MCP server could not be copied to the launcher path");
+        }
+    });
+}
+
+/// `true` when the stable launcher exists on disk, or the app brings its
+/// own binary for it. Doesn't validate that it matches the cached version;
+/// if a sync failed mid-way we'd rather keep the old launcher reachable
+/// than report "not installed".
+pub(crate) fn is_installed() -> bool {
+    bundled_binary().is_some() || launcher_path().map(|p| p.exists()).unwrap_or(false)
+}
+
+/// Copy the MCP binary beside the app, or else the currently-active
+/// cached one, into the stable launcher path, atomically. Call this after a successful plugin
 /// install / update.
 ///
 /// Windows can't overwrite a running `.exe` (sharing violation), so
@@ -55,10 +94,16 @@ pub(crate) fn is_installed() -> bool {
 /// just overwrites.
 pub(crate) fn sync_launcher_from_cache() -> Result<PathBuf, PluginError> {
     let dest = launcher_path()?;
-    let source = cache::current_binary("mcp")?
-        .ok_or_else(|| PluginError::BinaryNotFound(dest.clone()))?;
-    // External clients run the copy with no check of their own.
-    crate::plugins::verify::verify_cached(&source)?;
+    let source = match bundled_binary() {
+        Some(ours) => ours,
+        None => {
+            let cached = cache::current_binary("mcp")?
+                .ok_or_else(|| PluginError::BinaryNotFound(dest.clone()))?;
+            // External clients run the copy with no check of their own.
+            crate::plugins::verify::verify_cached(&cached)?;
+            cached
+        }
+    };
     let dir = launcher_dir()?;
     std::fs::create_dir_all(&dir)?;
 
@@ -95,9 +140,7 @@ pub(crate) fn sync_launcher_from_cache() -> Result<PathBuf, PluginError> {
 /// inside the WSL distro), so each `command` points at the launcher
 /// path the new version landed at. A legacy `~/.claude/.mcp.json`
 /// entry older releases wrote counts as installed and is migrated to
-/// the file Claude Code reads. `vault_pw` carries the master password
-/// when the user opted in to embedding it, so the refresh doesn't
-/// strip it from the configs. Best-effort: failures are logged but
+/// the file Claude Code reads. Best-effort: failures are logged but
 /// don't roll back the install.
 pub(crate) fn post_install_refresh(secrets: &crate::mcp::McpSecrets) {
     if let Err(e) = sync_launcher_from_cache() {
@@ -114,10 +157,9 @@ pub(crate) fn post_install_refresh(secrets: &crate::mcp::McpSecrets) {
     // The legacy dead-letter entry has no live config to refresh in
     // place; migrating it means writing Claude Code's real file once.
     // Only when the LEGACY file holds one: another client's entry is not
-    // a reason to write a file Claude Code's user never asked for (with
-    // the vault password embedded, that would be a credential nobody
-    // guards; Claude Code's folder guard cannot catch it, its config
-    // sits in the home directory itself).
+    // a reason to write a file Claude Code's user never asked for (Claude
+    // Code's folder guard cannot catch it, its config sits in the home
+    // directory itself).
     if crate::mcp::legacy_config_has_entry()
         && !crate::mcp::client_has_entry(crate::mcp_clients::McpClient::ClaudeCode)
         && let Err(msg) = crate::mcp::install_mcp_config_to_file(

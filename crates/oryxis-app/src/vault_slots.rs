@@ -24,6 +24,14 @@ use uuid::Uuid;
 use oryxis_core::models::{Connection, Group, Identity, SshKey};
 use oryxis_vault::VaultStore;
 
+/// A port forward rule without anything it says.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ForwardOwner {
+    pub(crate) rule: Uuid,
+    pub(crate) host: Uuid,
+    pub(crate) auto_start: bool,
+}
+
 /// One open vault: its store and what the app loaded from it.
 pub(crate) struct OpenVault {
     /// The registry id (`oryxis_vault::device::VaultEntry::id`).
@@ -42,6 +50,34 @@ pub(crate) struct OpenVault {
     /// ("Import as a new vault"), is set up: the import needs the vault's
     /// key, which its setup step makes.
     pub(crate) pending_import: Option<crate::state::PendingImport>,
+    /// The settings a new vault takes over from another one, written once it
+    /// is set up: until then its file is plain.
+    pub(crate) pending_settings: Vec<(String, String)>,
+    /// Its file being converted, while `vault_ui.state` is `Converting`.
+    pub(crate) converting: Option<crate::dispatch_vault::Converting>,
+    /// Its last unlock left files beside it sealed that may need a key from
+    /// before a password change (`lock_outside::forget_old_keys`).
+    pub(crate) old_keys_needed: bool,
+    /// Curated list of local terminals (PowerShell, cmd, WSL distros,
+    /// manual entries, ...). The auto-scan runs once on first open and
+    /// persists into the `local_terminals` setting; this caches that
+    /// list. `None` means never scanned (the next open triggers the
+    /// one-time scan). Never synced or exported, but the vault's: a command
+    /// line names hosts, users and key files.
+    pub(crate) local_terminals: Option<Vec<crate::state::LocalTerminalEntry>>,
+    /// "Always open X" preference: the id of the terminal to open without
+    /// a picker, or `None` for "always ask". Backed by the
+    /// `local_terminal_default` setting.
+    pub(crate) local_terminal_default: Option<Uuid>,
+    /// The keys of a vault that turned out damaged after its password was
+    /// right: what the rebuild opens it with.
+    pub(crate) damaged_keys: Option<oryxis_vault::VaultKeys>,
+    /// Unencrypted copies an earlier rebuild left beside it
+    /// (`VaultStore::plaintext_copies`), as of the last open.
+    pub(crate) plain_copies: Vec<std::path::PathBuf>,
+    /// Its key derivation, as of the last open: it is read out of the key
+    /// file, not something for a view to do.
+    pub(crate) kdf: Option<oryxis_vault::KdfParams>,
     /// `load_data_from_vault` ran for it in this process (a vault opened
     /// unlocked by a window switching to it loads on the switch).
     pub(crate) loaded: bool,
@@ -58,6 +94,10 @@ pub(crate) struct OpenVault {
     /// Where this vault's recordings go while it is soft-locked
     /// (`session_spool`).
     pub(crate) spool: crate::session_spool::VaultSpool,
+    /// Connection-history rows of what happened to its live sessions
+    /// while it was locked (a host hung up), written at the next unlock
+    /// ([`Self::add_history_row`]).
+    pub(crate) queued_logs: Vec<oryxis_core::models::log_entry::LogEntry>,
     // Data
     pub(crate) connections: Vec<Connection>,
     pub(crate) groups: Vec<Group>,
@@ -121,6 +161,10 @@ pub(crate) struct OpenVault {
     // Port forwards (standalone entity, independent of any terminal)
     pub(crate) port_forward_rules:
         Vec<oryxis_core::models::port_forward_rule::PortForwardRule>,
+    /// What is left of `port_forward_rules` under a soft lock, which keeps
+    /// the forwards running: enough to end them and to bring one back
+    /// ([`Self::forward_owners`]). Empty while the rules are loaded.
+    pub(crate) locked_forwards: Vec<ForwardOwner>,
     // Known hosts & logs
     pub(crate) known_hosts: Vec<oryxis_core::models::known_host::KnownHost>,
     /// The remote desktop certificates this device trusts (pins by
@@ -356,6 +400,10 @@ pub(crate) struct OpenVault {
     /// Which entity families to write into the export, one checkbox per
     /// category in the dialog. Reset to `all()` each time the dialog opens.
     pub(crate) export_selection: oryxis_vault::ExportSelection,
+    /// What this vault holds, listed when the export dialog opens.
+    pub(crate) export_summary: Option<oryxis_vault::ExportSummary>,
+    /// Categories of the export dialog unfolded into their records.
+    pub(crate) export_expanded: std::collections::HashSet<oryxis_vault::ExportCategory>,
     pub(crate) export_status: Option<Result<String, String>>,
     /// SFTP backup target picker. Shown when the user routes an
     /// export/import through a remote host instead of a local file.
@@ -410,13 +458,6 @@ pub(crate) struct OpenVault {
     pub(crate) sync: crate::state::SyncState,
     /// Its lock state and the screens around opening it.
     pub(crate) vault_ui: crate::state::VaultUi,
-    /// Master password retained in memory for the in-place relaunch
-    /// (`relaunch_self`), which hands it to the replacement process.
-    /// Populated after a successful unlock / setup, cleared if the user
-    /// explicitly re-locks or removes the password. `Zeroizing` wipes the
-    /// buffer on clear / replace / drop; a sync task's clone is wiped when
-    /// the task drops it.
-    pub(crate) master_password: Option<zeroize::Zeroizing<String>>,
     /// See [`crate::state::ChatUi`].
     pub(crate) chat_ui: crate::state::ChatUi,
     // Per-list sort modes for the Hosts / Keychain / Snippets grids.
@@ -555,6 +596,170 @@ impl OpenVault {
                 .is_some_and(|after| now.saturating_duration_since(self.last_user_activity) >= after)
     }
 
+    /// Whose forwards are whose: its rules, or what a soft lock left of
+    /// them.
+    pub(crate) fn forward_owners(&self) -> impl Iterator<Item = ForwardOwner> {
+        let loaded = self.port_forward_rules.iter().map(|r| ForwardOwner {
+            rule: r.id,
+            host: r.host_id,
+            auto_start: r.auto_start,
+        });
+        loaded.chain(self.locked_forwards.iter().copied())
+    }
+
+    /// Read what the settings say about its files.
+    pub(crate) fn note_file_facts(&mut self) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        self.plain_copies = store.plaintext_copies();
+        self.kdf = store.kdf_params();
+    }
+
+    /// What a second handle on this open vault needs (the agent, the sync
+    /// engine, a snapshot round): its file and the keys, not the password.
+    /// `None` while it is not open.
+    pub(crate) fn second_handle(&self) -> Option<(std::path::PathBuf, oryxis_vault::VaultKeys)> {
+        let store = self.store.as_ref()?;
+        Some((store.db_path().to_path_buf(), store.keys()?))
+    }
+
+    /// A vault whose file was refused with `error`, on the screen that says
+    /// so.
+    pub(crate) fn refused(id: Uuid, path: Option<std::path::PathBuf>, error: &oryxis_vault::VaultError) -> Self {
+        let mut vault = Self::new(id, None);
+        vault.path = path;
+        vault.refuse(error);
+        vault
+    }
+
+    /// Put this vault, whose file cannot be used, on the open-failed
+    /// screen: the store goes, so nothing holds the file.
+    pub(crate) fn refuse(&mut self, error: &oryxis_vault::VaultError) {
+        use oryxis_vault::VaultError as E;
+        let source = match error {
+            E::Open { source, .. } => source,
+            e => e,
+        };
+        self.store = None;
+        let ui = &mut self.vault_ui;
+        ui.state = crate::state::VaultState::Loading;
+        ui.open_error = Some(error.to_string());
+        ui.open_read_only = matches!(source, E::ReadOnly);
+        ui.open_corrupt = error.is_corrupt();
+        ui.open_busy = matches!(source, E::SealBusy);
+        ui.open_files_lost = matches!(source, E::KeyFileMissing | E::KeyFileMismatch | E::VaultFileMissing);
+    }
+
+    /// Whether its key is in memory and its data may be read or shown.
+    pub(crate) fn unlocked(&self) -> bool {
+        self.vault_ui.state == crate::state::VaultState::Unlocked
+    }
+
+    /// Write one connection-history row. While the vault is locked the
+    /// row waits in memory for the unlock: a session the soft lock kept
+    /// may well end behind the lock screen.
+    pub(crate) fn add_history_row(&mut self, entry: oryxis_core::models::log_entry::LogEntry) {
+        if !self.unlocked() {
+            self.queued_logs.push(entry);
+            return;
+        }
+        if let Some(vault) = &self.store
+            && let Err(e) = vault.add_log(&entry)
+        {
+            tracing::warn!("could not write a history row: {e}");
+        }
+    }
+
+    /// Forget everything the app read out of the vault or was typed into
+    /// its screens, as its key goes. Built the safe way round: the vault
+    /// starts over from [`Self::new`] and only what is named here comes
+    /// back, so a field added later is wiped until somebody decides
+    /// otherwise.
+    ///
+    /// What stays is what its windows need to draw a lock screen in the
+    /// right look and what its live sessions run on (the terminal
+    /// preferences, the recording spool, and with `keep_sessions`, the
+    /// soft lock, the quick-connect targets without their credentials
+    /// and the desktop tunnels). `load_data_from_vault` fills the rest
+    /// again at the unlock. The state it leaves is `Locked`.
+    pub(crate) fn wipe_for_lock(&mut self, keep_sessions: bool) {
+        use zeroize::Zeroize as _;
+
+        let fresh = Self::new(self.id, None);
+        let mut old = std::mem::replace(self, fresh);
+        self.store = old.store.take();
+        self.path = old.path.take();
+        self.created_from = old.created_from;
+        self.last_user_activity = old.last_user_activity;
+        self.last_session_log_capacity_check = old.last_session_log_capacity_check;
+        self.spool = std::mem::take(&mut old.spool);
+        self.queued_logs = std::mem::take(&mut old.queued_logs);
+        self.open_tabs_restored = old.open_tabs_restored;
+        // The look and the behaviour of its terminals: preferences, not
+        // content. The rules and the picture are the user's own text.
+        self.prefs = std::mem::take(&mut old.prefs);
+        self.prefs.highlight_rules.clear();
+        self.prefs.compiled_highlight_rules = Default::default();
+        self.prefs.terminal_bg_image.clear();
+        self.ui_theme = old.ui_theme;
+        self.active_app_theme_name = std::mem::take(&mut old.active_app_theme_name);
+        self.terminal_palette = std::mem::take(&mut old.terminal_palette);
+        self.terminal_theme_override = old.terminal_theme_override.take();
+        self.terminal_font_size = old.terminal_font_size;
+        self.terminal_font_name = std::mem::take(&mut old.terminal_font_name);
+        self.terminal_font_weight = old.terminal_font_weight;
+        self.terminal_text_thickness = old.terminal_text_thickness;
+        self.panel_width = old.panel_width;
+        self.sftp_enabled = old.sftp_enabled;
+        self.remote_desktop_enabled = old.remote_desktop_enabled;
+        self.flatten_hosts = old.flatten_hosts;
+        self.privacy.mode = old.privacy.mode;
+        self.privacy.session_override = old.privacy.session_override;
+        self.privacy.hint_shown = old.privacy.hint_shown;
+        self.privacy.mask_public_ips = old.privacy.mask_public_ips;
+        self.privacy.mask_private_ips = old.privacy.mask_private_ips;
+        self.privacy.mask_usernames = old.privacy.mask_usernames;
+        self.privacy.mask_hostnames = old.privacy.mask_hostnames;
+        // Stamps that tell a late answer from a current one keep counting.
+        self.history_search_content = old.history_search_content;
+        self.history_content.generation = old.history_content.generation + 1;
+        for provider in oryxis_sync::cloud::Provider::ALL {
+            self.sync.cloud_mut(provider).sign_in_seq = old.sync.cloud_mut(provider).sign_in_seq + 1;
+        }
+        self.sync.relay_deploy.seq = old.sync.relay_deploy.seq + 1;
+        self.vault_ui.state = crate::state::VaultState::Locked;
+        self.vault_ui.has_user_password = old.vault_ui.has_user_password;
+        // A lock of a vault that is locked already must not start the
+        // count of wrong passwords over.
+        self.vault_ui.failed_unlocks = old.vault_ui.failed_unlocks;
+        self.vault_ui.retry_at = old.vault_ui.retry_at;
+        self.vault_ui.setup_enable_biometric = old.vault_ui.setup_enable_biometric;
+        if keep_sessions {
+            self.locked_forwards = old.forward_owners().collect();
+            for entry in old.quick_connects.values_mut() {
+                for secret in [&mut entry.password, &mut entry.totp_secret, &mut entry.proxy_password] {
+                    if let Some(mut secret) = secret.take() {
+                        secret.zeroize();
+                    }
+                }
+            }
+            self.quick_connects = std::mem::take(&mut old.quick_connects);
+            self.closed_tabs = std::mem::take(&mut old.closed_tabs);
+            self.remote_desktop_forwards = std::mem::take(&mut old.remote_desktop_forwards);
+            self.launch_dials = std::mem::take(&mut old.launch_dials);
+            self.batch_dials = std::mem::take(&mut old.batch_dials);
+            self.launch_landing = old.launch_landing.take();
+            self.launch_landing_deferred = old.launch_landing_deferred;
+        }
+        // Freed memory keeps its bytes: the passwords go first.
+        old.vault_ui.wipe_passwords();
+        old.export_password.zeroize();
+        old.import_hub_password.zeroize();
+        old.ai.api_key.zeroize();
+        old.mcp.server_token.zeroize();
+    }
+
     /// A vault just opened, nothing loaded from it yet (`load_data_from_vault`
     /// fills it after the unlock).
     pub(crate) fn new(id: Uuid, store: Option<VaultStore>) -> Self {
@@ -564,10 +769,19 @@ impl OpenVault {
             path: None,
             created_from: None,
             pending_import: None,
+            pending_settings: Vec::new(),
+            converting: None,
+            old_keys_needed: false,
+            local_terminals: None,
+            local_terminal_default: None,
+            damaged_keys: None,
+            plain_copies: Vec::new(),
+            kdf: None,
             loaded: false,
             last_user_activity: std::time::Instant::now(),
             last_session_log_capacity_check: std::time::Instant::now(),
             spool: crate::session_spool::VaultSpool::default(),
+            queued_logs: Vec::new(),
             connections: Vec::new(),
             connections_with_password: std::collections::HashSet::new(),
             groups: Vec::new(),
@@ -581,6 +795,7 @@ impl OpenVault {
             snippets: Vec::new(),
             cloud_profiles: Vec::new(),
             port_forward_rules: Vec::new(),
+            locked_forwards: Vec::new(),
             known_hosts: Vec::new(),
             rdp_certificates: Vec::new(),
             logs: Vec::new(),
@@ -652,6 +867,8 @@ impl OpenVault {
             export_password: String::new(),
             export_include_keys: true,
             export_selection: oryxis_vault::ExportSelection::all(),
+            export_summary: None,
+            export_expanded: Default::default(),
             export_status: None,
             share: crate::state::ShareForm::default(),
             sftp_backup: crate::state::SftpBackupForm::default(),
@@ -672,13 +889,12 @@ impl OpenVault {
             sync: crate::state::SyncState::default(),
             mcp: crate::state::McpState::default(),
             vault_ui: crate::state::VaultUi::default(),
-            master_password: None,
             privacy: crate::state::PrivacyState::default(),
             ai: crate::state::AiState::default(),
             chat_ui: crate::state::ChatUi::default(),
             terminal_theme_override: None,
             terminal_palette: oryxis_terminal::TerminalPalette::default(),
-            terminal_font_size: 14.0,
+            terminal_font_size: 13.0,
             terminal_font_name: "SauceCodePro Nerd Font".to_string(),
             terminal_font_weight: crate::fonts::TerminalFontWeight::default(),
             terminal_text_thickness: crate::fonts::TextThickness::default(),
@@ -690,7 +906,7 @@ impl OpenVault {
             sftp_enabled: true,
             remote_desktop_enabled: false,
             install_runs: std::collections::HashMap::new(),
-            active_app_theme_name: "Oryxis Dark".to_string(),
+            active_app_theme_name: crate::theme::AppTheme::DEFAULT.name().to_string(),
             highlight_rules_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
             panel_width: crate::app::PANEL_WIDTH,
         }
@@ -709,10 +925,11 @@ impl OpenVault {
 /// backfilled here.
 pub(crate) fn initial_lock_state(
     store: &mut VaultStore,
-    inherited: Option<&str>,
+    inherited: Option<&oryxis_vault::VaultKeys>,
 ) -> (crate::state::VaultState, bool) {
     use crate::state::VaultState;
-    if !store.is_initialized() {
+    // A vault that cannot answer is never offered the setup.
+    if matches!(store.is_initialized(), Ok(false)) {
         // Stamp the Ctrl+digit slot migration as already done, so the
         // boot migration in `load_data_from_vault` leaves this vault on
         // the new mapping (slot N = tab N). Only vaults that predate the
@@ -723,12 +940,12 @@ pub(crate) fn initial_lock_state(
         return (VaultState::NeedSetup, false);
     }
     let unlock_inherited = |store: &mut VaultStore| {
-        let unlocked = inherited.is_some_and(|pw| store.unlock(pw).is_ok());
+        let unlocked = inherited.is_some_and(|keys| store.unlock_with_keys(keys).is_ok());
         if unlocked { VaultState::Unlocked } else { VaultState::Locked }
     };
     let flag = store.get_setting("has_user_password").ok().flatten();
     if matches!(flag.as_deref(), Some("1")) {
-        // Skip the empty-password KDF entirely; try the inherited password
+        // Skip the empty-password KDF entirely; try the inherited keys
         // (`--inherit-vault` stdin) before the lock screen.
         return (unlock_inherited(store), true);
     }
@@ -747,6 +964,19 @@ pub(crate) fn initial_lock_state(
             }
             (unlock_inherited(store), true)
         }
+    }
+}
+
+/// Say to other programs on vault `id`'s file (the MCP server) whether it is
+/// locked in this app. A marker left behind by a crash reads as locked,
+/// until the next unlock.
+pub(crate) fn mark_vault_locked(id: Uuid, locked: bool) {
+    let Some(device) = oryxis_vault::device::installed() else {
+        return;
+    };
+    let marker = oryxis_vault::change_notice::lock_marker(device.dir(), id);
+    if let Err(e) = oryxis_vault::change_notice::set_lock_marker(&marker, locked) {
+        tracing::warn!(vault = %id, locked, "the lock marker could not be changed: {e}");
     }
 }
 
@@ -891,9 +1121,33 @@ impl VaultSlots {
         self.open.get_mut(&self.current).expect("the current vault is always open")
     }
 
+    /// The idle clock of these vaults starts over at `now`.
+    pub(crate) fn restart_idle(&mut self, vaults: &[Uuid], now: std::time::Instant) {
+        for id in vaults {
+            if let Some(v) = self.open.get_mut(id) {
+                v.last_user_activity = now;
+            }
+        }
+    }
+
+    /// Count `slept` as idle time of every open vault: the idle clock
+    /// stands still while the machine sleeps, on Linux and macOS.
+    pub(crate) fn count_sleep(&mut self, slept: std::time::Duration) {
+        for v in self.open.values_mut() {
+            v.last_user_activity = v.last_user_activity.checked_sub(slept).unwrap_or(v.last_user_activity);
+        }
+    }
+
     /// The vault of the window in the fields, to change it, even while a
     /// `ForVault` message acts on another: what the user does in a
     /// window is that window's vault's (its auto-lock idle anchor).
+    /// Whether the vault the window in the fields shows is open, whatever
+    /// vault the update acts on.
+    pub(crate) fn window_unlocked(&self) -> bool {
+        let window = self.window_id();
+        self.all().any(|v| v.id == window && v.unlocked())
+    }
+
     pub(crate) fn window_vault_mut(&mut self) -> &mut OpenVault {
         self.open.get_mut(&self.window).expect("the window's vault is always open")
     }

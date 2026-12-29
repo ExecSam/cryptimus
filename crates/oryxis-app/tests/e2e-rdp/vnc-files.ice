@@ -11,7 +11,7 @@ mode: Zen
 # once the remote pane moved away, an upload by the folder drawn once the
 # local pane moved into it.
 # Run by the `rdp` CI job, not the E2E shards.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"

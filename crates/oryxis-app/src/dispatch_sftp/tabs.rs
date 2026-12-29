@@ -184,12 +184,12 @@ impl Oryxis {
                 self.vaults.cur_mut().panels.new_tab_picker = false;
                 // ...and the burger menu, the other entry point (its own
                 // flag, so clearing `overlay` above isn't enough); without
-                // this it lingers over the freshly-opened SFTP tab and the
-                // host picker until an extra click.
+                // this it lingers over the freshly-opened SFTP tab until an
+                // extra click.
                 self.vaults.cur_mut().panels.burger_menu = false;
                 self.open_new_sftp_tab();
-                // Empty tab: open the host picker for the remote pane.
-                self.sftp.picker_open = true;
+                // The empty right pane offers "Select host"; picking one
+                // mounts it there.
                 self.sftp.picker_target = crate::state::SftpPaneSide::Right;
             }
             m => return Err(m),

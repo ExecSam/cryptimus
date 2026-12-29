@@ -107,7 +107,7 @@ impl VaultStore {
                 params![id.to_string()],
                 |row| row.get(0),
             )
-            .map_err(|_| VaultError::NotFound(format!("Identity {}", id)))?;
+            .map_err(VaultError::not_found_or(|| format!("Identity {}", id)))?;
 
         match data {
             Some(encrypted) => Ok(Some(self.decrypt_field(&encrypted)?)),
@@ -279,7 +279,7 @@ impl VaultStore {
                 params![id.to_string()],
                 |row| row.get(0),
             )
-            .map_err(|_| VaultError::NotFound(format!("Proxy identity {}", id)))?;
+            .map_err(VaultError::not_found_or(|| format!("Proxy identity {}", id)))?;
 
         match data {
             Some(encrypted) => Ok(Some(self.decrypt_field(&encrypted)?)),

@@ -102,7 +102,7 @@ impl VaultStore {
                 params![id.to_string()],
                 |row| row.get(0),
             )
-            .map_err(|_| VaultError::NotFound(format!("Cloud profile {}", id)))?;
+            .map_err(VaultError::not_found_or(|| format!("Cloud profile {}", id)))?;
 
         match data {
             Some(encrypted) => Ok(Some(self.decrypt_field(&encrypted)?)),

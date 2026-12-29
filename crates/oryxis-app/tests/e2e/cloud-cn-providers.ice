@@ -11,11 +11,11 @@ mode: Zen
 # Tall viewport on purpose: eight plugin rows sit below the fold of the
 # default window and the emulator's wheel does not reach the settings
 # scrollable, so a plain `expect` would miss a row that is there.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle

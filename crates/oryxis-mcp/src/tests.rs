@@ -1808,6 +1808,114 @@ mod tests {
         assert!(err && text.contains("MCP server is disabled"), "{text}");
     }
 
+    /// Work follows the app's lock, Home has no marker of its own.
+    fn work_follows(dir: &std::path::Path) -> (std::sync::Arc<Server>, std::path::PathBuf) {
+        use crate::server::Served;
+        let id = uuid::Uuid::new_v4();
+        let marker = oryxis_vault::change_notice::lock_marker(dir, id);
+        let work = Served::new(id, "work".into(), "Work".into(), test_vault());
+        let home = Served::new(uuid::Uuid::new_v4(), "home".into(), "Home".into(), test_vault());
+        let password = zeroize::Zeroizing::new("test".to_string());
+        (Server::with_vaults(vec![work.following(marker.clone(), password), home]), marker)
+    }
+
+    #[tokio::test]
+    async fn a_vault_locked_in_the_app_is_closed_until_it_is_unlocked_there() {
+        use oryxis_vault::change_notice::set_lock_marker;
+        let dir = tempfile::tempdir().unwrap();
+        let (server, marker) = work_follows(dir.path());
+        let (work, home) = (&server.served()[0], &server.served()[1]);
+        let db = mcp_host("db");
+        work.vault().save_connection(&db, None).unwrap();
+        home.vault().save_connection(&mcp_host("nas"), None).unwrap();
+        work.grant_sudo(db.id, 1);
+
+        set_lock_marker(&marker, true).unwrap();
+        let (_, text) = call(&server, "list_hosts", json!({})).await;
+        assert!(!text.contains("\"db\"") && text.contains("nas"), "{text}");
+        assert!(work.vault().is_locked() && work.vault().list_connections().is_err(), "the file is closed");
+        assert!(!work.sudo_granted(db.id, 1), "what was granted for the session ended with it");
+        for (tool, args) in [
+            ("list_hosts", json!({"vault": "work"})),
+            ("get_host", json!({"id": db.id.to_string()})),
+            ("ssh_execute", json!({"id": db.id.to_string(), "command": "id"})),
+        ] {
+            let (err, text) = call(&server, tool, args).await;
+            assert!(err && text.contains("locked in Cryptimus"), "{tool}: {text}");
+        }
+        home.vault().set_setting("mcp_server_enabled", "false").unwrap();
+        let (err, text) = call(&server, "list_hosts", json!({})).await;
+        assert!(err && text.contains("locked in Cryptimus"), "not \"disabled\": {text}");
+
+        set_lock_marker(&marker, false).unwrap();
+        server.follow_app_locks(false).await;
+        assert!(work.is_locked(), "the timer never opens it, a call does");
+        let (err, text) = call(&server, "get_host", json!({"id": db.id.to_string()})).await;
+        assert!(!err && text.contains("\"db\""), "{text}");
+    }
+
+    /// The password changed while the vault was closed here: the caller hears
+    /// that, not that the app is locked, and each call does not try it again.
+    #[tokio::test]
+    async fn a_password_changed_in_the_app_is_named_and_not_tried_twice() {
+        use oryxis_vault::change_notice::set_lock_marker;
+        let dir = tempfile::tempdir().unwrap();
+        let (server, marker) = work_follows(dir.path());
+        let work = &server.served()[0];
+        let path = work.vault().db_path().to_path_buf();
+        set_lock_marker(&marker, true).unwrap();
+        let (_, text) = call(&server, "list_hosts", json!({"vault": "work"})).await;
+        assert!(text.contains("locked in Cryptimus"), "{text}");
+        let mut app = VaultStore::open(&path).unwrap();
+        app.unlock("test").unwrap();
+        app.set_user_password("another").unwrap();
+        drop(app);
+        // Changed, and still locked there.
+        let (_, text) = call(&server, "list_hosts", json!({"vault": "work"})).await;
+        assert!(text.contains("locked in Cryptimus"), "{text}");
+
+        set_lock_marker(&marker, false).unwrap();
+        for _ in 0..2 {
+            let (err, text) = call(&server, "list_hosts", json!({"vault": "work"})).await;
+            assert!(err && text.contains("password was changed"), "{text}");
+        }
+        // Back to the one it has: a new key file is a new try.
+        let mut app = VaultStore::open(&path).unwrap();
+        app.unlock("another").unwrap();
+        app.set_user_password("test").unwrap();
+        drop(app);
+        let (err, text) = call(&server, "list_hosts", json!({"vault": "work"})).await;
+        assert!(!err, "{text}");
+    }
+
+    /// A call that is under way when the app locks ends then, and does not
+    /// run on for its own timeout.
+    #[tokio::test]
+    async fn locking_the_app_ends_a_call_in_flight() {
+        let dir = tempfile::tempdir().unwrap();
+        let (server, marker) = work_follows(dir.path());
+        // Accepts and never speaks SSH: the dial waits on it.
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut host = mcp_host("silent");
+        host.hostname = "127.0.0.1".into();
+        host.port = silent.local_addr().unwrap().port();
+        server.served()[0].vault().save_connection(&host, Some("pw")).unwrap();
+
+        let started = std::time::Instant::now();
+        let args = json!({"id": host.id.to_string(), "command": "id"});
+        let running = Box::pin(call(&server, "ssh_execute", args));
+        let locking = async {
+            let _accepted = silent.accept().await.unwrap();
+            oryxis_vault::change_notice::set_lock_marker(&marker, true).unwrap();
+            server.follow_app_locks(false).await;
+            // Kept open, so only the lock can end the call.
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        };
+        let ((err, text), ()) = tokio::join!(running, locking);
+        assert!(err && text.contains("locked in Cryptimus"), "{text}");
+        assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+    }
+
     #[tokio::test]
     async fn a_write_with_several_vaults_says_which_vault() {
         let server = two_vaults();

@@ -7,7 +7,7 @@ mode: Zen
 # Plugins panel), superseding the download mirror in Settings >
 # Advanced, and surviving a restart. Toggle switches are hit by
 # position: a toggle row's label is not a button.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Next"
 click "Next"
 click "Next"
@@ -17,7 +17,7 @@ expect "Make it yours"
 expect "Offline mode"
 # The switch sits left of the list's embedded scrollbar, which takes
 # layout width of its own (it no longer floats over the toggles).
-click (793, 358)
+click (796, 364)
 settle
 click "Next"
 settle
@@ -27,7 +27,10 @@ expect "Protect your vault"
 click "Continue without password"
 settle
 expect "Create host"
-click (1175, 64)
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 expect "Advanced"
 click "Advanced"
 settle
@@ -49,13 +52,16 @@ expect "Offline mode is on: the plugin catalog and downloads are paused. Install
 reset
 settle
 expect "Create host"
-click (1175, 64)
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 expect "Advanced"
 click "Advanced"
 settle
 expect "The download mirror does not apply while offline mode is on."
 # Off gives the mirror block back.
-click (1142, 94)
+click (1146, 103)
 settle
 expect "Download mirror"
 absent "The download mirror does not apply while offline mode is on."

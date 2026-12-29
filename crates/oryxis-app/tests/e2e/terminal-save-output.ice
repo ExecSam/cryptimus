@@ -23,7 +23,7 @@ wait "bash (default)"
 settle 250
 expect "bash (default)"
 # Default scheme is Paste: the chip's menu is the door.
-click right (150.00, 20.00)
+click right (360.00, 24.00)
 settle 250
 click "Save Output As…"
 settle 250
@@ -35,7 +35,7 @@ type escape
 settle 250
 absent "scrollback included"
 # Again, and Enter takes the default row: the clipboard.
-click right (150.00, 20.00)
+click right (360.00, 24.00)
 settle 250
 click "Save Output As…"
 settle 250
@@ -58,15 +58,15 @@ expect "Terminal Settings: Right-click"
 type enter
 settle 500
 screenshot save-output-scheme
-click (1058.00, 79.00)
+click (1060.00, 87.00)
 settle 400
-click (1022.00, 121.00)
+click (1060.00, 125.00)
 settle 400
 # Back on the shell: the chip no longer offers it, the terminal does.
-click (150.00, 20.00)
+click (306.00, 24.00)
 settle 400
 timeout 500
-click right (150.00, 20.00)
+click right (360.00, 24.00)
 settle 250
 absent "Save Output"
 expect "Close Tab"

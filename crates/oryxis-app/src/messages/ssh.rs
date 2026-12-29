@@ -105,6 +105,8 @@ pub enum SshMessage {
     /// the ephemeral entry and retries the connect with it.
     QuickAuthSwitch(Uuid, crate::state::QuickAuthChoice),
     SshCloseProgress,
+    /// Fold / unfold the log on the connecting page.
+    SshToggleProgressLogs,
     SshEditFromProgress,
     SshRetry,
     /// A pane's SSH connect failed; surface the error inside the pane.

@@ -57,6 +57,14 @@ impl Oryxis {
         direction: Direction,
         first_wire: Vec<u8>,
     ) -> Task<Message> {
+        // A remote `sz` / `rz` behind the lock screen writes no file here
+        // and gets none: it is cancelled as a declined upload is.
+        if !self.vaults.cur().unlocked() {
+            if let Some(session) = self.term_by_id(pane_id).and_then(|p| p.session.as_ref()) {
+                let _ = session.write(oryxis_zmodem::CANCEL);
+            }
+            return Task::none();
+        }
         // The transport channel that carries the protocol replies.
         // ZMODEM frames are raw bytes, not keystrokes: Telnet's generic
         // input path charset-transcodes and maps line endings (which
@@ -146,6 +154,7 @@ impl Oryxis {
         // #230, split out in PR #286). Snapshotted here because the
         // stream outlives `self`.
         let ask_dest = self.vaults.cur().prefs.zmodem_ask_download_dir;
+        let staging = self.staging_for_pane(pane_id);
         let cancelled = abort.clone();
         let io = TransferIo {
             wire_in,
@@ -170,7 +179,7 @@ impl Oryxis {
                 let spec = match direction {
                     Direction::Download => {
                         let (driver_dir, placement, resume_owner) = if ask_dest {
-                            let staging = match crate::zmodem_delivery::staging_dir() {
+                            let staging = match staging {
                                 Some(dir) => dir,
                                 None => {
                                     let _ = out
@@ -352,6 +361,7 @@ impl Oryxis {
                                 crate::zmodem_delivery::DeliveryEvent::Declined { trailing } => {
                                     ZmodemMessage::ZmodemDeclined(pane_id, trailing)
                                 }
+                                crate::zmodem_delivery::DeliveryEvent::PutAway => ZmodemMessage::ZmodemPutAway,
                             };
                             if out.send(Message::Zmodem(msg)).await.is_err() {
                                 break;
@@ -371,21 +381,41 @@ impl Oryxis {
         Task::stream(stream).map(move |m| Message::ForPane(pane_id, Box::new(m)))
     }
 
-    /// Scan the ZMODEM staging folder once per process
+    /// Where a download of `pane_id` is received while the user is asked:
+    /// with those of the vault its tab belongs to.
+    pub(crate) fn staging_for_pane(&self, pane_id: Uuid) -> Option<std::path::PathBuf> {
+        let vault = self.pane_tab_index(pane_id).and_then(|i| self.tabs[i].vault).unwrap_or(self.vaults.current_id());
+        Some(crate::zmodem_delivery::staging_of(&crate::zmodem_delivery::staging_root()?, vault))
+    }
+
+    /// Scan the acting vault's ZMODEM staging folder once per process
     /// (`zmodem_delivery::scan_staging`): stale parts are expired, and
     /// files a previous process received under "ask" but never saved are
     /// OFFERED, never moved on their own. The scan stands down while any
     /// transfer (this window's or another's) holds the folder, so it can
     /// never touch a live dialog's files. Called at boot for an open
     /// vault and at the unlock otherwise, which is where the offer can
-    /// be shown.
+    /// be shown. What a lock sealed of them for this vault comes back first,
+    /// and the files of no vault in particular join them.
     pub(crate) fn zmodem_sweep_task(&mut self) -> Option<Task<Message>> {
-        if std::mem::replace(&mut self.zmodem_swept, true) {
-            return None;
-        }
-        let staging = crate::zmodem_delivery::staging_dir()?;
+        let root = crate::zmodem_delivery::staging_root()?;
+        let vault = self.vaults.current_id();
+        let staging = crate::zmodem_delivery::staging_of(&root, vault);
+        let due = self.zmodem_swept.insert(vault);
+        let keys = self.vaults.cur().store.as_ref().map(crate::lock_outside::files_keys).unwrap_or_default();
+        let known = crate::lock_outside::known_vaults(self.vaults.all().map(|v| v.id));
+        let (tx, opened) = tokio::sync::oneshot::channel();
+        crate::zmodem_delivery::in_turn(move || {
+            crate::zmodem_delivery::adopt_sealed(&root, vault, &known, &keys);
+            let opened = crate::zmodem_delivery::open_staging(&root, vault, &keys);
+            let _ = tx.send(opened + crate::zmodem_delivery::adopt_unowned(&root, vault, &known));
+        });
         Some(Task::perform(
             async move {
+                // Offered once, and again when a lock had put some away.
+                if opened.await.unwrap_or(0) == 0 && !due {
+                    return (staging, crate::zmodem_delivery::StagingScan::Busy);
+                }
                 let scan = crate::zmodem_delivery::scan_staging(
                     &staging,
                     crate::zmodem_delivery::PART_MAX_AGE,
@@ -615,7 +645,7 @@ impl Oryxis {
                 // since the click would otherwise do nothing visible.
                 self.toast = None;
                 if let Err(e) = crate::util::reveal_in_file_manager(&dir, true) {
-                    tracing::warn!("reveal {} failed: {e}", dir.display());
+                    tracing::warn!("reveal of the download folder failed: {e}");
                     self.set_toast(
                         crate::i18n::t("zmodem_reveal_failed")
                             .replacen("{dir}", &dir.display().to_string(), 1)
@@ -632,7 +662,9 @@ impl Oryxis {
                     .replacen("{staying}", &staying.display().to_string(), 1);
                 self.show_toast_secs(text, 8)
             }
+            ZmodemMessage::ZmodemPutAway => self.show_toast_secs(crate::i18n::t("zmodem_put_away").to_string(), 8),
             ZmodemMessage::ZmodemStagingScanned { staging, orphans } => {
+                crate::lock_outside::forget_old_keys(self);
                 if orphans.is_empty() {
                     return Task::none();
                 }
@@ -642,7 +674,7 @@ impl Oryxis {
                 // scan is re-armed, so the next unlock offers them again
                 // (and a new launch would anyway).
                 if self.error_dialog.is_some() {
-                    self.zmodem_swept = false;
+                    self.zmodem_swept.remove(&self.vaults.current_id());
                     return Task::none();
                 }
                 // Received under "ask" and never answered: the choice is
@@ -717,8 +749,8 @@ impl Oryxis {
                 )
             }
             ZmodemMessage::ZmodemOrphansPlaced { dir, moved, failed } => {
-                for (staying, err) in &failed {
-                    tracing::warn!("saving {} to {} failed: {err}", staying.display(), dir.display());
+                for (_, err) in &failed {
+                    tracing::warn!("saving a received file failed: {err}");
                 }
                 // A failure outranks the success line: the file that did
                 // not move is the one the user has to go and find.

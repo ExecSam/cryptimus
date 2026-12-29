@@ -68,8 +68,19 @@ impl Oryxis {
                 self.vaults.cur_mut().panels.export_dialog = true;
                 self.vaults.cur_mut().export_password = String::new();
                 self.vaults.cur_mut().export_include_keys = true;
-                self.vaults.cur_mut().export_selection = oryxis_vault::ExportSelection::all();
-                self.vaults.cur_mut().export_status = None;
+                let listed = self.vaults.cur().store.as_ref().map(oryxis_vault::preview_export);
+                let slot = self.vaults.cur_mut();
+                slot.export_selection = oryxis_vault::ExportSelection::all();
+                slot.export_expanded.clear();
+                slot.export_status = None;
+                slot.export_summary = match listed {
+                    Some(Ok(summary)) => Some(summary),
+                    Some(Err(e)) => {
+                        slot.export_status = Some(Err(e.to_string()));
+                        None
+                    }
+                    None => None,
+                };
             }
             ShareMessage::ExportPasswordChanged(v) => {
                 self.vaults.cur_mut().export_password = v.into_inner();
@@ -78,7 +89,22 @@ impl Oryxis {
                 self.vaults.cur_mut().export_include_keys = !self.vaults.cur_mut().export_include_keys;
             }
             ShareMessage::ExportToggleCategory(cat) => {
-                self.vaults.cur_mut().export_selection.toggle(cat);
+                let slot = self.vaults.cur_mut();
+                if let Some(summary) = &slot.export_summary {
+                    slot.export_selection.toggle_category(cat, summary);
+                }
+            }
+            ShareMessage::ExportToggleItem(cat, id) => {
+                let slot = self.vaults.cur_mut();
+                if let Some(summary) = &slot.export_summary {
+                    slot.export_selection.toggle_item(cat, id, summary);
+                }
+            }
+            ShareMessage::ExportExpandCategory(cat) => {
+                let open = &mut self.vaults.cur_mut().export_expanded;
+                if !open.remove(&cat) {
+                    open.insert(cat);
+                }
             }
             ShareMessage::ExportConfirm => {
                 if self.vaults.cur().export_password.is_empty() {
@@ -93,7 +119,7 @@ impl Oryxis {
                     let options = oryxis_vault::ExportOptions {
                         include_private_keys: self.vaults.cur().export_include_keys,
                         filter: oryxis_vault::ExportFilter::All,
-                        selection: self.vaults.cur().export_selection,
+                        selection: self.vaults.cur().export_selection.clone(),
                     };
                     match oryxis_vault::export_vault(vault, &self.vaults.cur().export_password, options) {
                         Ok(data) => {
@@ -102,9 +128,12 @@ impl Oryxis {
                             // off the event loop so the UI keeps painting.
                             return Task::perform(
                                 tokio::task::spawn_blocking(move || {
+                                    if let Some(path) = harness_transfer_file() {
+                                        return Some(write_export_file(&path, &data));
+                                    }
                                     let path = rfd::FileDialog::new()
                                         .set_title(crate::i18n::t("export_vault"))
-                                        .add_filter("Oryxis Export", &["oryxis"])
+                                        .add_filter("Cryptimus Export", &["oryxis"])
                                         .set_file_name("vault.oryxis")
                                         .save_file()?;
                                     Some(write_export_file(&path, &data))
@@ -155,28 +184,13 @@ impl Oryxis {
                     })
                     .collect();
                 let data = crate::importers::csv::render(&rows);
-                return Task::perform(
-                    tokio::task::spawn_blocking(move || {
-                        // Same off-the-event-loop rule as the vault
-                        // export: the native dialog blocks its thread.
-                        let path = rfd::FileDialog::new()
-                            .set_title(crate::i18n::t("export_hosts_csv"))
-                            .add_filter("CSV", &["csv"])
-                            .set_file_name("oryxis-hosts.csv")
-                            .save_file()?;
-                        Some(
-                            write_export_file(&path, data.as_bytes())
-                                .map(|_| path.display().to_string()),
-                        )
-                    }),
-                    |res| match res {
-                        Ok(Some(status)) => {
-                            Message::Share(ShareMessage::ExportHostsCsvCompleted(status))
-                        }
-                        // Dialog cancelled or task panicked: nothing to say.
-                        _ => Message::NoOp,
-                    },
-                );
+                let dialog = rfd::FileDialog::new()
+                    .set_title(crate::i18n::t("export_hosts_csv"))
+                    .add_filter("CSV", &["csv"])
+                    .set_file_name("oryxis-hosts.csv");
+                return self.save_export(dialog, data, |done| {
+                    Message::Share(ShareMessage::ExportHostsCsvCompleted(done))
+                });
             }
             ShareMessage::ExportHostsCsvCompleted(result) => match result {
                 Ok(path) => {
@@ -601,10 +615,13 @@ impl Oryxis {
                 // messages route back into the dialog state.
                 return Task::perform(
                     tokio::task::spawn_blocking(|| {
-                        let path = rfd::FileDialog::new()
-                            .set_title(crate::i18n::t("import_vault"))
-                            .add_filter("Oryxis Export", &["oryxis"])
-                            .pick_file()?;
+                        let path = match harness_transfer_file() {
+                            Some(path) => path,
+                            None => rfd::FileDialog::new()
+                                .set_title(crate::i18n::t("import_vault"))
+                                .add_filter("Cryptimus Export", &["oryxis"])
+                                .pick_file()?,
+                        };
                         Some(match std::fs::read(&path) {
                             Ok(data) if oryxis_vault::is_valid_export(&data) => Ok(data),
                             Ok(_) => Err("Invalid export file".to_string()),
@@ -646,6 +663,7 @@ impl Oryxis {
                             // Pre-check every category the file carries;
                             // the user unchecks to narrow.
                             self.vaults.cur_mut().vault_import.selection = summary.default_selection();
+                            self.vaults.cur_mut().vault_import.expanded.clear();
                             self.vaults.cur_mut().vault_import.summary = Some(summary);
                             self.vaults.cur_mut().vault_import.status = None;
                         }
@@ -662,7 +680,22 @@ impl Oryxis {
                 // Only categories present in the file are interactive in
                 // the UI, but guard anyway, toggling an absent one is a
                 // no-op since it stays empty in the payload.
-                self.vaults.cur_mut().vault_import.selection.toggle(cat);
+                let import = &mut self.vaults.cur_mut().vault_import;
+                if let Some(summary) = &import.summary {
+                    import.selection.toggle_category(cat, summary);
+                }
+            }
+            ShareMessage::ImportToggleItem(cat, id) => {
+                let import = &mut self.vaults.cur_mut().vault_import;
+                if let Some(summary) = &import.summary {
+                    import.selection.toggle_item(cat, id, summary);
+                }
+            }
+            ShareMessage::ImportExpandCategory(cat) => {
+                let open = &mut self.vaults.cur_mut().vault_import.expanded;
+                if !open.remove(&cat) {
+                    open.insert(cat);
+                }
             }
             ShareMessage::ImportConfirm => {
                 if self.vaults.cur().vault_import.password.is_empty() {
@@ -729,6 +762,7 @@ impl Oryxis {
             }
             ShareMessage::ExportImportDismiss => {
                 self.vaults.cur_mut().panels.export_dialog = false;
+                self.vaults.cur_mut().export_summary = None;
                 self.vaults.cur_mut().panels.import_dialog = false;
                 self.vaults.cur_mut().import_target_group = None;
                 self.vaults.cur_mut().export_status = None;
@@ -913,7 +947,7 @@ impl Oryxis {
                         tokio::task::spawn_blocking(move || {
                             rfd::FileDialog::new()
                                 .set_title(title)
-                                .add_filter("Oryxis Export", &["oryxis"])
+                                .add_filter("Cryptimus Export", &["oryxis"])
                                 .set_file_name(&default_name)
                                 .save_file()
                         }),
@@ -923,6 +957,16 @@ impl Oryxis {
                         },
                     );
                 }
+            }
+            ShareMessage::WriteExport { path, body, done } => {
+                return Task::perform(
+                    tokio::task::spawn_blocking(move || {
+                        write_private_file(&path, body.into_zeroizing().as_bytes())
+                            .map(|()| path.display().to_string())
+                            .map_err(|e| e.to_string())
+                    }),
+                    move |written| done(written.unwrap_or_else(|e| Err(e.to_string()))),
+                );
             }
             ShareMessage::SharePathChosen(path) => {
                 // This message arrives from the blocking save-dialog
@@ -1199,7 +1243,7 @@ impl Oryxis {
             let options = oryxis_vault::ExportOptions {
                 include_private_keys: self.vaults.cur().export_include_keys,
                 filter: oryxis_vault::ExportFilter::All,
-                selection: self.vaults.cur().export_selection,
+                selection: self.vaults.cur().export_selection.clone(),
             };
             match oryxis_vault::export_vault(vault, &self.vaults.cur().export_password, options) {
                 Ok(d) => Some(d),
@@ -1440,20 +1484,49 @@ impl Oryxis {
 /// keeps a stranger from the easy first step of copy/exfiltrate).
 /// Returns the status line for the dialog.
 fn write_export_file(path: &std::path::Path, data: &[u8]) -> Result<String, String> {
-    match std::fs::write(path, data) {
-        Ok(()) => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-            }
-            Ok(format!("Exported to {}", path.display()))
-        }
+    match write_private_file(path, data) {
+        Ok(()) => Ok(format!("Exported to {}", path.display())),
         Err(e) => Err(format!("Write failed: {}", e)),
     }
 }
 
+/// Write a file only its owner reads (0600 on Unix; Windows relies on the
+/// profile's access lists like every SSH tool there).
+pub(crate) fn write_private_file(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, data)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
 impl Oryxis {
+    /// Ask where `body`, text out of the acting vault, goes, and write it
+    /// there if the vault is still open by then; `done` gets the path or
+    /// the error. A dismissed dialog reports nothing.
+    ///
+    /// The dialog is the system's: it stays up while the app locks behind
+    /// it, and whoever comes by can press Save.
+    pub(crate) fn save_export(
+        &self,
+        dialog: rfd::FileDialog,
+        body: String,
+        done: fn(Result<String, String>) -> Message,
+    ) -> Task<Message> {
+        let vault = self.vaults.current_id();
+        let body = crate::messages::Redacted::from(body);
+        Task::perform(tokio::task::spawn_blocking(move || dialog.save_file()), move |picked| match picked {
+            Ok(Some(path)) => {
+                let write = ShareMessage::WriteExport { path, body: body.clone(), done };
+                Message::ForVault(vault, Box::new(Message::Share(write)))
+            }
+            // Dismissed, or the blocking task died.
+            _ => Message::NoOp,
+        })
+    }
+
     /// Try a confCons.xml with the given file password (`None` = the
     /// mRemoteNG default). A protected file parks its bytes in the
     /// hub, which grows a password row and retries via
@@ -1646,9 +1719,9 @@ impl Oryxis {
         let pending = crate::state::PendingImport {
             data,
             password: self.vaults.cur().vault_import.password.clone(),
-            selection: self.vaults.cur().vault_import.selection,
+            selection: self.vaults.cur().vault_import.selection.clone(),
         };
-        let id = match self.make_vault(&name, None) {
+        let id = match self.make_vault(&name) {
             Ok(id) => id,
             Err(e) => {
                 self.vaults.cur_mut().vault_import.status = Some(Err(e));
@@ -1684,6 +1757,16 @@ impl Oryxis {
             Err(e) => self.show_toast(crate::i18n::t("import_into_new_vault_failed").replacen("{error}", &e.to_string(), 1)),
         }
     }
+}
+
+/// The file a harness run exports to and imports from, in place of the
+/// native dialog it cannot drive. Always `None` in the shipped app.
+fn harness_transfer_file() -> Option<std::path::PathBuf> {
+    #[cfg(feature = "harness")]
+    if crate::harness::is_sandboxed() {
+        return std::env::var_os("ORYXIS_HARNESS_TRANSFER_FILE").map(Into::into);
+    }
+    None
 }
 
 /// What an import brought in, as the toast and the dialog say it: the

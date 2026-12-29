@@ -6,24 +6,24 @@ mode: Zen
 # writes them into its own. Personal syncs with a folder; a second
 # vault pointed at the same folder is refused at its first round, the
 # refusal naming the vault that already syncs there.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle
 # Personal: sync on (Features & Plugins), folder transport, first round.
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 click "Features & Plugins"
 settle
-click (1338, 207)
+click (1340, 223)
 # Sync on mounts an engine that keeps running: no instruction reports
 # done from here, so each waits out a short timeout instead (71s -> 44s
 # from 5 s to 1.5 s, two clean local passes, 2026-10-20).
 timeout 1500
 settle
-click (60, 487)
+click "Sync"
 settle
 # A vault's first visit to Sync opens the setup assistant: skipped here.
 click "Skip setup"
@@ -40,8 +40,12 @@ settle
 click "Sync Now"
 settle 800
 expect "Synced, 0 records from the snapshot"
-# A second vault, Work, made from the switcher on the Home tab.
-click (133, 21)
+# A second vault, Work, made from the switcher on the Home tab. Its
+# chevron is only there while the Home tab is in front, so go Home first.
+# With sync on the tab has no "sync off" cloud, so the chevron sits left.
+click "Vaults"
+settle 250
+click (142, 24)
 settle 250
 click "New vault…"
 settle 250
@@ -52,15 +56,15 @@ click "Continue without password"
 settle 250
 expect "Work"
 # Work: sync on, the same folder.
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 click "Features & Plugins"
 settle
-click (1338, 207)
+click (1340, 223)
 settle
-click (60, 487)
+click "Sync"
 settle
 # A vault's first visit to Sync opens the setup assistant: skipped here.
 click "Skip setup"

@@ -62,7 +62,7 @@ impl Oryxis {
         // not have yet. Dialling now would fail the tab for a scan that
         // had not run; the queue starts one and waits for it instead.
         if let Some(&front) = self.vaults.cur().launch_dials.front()
-            && self.local_terminals.is_none()
+            && self.vaults.cur().local_terminals.is_none()
             && self.queued_tab_needs_terminal_list(front)
         {
             if self.local_terminals_scanning {
@@ -251,7 +251,7 @@ impl Oryxis {
             crate::state::TabRef::Terminal(id) => {
                 if self.vaults.cur().launch_dials.iter().any(|q| *q == id) {
                     self.vaults.cur_mut().launch_dials.retain(|q| *q != id);
-                    if self.local_terminals.is_none() && self.queued_tab_needs_terminal_list(id) {
+                    if self.vaults.cur().local_terminals.is_none() && self.queued_tab_needs_terminal_list(id) {
                         // Its terminal list is not there yet: first in
                         // line instead, dialled by the funnel once the
                         // scan it starts has answered, and SELECTED

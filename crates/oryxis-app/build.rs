@@ -12,10 +12,10 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_manifest_file("../../resources/manifest.xml");
         res.set_icon("../../resources/logo.ico");
-        res.set("FileDescription", "Oryxis SSH Client");
-        res.set("ProductName", "Oryxis");
-        res.set("CompanyName", "Oryxis");
-        res.set("LegalCopyright", "Copyright (C) Oryxis authors");
+        res.set("FileDescription", "Cryptimus SSH Client");
+        res.set("ProductName", "Cryptimus");
+        res.set("CompanyName", "Cryptimus");
+        res.set("LegalCopyright", "Copyright (C) Oryxis and Cryptimus authors");
         res.set("OriginalFilename", "oryxis.exe");
         res.set("InternalName", "oryxis");
         // Comment string includes "terminal" / "SSH" / "productivity" so heuristic

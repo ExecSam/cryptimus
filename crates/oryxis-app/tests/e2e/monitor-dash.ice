@@ -15,7 +15,7 @@ settle
 absent "Monitoring"
 # Through the burger so the flow doesn't depend on the gear's pixel
 # position (same reasoning as settings-tab.ice).
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
@@ -26,10 +26,11 @@ expect "Host monitoring"
 # not flip it); this file declares its own viewport so the coordinate
 # is deterministic, and the `expect "Monitoring"` below is the loud
 # failure if a row is ever inserted above this one.
-click (1181, 298)
+click (1181, 313)
 settle
-# Back to the vault area: the pill strip now carries the entry.
-click (57, 20)
+# Back to the vault area (the "Vaults" tab): the left rail now carries the
+# entry.
+click (95, 24)
 settle
 expect "Monitoring"
 click "Monitoring"

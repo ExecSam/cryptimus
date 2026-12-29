@@ -507,7 +507,9 @@ impl Oryxis {
                 || self
                     .tabs
                     .iter()
-                    .any(|t| !t.files_state.edit_watches.is_empty()))
+                    .any(|t| !t.files_state.edit_watches.is_empty())
+                // A local copy whose surface closed goes on this tick too.
+                || crate::edit_copies::any_open())
         {
             subs.push(
                 iced::time::every(std::time::Duration::from_secs(2))
@@ -739,10 +741,24 @@ impl Oryxis {
         // The 30 s cadence bounds the overshoot past the configured idle
         // threshold; the handler compares each vault against the input
         // in its own windows (`OpenVault::auto_lock_due`).
-        if self.vaults.all().any(|v| v.auto_lock_armed()) {
+        // A vault being converted locks with the system too, once it is done.
+        if self
+            .vaults
+            .all()
+            .any(|v| v.auto_lock_armed() || v.vault_ui.state == crate::state::VaultState::Converting)
+        {
+            #[cfg(windows)]
+            subs.push(Subscription::run(crate::os_lock::events));
             subs.push(
                 iced::time::every(std::time::Duration::from_secs(30))
                     .map(|_| Message::Settings(SettingsMessage::AutoLockTick)),
+            );
+        }
+
+        if self.vaults.cur().vault_ui.open_busy {
+            subs.push(
+                iced::time::every(std::time::Duration::from_secs(2))
+                    .map(|_| Message::Vault(crate::app::VaultMessage::RetryVaultOpen)),
             );
         }
 

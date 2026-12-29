@@ -504,6 +504,8 @@ impl Oryxis {
             )
             .size(13)
             .color(OryxisColors::t().text_secondary),
+            Space::new().height(6),
+            crate::widgets::plain_file_note(),
         ];
         let to = |dest| Message::Terminal(TerminalMessage::TerminalSaveOutputTo(dest));
         let buttons = crate::widgets::dir_row(vec![
@@ -585,7 +587,7 @@ impl Oryxis {
         // Product names, deliberately untranslated; the sentence
         // around them localizes.
         const SOURCES: [&str; 8] = [
-            "Oryxis export (.oryxis)",
+            "Cryptimus export (.oryxis)",
             "OpenSSH config (~/.ssh/config)",
             "PuTTY / KiTTY sessions (.reg export)",
             "WinSCP sites (WinSCP.ini / .reg export)",

@@ -332,7 +332,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(120)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
                 ),
@@ -372,7 +372,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(120)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
             ),
@@ -427,7 +427,7 @@ impl Oryxis {
                         .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                         .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                         .width(120)
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_pick_list_style)
                         .boxed(),
                 ),
@@ -511,7 +511,7 @@ impl Oryxis {
                 .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                 .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                 .width(140)
-                .padding(10)
+                .padding(crate::widgets::FIELD_PADDING)
                 .style(crate::widgets::rounded_pick_list_style)
                 .boxed(),
             ),
@@ -566,7 +566,7 @@ impl Oryxis {
                         .id(iced::widget::Id::new("editor-proxy-command"))
                         .on_input(|v| Message::Editor(EditorMessage::EditorProxyCommandChanged(v)))
                         .on_submit_maybe(self.hp_submit())
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                         .boxed(),
                     ),
@@ -589,7 +589,7 @@ impl Oryxis {
                         .id(iced::widget::Id::new("editor-proxy-host"))
                         .on_input(|v| Message::Editor(EditorMessage::EditorProxyHostChanged(v)))
                         .on_submit_maybe(self.hp_submit())
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                         .boxed(),
                     ),
@@ -623,7 +623,7 @@ impl Oryxis {
                         .id(iced::widget::Id::new("editor-proxy-username"))
                         .on_input(|v| Message::Editor(EditorMessage::EditorProxyUsernameChanged(v)))
                         .on_submit_maybe(self.hp_submit())
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                         .boxed(),
                     ),

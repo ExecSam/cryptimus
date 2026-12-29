@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use iced::Task;
 use oryxis_sync::cloud::{self, App, Auth, CloudError, Grant, Place, Provider, Target};
-use oryxis_vault::VaultStore;
+use oryxis_vault::{VaultKeys, VaultStore};
 
 use crate::app::{CloudSyncMessage, Message, Oryxis};
 use crate::dispatch_sync::SyncRoundTrigger;
@@ -82,21 +82,17 @@ fn describe_round(provider: Provider, error: CloudError) -> CloudFailure {
         CloudError::Service(e) => named("cloud_sync_refused", provider).replace("{error}", &e),
         // The merge's own words: the passphrase recovery hint reads them.
         CloudError::Sync(e) => e,
+        CloudError::ShortPassphrase => t("sync_passphrase_short").to_string(),
         CloudError::Save(e) => t("cloud_sync_save_failed").replace("{error}", &e),
     };
     CloudFailure { text, sign_in_again }
 }
 
-/// A vault handle of the task's own, unlocked on a worker (Argon2id is
-/// about a second): the round merges through it, and a renewed grant is
-/// saved through it.
-async fn own_vault(db_path: PathBuf, master_password: Option<zeroize::Zeroizing<String>>) -> Result<Arc<Mutex<VaultStore>>, String> {
+/// A vault handle of the task's own, opened on a worker: the round merges
+/// through it, and a renewed grant is saved through it.
+async fn own_vault(db_path: PathBuf, keys: VaultKeys) -> Result<Arc<Mutex<VaultStore>>, String> {
     tokio::task::spawn_blocking(move || {
-        let mut vault = VaultStore::open(&db_path).map_err(|e| e.to_string())?;
-        match master_password.as_deref() {
-            Some(pw) => vault.unlock(pw).map_err(|e| e.to_string())?,
-            None => vault.open_without_password().map_err(|e| e.to_string())?,
-        }
+        let vault = crate::sync_runtime::open_with_keys(&db_path, &keys).map_err(|e| e.to_string())?;
         Ok::<_, String>(Arc::new(Mutex::new(vault)))
     })
     .await
@@ -333,11 +329,9 @@ impl Oryxis {
         let Some(place) = self.cloud_place(provider) else {
             return Task::none();
         };
-        let Some(vault) = &self.vaults.cur().store else {
+        let Some((db_path, keys)) = self.vaults.cur().second_handle() else {
             return Task::none();
         };
-        let db_path = vault.db_path().to_path_buf();
-        let master_password = self.vaults.cur().master_password.clone();
         let grant = Arc::clone(&form.grant);
         let repo = match &place {
             Place::Repository(repo) => Some(repo.clone()),
@@ -346,7 +340,7 @@ impl Oryxis {
         self.vaults.cur_mut().sync.cloud_mut(provider).folders_loading = true;
         Task::perform(
             async move {
-                let vault = own_vault(db_path, master_password).await?;
+                let vault = own_vault(db_path, keys).await?;
                 let save = saver(vault, provider);
                 let auth = Auth { app: &app, grant: &grant, save: &save };
                 cloud::folders(&place, &auth).await.map_err(|e| describe_round(provider, e).text)
@@ -560,16 +554,14 @@ impl Oryxis {
         if !self.vaults.cur().sync.github.connected() || self.vaults.cur().sync.github.repos_loading {
             return Task::none();
         }
-        let Some(vault) = &self.vaults.cur().store else {
+        let Some((db_path, keys)) = self.vaults.cur().second_handle() else {
             return Task::none();
         };
-        let db_path = vault.db_path().to_path_buf();
-        let master_password = self.vaults.cur().master_password.clone();
         let grant = Arc::clone(&self.vaults.cur().sync.github.grant);
         self.vaults.cur_mut().sync.github.repos_loading = true;
         Task::perform(
             async move {
-                let vault = own_vault(db_path, master_password).await?;
+                let vault = own_vault(db_path, keys).await?;
                 let save = saver(vault, Provider::GitHub);
                 let auth = Auth { app: &app, grant: &grant, save: &save };
                 cloud::repositories(&auth).await.map_err(|e| describe_round(Provider::GitHub, e).text)
@@ -621,17 +613,15 @@ impl Oryxis {
         let target = Target { place, folder };
         // Another vault syncing with the same target would merge into
         // this one (`sync_targets`).
-        if let Some(other) = self.sync_target_taken_by() {
-            return fail(self, Self::sync_target_taken_text(&other));
+        if let Some(refusal) = self.sync_target_refusal() {
+            return fail(self, refusal);
         }
-        let Some(vault) = &self.vaults.cur().store else {
+        let Some((db_path, keys)) = self.vaults.cur().second_handle() else {
             return Task::none();
         };
         let Some(key) = self.sync_round_passphrase(trigger) else {
             return fail(self, t("sftp_sync_no_passphrase").to_string());
         };
-        let db_path = vault.db_path().to_path_buf();
-        let master_password = self.vaults.cur().master_password.clone();
         // Same fallback as the Git transport: the commit names a device.
         let device = if self.device_prefs.sync_device_name.trim().is_empty() {
             "oryxis-device".to_string()
@@ -644,6 +634,7 @@ impl Oryxis {
         form.status = None;
         // Remember what seals this snapshot, so the commit at the end
         // writes that key and not whatever the field holds by then.
+        let may_start_group = key.may_start_group();
         let passphrase = self.arm_round_passphrase(key);
         Task::perform(
             async move {
@@ -653,12 +644,12 @@ impl Oryxis {
                 .await
                 .unwrap_or_else(|e| Err(format!("join: {e}")))
                 .map_err(|text| CloudFailure { text, sign_in_again: false })?;
-                let vault = own_vault(db_path, master_password)
+                let vault = own_vault(db_path, keys)
                     .await
                     .map_err(|text| CloudFailure { text, sign_in_again: false })?;
                 let save = saver(Arc::clone(&vault), provider);
                 let auth = Auth { app: &app, grant: &grant, save: &save };
-                cloud::sync_round(&target, &auth, vault, secret, &device)
+                cloud::sync_round(&target, &auth, vault, secret, may_start_group, &device)
                     .await
                     .map_err(|e| describe_round(provider, e))
             },

@@ -43,6 +43,11 @@ impl Oryxis {
                     progress.logs.push((step, log));
                 }
             }
+            SshMessage::SshToggleProgressLogs => {
+                if let Some(progress) = &mut self.connecting {
+                    progress.show_logs = !progress.show_logs;
+                }
+            }
             SshMessage::SshCloseProgress => {
                 // Closing the card while the dial is still running STOPS
                 // it: the task is aborted, and the transport's

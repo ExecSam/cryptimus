@@ -59,7 +59,7 @@ impl std::fmt::Debug for PeerGuard {
 }
 
 /// The refusal both pairing sides give for [`PeerGuard`].
-pub(super) const PAIRED_ELSEWHERE: &str = "This device is already paired with another vault here";
+pub(super) const PAIRED_ELSEWHERE: &str = "This device is already paired with another vault here, or another vault is still locked: unlock each vault once and try again";
 
 /// URL scheme + path prefix for shareable pairing links.
 pub(super) const PAIRING_LINK_PREFIX: &str = "oryxis://pair/";

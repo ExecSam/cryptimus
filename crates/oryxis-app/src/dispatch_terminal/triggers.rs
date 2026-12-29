@@ -49,6 +49,12 @@ impl Oryxis {
         line: &str,
         action: &TriggerAction,
     ) -> Task<Message> {
+        // The rules stay with a soft-locked pane, what they do does not:
+        // a remote line must not type a snippet into a shell nobody sees,
+        // nor quote itself in a notification.
+        if !self.vaults.cur().unlocked() {
+            return Task::none();
+        }
         match action {
             TriggerAction::None => {}
             TriggerAction::Beep => crate::util::play_system_beep(),

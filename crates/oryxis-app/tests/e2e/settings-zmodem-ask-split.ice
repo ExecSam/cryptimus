@@ -9,11 +9,13 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
-click "SFTP"
+# The section row in the Settings list, by position: the strip's fixed
+# SFTP tab carries the same label and comes first.
+click (93, 454)
 settle
 expect "Ask where to save SFTP downloads"
 expect "Ask where to save ZMODEM downloads"

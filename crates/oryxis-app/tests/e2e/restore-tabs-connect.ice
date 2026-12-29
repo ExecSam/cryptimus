@@ -22,11 +22,14 @@ mode: Zen
 # A local shell is the only session a headless run can open with no
 # host. `reset` keeps the sandbox vault, so the rows written as the
 # strip changed are what the restart reads.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
-click (1168, 55)
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 expect "Terminal Settings"
 click #search-settings
 type "restore last"
@@ -34,14 +37,14 @@ settle 400
 expect "Restore last session's tabs"
 type enter
 settle 500
-click (1140, 70)
+click (1145, 79)
 settle 400
 expect "Restored tabs connect"
 expect "Open on the tab that was active"
-click (1140, 187)
+click (1145, 194)
 settle 400
 screenshot restore-tabs-connect-landing-on
-click (402, 20)
+click (482, 24)
 expect "Local Shell"
 timeout 800
 click "Local Shell"
@@ -56,7 +59,7 @@ absent "Create host"
 expect "bash (default)"
 screenshot restore-tabs-connect-landed
 # Second half, from the tab the landing put us on.
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
@@ -67,11 +70,11 @@ expect "Restore last session's tabs"
 type enter
 settle 500
 # The pick opens under its own row; "At launch" is its second option.
-click (1068, 129)
+click (1068, 137)
 settle 300
 click (1068, 211)
 settle 300
-click (1140, 187)
+click (1145, 194)
 settle 400
 screenshot restore-tabs-connect-launch-picked
 reset

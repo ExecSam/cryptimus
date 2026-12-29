@@ -16,17 +16,17 @@ impl Oryxis {
         let quick_flow = self.vaults.cur().editor_form.quick_flow;
         let save_primary = !quick_flow;
         let save_btn_bg = if save_primary && has_address {
-            OryxisColors::t().accent
+            OryxisColors::t().button_bg
         } else {
-            OryxisColors::t().bg_surface
+            OryxisColors::t().bg_hover
         };
         let make_save_btn = |app: &Self| -> Element<'_, Message> {
             app.panel_nav_slot(
                 crate::keynav::RowAction::activate(Message::Editor(EditorMessage::EditorSave)),
                 8.0,
                 button(
-                    container(text(crate::i18n::t("save")).size(14).color(OryxisColors::t().text_primary))
-                        .padding(Padding { top: 12.0, right: 0.0, bottom: 12.0, left: 0.0 })
+                    container(text(crate::i18n::t("save")).size(14).font(crate::theme::system_ui_bold()).color(OryxisColors::t().text_primary))
+                        .padding(Padding { top: 4.0, right: 0.0, bottom: 4.0, left: 0.0 })
                         .width(Length::Fill)
                         .center_x(Length::Fill),
                 )
@@ -69,9 +69,9 @@ impl Oryxis {
         // written to the vault.
         let make_connect_btn = |app: &Self| -> Element<'_, Message> {
             let connect_bg = if quick_flow && has_address {
-                OryxisColors::t().accent
+                OryxisColors::t().button_bg
             } else {
-                OryxisColors::t().bg_surface
+                OryxisColors::t().bg_hover
             };
             let btn = app.panel_nav_slot(
                 crate::keynav::RowAction::activate(Message::Editor(EditorMessage::EditorConnectWithoutSaving)),
@@ -79,14 +79,14 @@ impl Oryxis {
                 button(
                     container(
                         text(crate::i18n::t("connect"))
-                            .size(14)
+                            .size(14).font(crate::theme::system_ui_bold())
                             .color(if has_address {
                                 OryxisColors::t().text_primary
                             } else {
-                                OryxisColors::t().text_muted
+                                crate::theme::faint_text()
                             }),
                     )
-                    .padding(Padding { top: 12.0, right: 0.0, bottom: 12.0, left: 0.0 })
+                    .padding(Padding { top: 4.0, right: 0.0, bottom: 4.0, left: 0.0 })
                     .width(Length::Fill)
                     .center_x(Length::Fill),
                 )

@@ -9,13 +9,12 @@ mode: Zen
 # so Enter toggles the eye instead of flipping the master-password
 # switch (which would open the "Set Password" form). The sync
 # passphrase field (set-sync-sftp-passphrase) has the same problem.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle
-# Through the burger menu rather than the toolbar gear, so the flow
-# doesn't depend on the gear's pixel position at this viewport width.
-click (19, 20)
+# Settings lives in the burger menu.
+click (24, 24)
 settle
 click "Settings"
 settle
@@ -54,10 +53,10 @@ expect "Export Vault"
 # input with real iced focus and no ring. If the row were ringed on top
 # of the focus, the arrows below would walk the ring up to the "New
 # connection defaults" header row and Enter would collapse the card,
-# hiding the row the final expect needs. Sidebar click by coordinates:
-# the Security section still on screen shows "Connection history",
-# which a substring text selector for "Connection" could hit.
-click (59, 201)
+# hiding the row the final expect needs. "Connection" is the sidebar
+# row alone: a selector matches the whole text, so the "Connection
+# history" row still on screen is not it.
+click "Connection"
 settle
 expect "Keepalive (override)"
 click #set-connection-default-port

@@ -91,6 +91,129 @@ struct ExportPayload {
     custom_terminal_themes: Vec<CustomTerminalTheme>,
 }
 
+impl ExportPayload {
+    /// Drop the records the user unticked, and the login scripts and
+    /// custom fields that only those hosts used: what is unticked must
+    /// not travel, a script's text included.
+    fn leave_out(&mut self, excluded: &std::collections::HashSet<uuid::Uuid>) {
+        if excluded.is_empty() {
+            return;
+        }
+        let stays = |id: &uuid::Uuid| !excluded.contains(id);
+        let hosts_dropped = self.connections.iter().any(|c| !stays(&c.connection.id));
+        self.connections.retain(|c| stays(&c.connection.id));
+        self.groups.retain(|g| stays(&g.id));
+        self.keys.retain(|k| stays(&k.key.id));
+        self.identities.retain(|i| stays(&i.identity.id));
+        self.proxy_identities.retain(|p| stays(&p.proxy_identity.id));
+        self.cloud_profiles.retain(|c| stays(&c.profile.id));
+        self.snippets.retain(|s| stays(&s.id));
+        self.known_hosts.retain(|k| stays(&k.id));
+        self.rdp_certificates.retain(|c| stays(&c.id));
+        self.port_forward_rules.retain(|r| stays(&r.id));
+        self.session_groups.retain(|g| stays(&g.id));
+        if hosts_dropped {
+            let connections = &self.connections;
+            self.login_scripts
+                .retain(|s| connections.iter().any(|c| c.connection.login_script_id == Some(s.id)));
+            self.custom_fields.retain(|f| {
+                connections.iter().any(|c| c.connection.custom_fields.iter().any(|v| v.field_id == f.id))
+            });
+        }
+    }
+
+    fn items(&self) -> Vec<ExportItem> {
+        list_items(
+            self.connections.iter().map(|c| &c.connection),
+            &self.groups,
+            self.keys.iter().map(|k| &k.key),
+            self.identities.iter().map(|i| &i.identity),
+            self.proxy_identities.iter().map(|p| &p.proxy_identity),
+            self.cloud_profiles.iter().map(|c| &c.profile),
+            &self.snippets,
+            &self.known_hosts,
+            &self.rdp_certificates,
+            &self.port_forward_rules,
+            &self.session_groups,
+        )
+    }
+}
+
+/// Name every record, sorted within its category.
+#[allow(clippy::too_many_arguments)]
+fn list_items<'a>(
+    connections: impl Iterator<Item = &'a Connection>,
+    groups: &'a [Group],
+    keys: impl Iterator<Item = &'a SshKey>,
+    identities: impl Iterator<Item = &'a Identity>,
+    proxy_identities: impl Iterator<Item = &'a ProxyIdentity>,
+    cloud_profiles: impl Iterator<Item = &'a CloudProfile>,
+    snippets: &'a [Snippet],
+    known_hosts: &'a [KnownHost],
+    rdp_certificates: &'a [RdpCertificate],
+    port_forward_rules: &'a [PortForwardRule],
+    session_groups: &'a [SessionGroup],
+) -> Vec<ExportItem> {
+    use ExportCategory as C;
+    let mut items = Vec::new();
+    let mut add = |category, id, label: &str, detail: String| {
+        items.push(ExportItem { category, id, label: label.to_string(), detail });
+    };
+    let at = |user: Option<&str>, host: &str| match user.filter(|u| !u.is_empty()) {
+        Some(user) => format!("{user}@{host}"),
+        None => host.to_string(),
+    };
+    let mut host_labels = std::collections::HashMap::new();
+    for c in connections {
+        host_labels.insert(c.id, c.label.as_str());
+        add(C::Connections, c.id, &c.label, at(c.username.as_deref(), &c.hostname));
+    }
+    for g in groups {
+        // "Servers / Web": two folders may share a name.
+        let mut path = Vec::new();
+        let mut parent = g.parent_id;
+        while let Some(p) = parent.and_then(|id| groups.iter().find(|g| g.id == id)) {
+            // A cycle in a hand-made file ends here.
+            if path.len() > groups.len() {
+                break;
+            }
+            path.insert(0, p.label.as_str());
+            parent = p.parent_id;
+        }
+        add(C::Groups, g.id, &g.label, path.join(" / "));
+    }
+    for k in keys {
+        add(C::Keys, k.id, &k.label, k.algorithm.to_string());
+    }
+    for i in identities {
+        add(C::Identities, i.id, &i.label, i.username.clone().unwrap_or_default());
+    }
+    for p in proxy_identities {
+        add(C::ProxyIdentities, p.id, &p.label, format!("{}:{}", p.host, p.port));
+    }
+    for c in cloud_profiles {
+        add(C::CloudProfiles, c.id, &c.label, c.provider.clone());
+    }
+    for s in snippets {
+        add(C::Snippets, s.id, &s.label, s.command.lines().next().unwrap_or_default().to_string());
+    }
+    for k in known_hosts {
+        add(C::KnownHosts, k.id, &format!("{}:{}", k.hostname, k.port), k.key_type.clone());
+    }
+    for c in rdp_certificates {
+        add(C::KnownHosts, c.id, &format!("{}:{}", c.hostname, c.port), "RDP".to_string());
+    }
+    for r in port_forward_rules {
+        let host = host_labels.get(&r.host_id).copied().unwrap_or_default();
+        add(C::PortForwardRules, r.id, &r.label, host.to_string());
+    }
+    for g in session_groups {
+        add(C::SessionGroups, g.id, &g.label, String::new());
+    }
+    items.sort_by_cached_key(|i| (i.label.to_lowercase(), i.detail.clone()));
+    items
+}
+
 #[derive(Serialize, Deserialize)]
 struct ExportSetting {
     key: String,
@@ -203,10 +326,14 @@ impl ExportCategory {
     ];
 }
 
-/// Per-category include flags for an export / import. Built `all()` by
+/// What an export writes or an import applies: a flag per category, and
+/// inside the ones that are on, the records left out. Built `all()` by
 /// default (the UI checks every box); the user unchecks to narrow.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ExportSelection {
+    /// Records left out of a category that is on, by id. Settings have
+    /// none: they go whole or not at all.
+    pub excluded: std::collections::HashSet<uuid::Uuid>,
     pub connections: bool,
     pub groups: bool,
     pub keys: bool,
@@ -225,6 +352,7 @@ impl ExportSelection {
     /// the host/group share path.
     pub fn all() -> Self {
         Self {
+            excluded: Default::default(),
             connections: true,
             groups: true,
             keys: true,
@@ -243,6 +371,7 @@ impl ExportSelection {
     /// turns categories on only for the families actually present.
     pub fn none() -> Self {
         Self {
+            excluded: Default::default(),
             connections: false,
             groups: false,
             keys: false,
@@ -292,6 +421,50 @@ impl ExportSelection {
     pub fn toggle(&mut self, c: ExportCategory) {
         self.set(c, !self.get(c));
     }
+
+    /// Whether this record goes along.
+    pub fn includes(&self, item: &ExportItem) -> bool {
+        self.get(item.category) && !self.excluded.contains(&item.id)
+    }
+
+    /// The category's own box, over the records it lists: off when all of
+    /// them are in, and all of them in from anything less.
+    pub fn toggle_category(&mut self, c: ExportCategory, summary: &ExportSummary) {
+        let whole = self.get(c) && summary.items_of(c).all(|i| self.includes(i));
+        for item in summary.items_of(c) {
+            self.excluded.remove(&item.id);
+        }
+        self.set(c, !whole);
+    }
+
+    /// One record's box. Ticking one of a category that is off turns the
+    /// category on for that record alone; unticking the last turns it off.
+    pub fn toggle_item(&mut self, c: ExportCategory, id: uuid::Uuid, summary: &ExportSummary) {
+        if !self.get(c) {
+            self.set(c, true);
+            self.excluded.extend(summary.items_of(c).map(|i| i.id));
+        }
+        if !self.excluded.remove(&id) {
+            self.excluded.insert(id);
+        }
+        if summary.items_of(c).all(|i| self.excluded.contains(&i.id)) {
+            for item in summary.items_of(c) {
+                self.excluded.remove(&item.id);
+            }
+            self.set(c, false);
+        }
+    }
+}
+
+/// One record an export or import can carry, as its box names it. Holds
+/// nothing secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportItem {
+    pub category: ExportCategory,
+    pub id: uuid::Uuid,
+    pub label: String,
+    /// What tells it from its namesakes: `user@host`, a key's algorithm.
+    pub detail: String,
 }
 
 /// Settings keys that must never leave (or enter) a vault through a
@@ -545,6 +718,8 @@ pub struct ExportSummary {
     pub port_forward_rules: usize,
     pub session_groups: usize,
     pub settings: usize,
+    /// Every record that can be picked on its own, settings aside.
+    pub items: Vec<ExportItem>,
     /// Whether the file ships private key material (header flag).
     pub includes_private_keys: bool,
 }
@@ -565,6 +740,19 @@ impl ExportSummary {
             ExportCategory::SessionGroups => self.session_groups,
             ExportCategory::Settings => self.settings,
         }
+    }
+
+    /// The records of `category`, by name.
+    pub fn items_of(&self, c: ExportCategory) -> impl Iterator<Item = &ExportItem> {
+        self.items.iter().filter(move |i| i.category == c)
+    }
+
+    /// How many records of `category` the selection takes.
+    pub fn selected(&self, c: ExportCategory, selection: &ExportSelection) -> usize {
+        if c == ExportCategory::Settings {
+            return if selection.get(c) { self.settings } else { 0 };
+        }
+        self.items_of(c).filter(|i| selection.includes(i)).count()
     }
 
     /// Whether the file carries at least one record of `category`.
@@ -1001,7 +1189,7 @@ fn collect_payload(store: &VaultStore, options: &ExportOptions) -> Result<Export
         Vec::new()
     };
 
-    let payload = ExportPayload {
+    let mut payload = ExportPayload {
         version: FORMAT_VERSION,
         exported_at: Utc::now(),
         includes_private_keys: options.include_private_keys,
@@ -1021,6 +1209,7 @@ fn collect_payload(store: &VaultStore, options: &ExportOptions) -> Result<Export
         settings,
         custom_terminal_themes,
     };
+    payload.leave_out(&options.selection.excluded);
     Ok(payload)
 }
 
@@ -1048,6 +1237,7 @@ fn decrypt_payload(data: &[u8], password: &str) -> Result<ExportPayload, VaultEr
 pub fn inspect_export(data: &[u8], password: &str) -> Result<ExportSummary, VaultError> {
     let payload = decrypt_payload(data, password)?;
     Ok(ExportSummary {
+        items: payload.items(),
         connections: payload.connections.len(),
         groups: payload.groups.len(),
         keys: payload.keys.len(),
@@ -1066,6 +1256,54 @@ pub fn inspect_export(data: &[u8], password: &str) -> Result<ExportSummary, Vaul
         // light the Settings checkbox in the import dialog.
         settings: payload.settings.len() + payload.custom_terminal_themes.len(),
         includes_private_keys: export_includes_keys(data),
+    })
+}
+
+/// What a full export of `store` could carry, for the boxes of the export
+/// dialog. Reads names only: no secret is decrypted for it.
+pub fn preview_export(store: &VaultStore) -> Result<ExportSummary, VaultError> {
+    if store.is_locked() {
+        return Err(VaultError::Locked);
+    }
+    let connections = store.list_connections()?;
+    let groups = store.list_groups()?;
+    let keys = store.list_keys()?;
+    let identities = store.list_identities()?;
+    let proxy_identities = store.list_proxy_identities()?;
+    let cloud_profiles = store.list_cloud_profiles()?;
+    let snippets = store.list_snippets()?;
+    let known_hosts = store.list_known_hosts()?;
+    let rdp_certificates = store.list_rdp_certificates()?;
+    let port_forward_rules = store.list_port_forward_rules()?;
+    let session_groups = store.list_session_groups()?;
+    let settings = store.list_settings()?.iter().filter(|(key, _)| is_portable_setting(key)).count()
+        + store.list_custom_terminal_themes()?.len();
+    Ok(ExportSummary {
+        items: list_items(
+            connections.iter(),
+            &groups,
+            keys.iter(),
+            identities.iter(),
+            proxy_identities.iter(),
+            cloud_profiles.iter(),
+            &snippets,
+            &known_hosts,
+            &rdp_certificates,
+            &port_forward_rules,
+            &session_groups,
+        ),
+        connections: connections.len(),
+        groups: groups.len(),
+        keys: keys.len(),
+        identities: identities.len(),
+        proxy_identities: proxy_identities.len(),
+        cloud_profiles: cloud_profiles.len(),
+        snippets: snippets.len(),
+        known_hosts: known_hosts.len() + rdp_certificates.len(),
+        port_forward_rules: port_forward_rules.len(),
+        session_groups: session_groups.len(),
+        settings,
+        includes_private_keys: false,
     })
 }
 
@@ -1152,6 +1390,7 @@ fn apply_payload(
     if !selection.port_forward_rules { payload.port_forward_rules.clear(); }
     if !selection.session_groups { payload.session_groups.clear(); }
     if !selection.settings { payload.settings.clear(); }
+    payload.leave_out(&selection.excluded);
 
     let mut result = ImportResult {
         connections_added: 0,
@@ -1351,7 +1590,7 @@ fn apply_payload(
                 store.save_group(&repaired)?;
                 tracing::warn!(
                     "import: parent cycle detected, detaching group {} ({}) to root",
-                    repaired.label,
+                    oryxis_core::redact::tag(&repaired.label),
                     repaired.id
                 );
             }

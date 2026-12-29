@@ -5,7 +5,7 @@ mode: Zen
 # the keyboard the moment it opens (no click into the field first), and
 # a host other hosts already hop through comes first, above the
 # alphabetical rest.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -13,15 +13,15 @@ click "Continue"
 settle 400
 find "Label"
 type "10.0.0.1"
-click (1028, 219)
+click #editor-label
 type "bastion-a"
 settle 200
 click "Save"
 settle 700
-click "HOST"
+click "New host"
 settle 500
 type "10.0.0.2"
-click (1028, 219)
+click #editor-label
 type "aaa-target"
 settle 200
 click "Save"
@@ -29,14 +29,14 @@ settle 700
 
 # web-1 hops through bastion-a. Typed straight after "Add a Host":
 # only the field having the focus makes the list narrow.
-click "HOST"
+click "New host"
 settle 500
 type "10.0.0.3"
-click (1028, 219)
+click #editor-label
 type "web-1"
 click "Network"
 settle 400
-click "Disabled"
+click "Host Chaining"
 settle 400
 click "Add a Host"
 settle 400
@@ -51,17 +51,17 @@ settle 700
 
 # A fourth host's picker: bastion-a above aaa-target. The dashboard is
 # filtered first so its cards do not repeat the names `order` reads.
-click (250, 120)
+click "Find a host or ssh user@hostname..."
 type "nothing-matches"
 settle 300
-click "HOST"
+click "New host"
 settle 500
 type "10.0.0.4"
-click (1028, 219)
+click #editor-label
 type "db-1"
 # The Network section stays open from web-1's editor.
 settle 400
-click "Disabled"
+click "Host Chaining"
 settle 400
 click "Add a Host"
 settle 400

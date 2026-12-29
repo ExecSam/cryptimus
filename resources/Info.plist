@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>Oryxis</string>
+	<string>Cryptimus</string>
 	<key>CFBundleDisplayName</key>
-	<string>Oryxis</string>
+	<string>Cryptimus</string>
 	<key>CFBundleIdentifier</key>
 	<string>app.oryxis</string>
 	<key>CFBundleExecutable</key>

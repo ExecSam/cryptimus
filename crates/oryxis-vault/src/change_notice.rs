@@ -98,6 +98,37 @@ impl ChangeWatch {
     }
 }
 
+/// The marker that says a vault is locked in the app, in the runtime
+/// folder of `app_dir`. The app makes it when a vault locks and removes it
+/// when it unlocks; a process that opened the same vault on its own
+/// (`oryxis-mcp`) drops the vault and its connections while it is there.
+///
+/// An app that dies while locked leaves it behind. That errs on the locked
+/// side, and the next unlock removes it.
+pub fn lock_marker(app_dir: &Path, vault: uuid::Uuid) -> PathBuf {
+    app_dir.join("runtime").join(format!("vault-locked-{vault}"))
+}
+
+/// Make or remove a [`lock_marker`].
+pub fn set_lock_marker(marker: &Path, locked: bool) -> std::io::Result<()> {
+    if locked {
+        if let Some(dir) = marker.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        return std::fs::write(marker, b"");
+    }
+    match std::fs::remove_file(marker) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a [`lock_marker`] is there. A folder that cannot be asked
+/// answers yes.
+pub fn is_marked_locked(marker: &Path) -> bool {
+    !matches!(marker.try_exists(), Ok(false))
+}
+
 fn read_marker(path: &Path) -> Option<String> {
     std::fs::read_to_string(path)
         .ok()
@@ -133,6 +164,21 @@ mod tests {
         announce_at(&path, "x").unwrap();
         assert!(watch.poll().is_some());
         assert!(!path.with_extension(format!("tmp-{}", std::process::id())).exists());
+    }
+
+    #[test]
+    fn a_lock_marker_is_there_while_its_vault_is_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let marker = lock_marker(dir.path(), a);
+        assert!(!is_marked_locked(&marker));
+        set_lock_marker(&marker, false).expect("nothing to remove is fine");
+        set_lock_marker(&marker, true).unwrap();
+        set_lock_marker(&marker, true).unwrap();
+        assert!(is_marked_locked(&marker));
+        assert!(!is_marked_locked(&lock_marker(dir.path(), b)), "each vault has its own");
+        set_lock_marker(&marker, false).unwrap();
+        assert!(!is_marked_locked(&marker));
     }
 
     #[test]

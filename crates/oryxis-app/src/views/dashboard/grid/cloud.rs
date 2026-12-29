@@ -310,8 +310,8 @@ impl Oryxis {
                             text_col.push(Space::new().height(2).boxed());
                             text_col.push(
                                 text(secondary)
-                                    .size(10)
-                                    .color(OryxisColors::t().text_muted)
+                                    .size(11)
+                                    .color(OryxisColors::t().text_secondary)
                                     .wrapping(iced::widget::text::Wrapping::None)
                                     .boxed(),
                             );
@@ -320,8 +320,8 @@ impl Oryxis {
                             text_col.push(Space::new().height(2).boxed());
                             text_col.push(
                                 text(meta_line)
-                                    .size(10)
-                                    .color(OryxisColors::t().text_muted)
+                                    .size(11)
+                                    .color(OryxisColors::t().text_secondary)
                                     .wrapping(iced::widget::text::Wrapping::None)
                                     .boxed(),
                             );

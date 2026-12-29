@@ -15,11 +15,14 @@ mode: Zen
 # screenshot right after the `type enter` below and read the switch off
 # it; `find` reports content coordinates, not viewport ones, so it cannot
 # answer this.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
-click (1168, 55)
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 expect "Terminal Settings"
 click (95, 68)
 type "title bar"
@@ -27,10 +30,10 @@ settle 400
 expect "Title bar on each pane"
 type enter
 settle 500
-click (1140, 70)
+click (1145, 79)
 settle 400
 # A second tab, leaving Settings open so the `+` keeps its position.
-click (402, 20)
+click (482, 24)
 expect "Local Shell"
 timeout 800
 click "Local Shell"

@@ -138,6 +138,8 @@ impl Oryxis {
         let list_scroll = scrollable(list_panel)
             // Stable id so the keyboard selection can be kept in view.
             .id(iced::widget::Id::new("new-tab-picker-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .on_scroll(|scroll: scrollable::Scroll| {
                 Message::Tabs(TabsMessage::NewTabPickerScrolled(
                     scroll.viewport.absolute_offset().y,
@@ -642,7 +644,7 @@ impl Oryxis {
         );
         let (glyph, default_color) = crate::os_icon::resolve_icon(
             conn.detected_os.as_deref(),
-            OryxisColors::t().accent,
+            crate::theme::tile_bg(),
         );
         let badge_color = conn
             .custom_color

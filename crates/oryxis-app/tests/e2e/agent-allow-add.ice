@@ -11,21 +11,22 @@ mode: Zen
 # sit outside the text selector). The "SSH Agent" click resolves to
 # the sidebar entry (first match in tree order; the Features row label
 # comes later).
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
-click (1175, 64)
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 expect "Features & Plugins"
 click "Features & Plugins"
 expect "SSH Agent"
 # The SSH Agent toggle sits last in the Features list, so every new
-# feature row above it pushes this y down: 305 -> 350 with Host
-# monitoring (#83), 350 -> 395 with tmux sessions, 395 -> 440 with the
-# network tools panel. Read the row's own
-# bounds with `texts` when it drifts again; the label sits ~16 px above
-# the toggle's centre.
-click (1141, 440)
+# feature row above it pushes this y down. Read the row's own bounds with
+# `texts` when it drifts again; the label sits ~9 px above the toggle's
+# centre.
+click (1141, 449)
 # The agent runtime is a LISTENER, so from here on the boot task never
 # reports done and every instruction waits out the per-instruction
 # timeout instead. Same reason clipboard-paths.ice drops it
@@ -38,7 +39,7 @@ click "SSH Agent"
 expect "Confirm each use"
 expect "Accept keys from other apps"
 expect "Agent socket"
-click (1141, 145)
+click (1141, 153)
 settle 300
 expect "Accept keys from other apps"
 screenshot agent-allow-add-on

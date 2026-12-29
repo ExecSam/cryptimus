@@ -87,6 +87,8 @@ impl Oryxis {
         // Stable id so the keyboard router can keep the selected row
         // in view.
         .id(iced::widget::Id::new("settings-ai-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .on_scroll(|s| Message::Settings(SettingsMessage::SectionScrolled(s.viewport.relative_offset().y)))
         .height(Length::Fill)
         .boxed()
@@ -392,6 +394,8 @@ pub(super) fn ai_provider_modal(app: &Oryxis) -> Element<'_, Message> {
             container(
                 scrollable(container(list).padding(Padding { top: 0.0, right: 12.0, bottom: 0.0, left: 0.0 }))
                     .id(iced::widget::Id::new("ai-provider-list-scroll"))
+                    .direction(crate::widgets::thin_scroll())
+                    .style(crate::widgets::thin_scroll_style)
                     .height(Length::Fill),
             )
             .width(Length::Fixed(260.0))
@@ -402,6 +406,8 @@ pub(super) fn ai_provider_modal(app: &Oryxis) -> Element<'_, Message> {
             container(
                 scrollable(container(provider_detail(app)).padding(Padding { top: 0.0, right: 12.0, bottom: 0.0, left: 0.0 }))
                     .id(iced::widget::Id::new("ai-provider-detail-scroll"))
+                    .direction(crate::widgets::thin_scroll())
+                    .style(crate::widgets::thin_scroll_style)
                     .height(Length::Fill),
             )
             .width(Length::Fill)

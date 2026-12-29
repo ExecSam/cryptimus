@@ -15,7 +15,7 @@ click "Continue"
 settle
 # The hostname field opens focused.
 type "10.20.9.5"
-click "My Server"
+click "Label"
 type "backup-sp"
 # The section starts closed, with nothing to summarise.
 click "Note and fields"
@@ -35,17 +35,17 @@ settle
 absent "New Host"
 # Another host, so the search has something to leave out; its Note
 # section must not carry the previous host's text.
-click "HOST"
+click "New host"
 settle
 expect "New Host"
 absent "Nightly copy of GRU2"
 type "10.20.9.6"
-click "My Server"
+click "Label"
 type "web-prod"
 click "Save"
 settle
 expect "web-prod"
-click "Search hosts or quick connect (user@host)..."
+click "Find a host or ssh user@hostname..."
 type "ana first"
 settle
 expect "Note: Call Ana first"

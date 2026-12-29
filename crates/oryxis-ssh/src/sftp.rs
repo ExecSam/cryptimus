@@ -755,6 +755,11 @@ impl SftpClient {
         .await
     }
 
+    /// Whether the SSH connection under this client is still up.
+    pub fn is_alive(&self) -> bool {
+        !self.handle.is_closed()
+    }
+
     /// Throw away the bytes an interrupted download left behind.
     ///
     /// For CANCEL, which is not the same event as a failure: a failure
@@ -768,7 +773,7 @@ impl SftpClient {
     /// Make the scratch file a download of `local` writes into, empty and
     /// readable by its owner alone (0600 on Unix), BEFORE the download
     /// starts. For a copy whose bytes are nobody else's business (an Open
-    /// / Edit copy in the shared temp folder): the pump only creates or
+    /// / Edit copy): the pump only creates or
     /// truncates the scratch, which keeps an existing file's mode, so the
     /// bytes are never readable by another account while they arrive, and
     /// the rename carries the mode onto the finished file. An ordinary
@@ -1158,8 +1163,7 @@ impl SftpClient {
                     // chance to trim the holes below it.
                     let have = resume_offset(size, st.size);
                     tracing::info!(
-                        remote,
-                        target,
+                        remote = %oryxis_core::redact::tag(remote),
                         destination_bytes = st.size,
                         source_bytes = size,
                         resume_from = have,

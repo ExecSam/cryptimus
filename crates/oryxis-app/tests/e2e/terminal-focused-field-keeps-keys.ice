@@ -31,9 +31,9 @@ settle 400
 # Sidebar on, its Hosts tab, focus the search field.
 type ctrl+shift+b
 settle 400
-click (877, 65)
+click (878, 74)
 settle 300
-click (1025, 114)
+click #sidebar-hosts-search
 settle 200
 # The pointer goes back over the terminal; the field keeps the focus.
 move (400, 300)

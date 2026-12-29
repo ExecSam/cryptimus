@@ -140,6 +140,8 @@ pub(super) fn custom_fields_modal(app: &Oryxis) -> Element<'_, Message> {
             container(
                 scrollable(container(list).padding(Padding { top: 0.0, right: 12.0, bottom: 0.0, left: 0.0 }))
                     .id(iced::widget::Id::new("custom-fields-list-scroll"))
+                    .direction(crate::widgets::thin_scroll())
+                    .style(crate::widgets::thin_scroll_style)
                     .height(Length::Fill),
             )
             .width(Length::Fixed(260.0))
@@ -150,6 +152,8 @@ pub(super) fn custom_fields_modal(app: &Oryxis) -> Element<'_, Message> {
             container(
                 scrollable(container(field_detail(app)).padding(Padding { top: 0.0, right: 12.0, bottom: 0.0, left: 0.0 }))
                     .id(iced::widget::Id::new("custom-fields-detail-scroll"))
+                    .direction(crate::widgets::thin_scroll())
+                    .style(crate::widgets::thin_scroll_style)
                     .height(Length::Fill),
             )
             .width(Length::Fill)

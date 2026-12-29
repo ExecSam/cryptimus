@@ -379,6 +379,7 @@ impl Oryxis {
                     self.load_data_from_vault();
                     crate::i18n::t("cloud_managed_cluster_added").to_string()
                 };
+                self.keep_kubeconfigs_sealed();
                 // Where the file points is the one thing the user cannot
                 // see from the list and the first thing a failing kubectl
                 // needs to know.
@@ -469,10 +470,9 @@ impl Oryxis {
             .all()
             .flat_map(|v| v.cloud_discover.managed_in_flight.iter().cloned())
             .collect();
-        for path in crate::kubeconfig_file::sweep_unreferenced(&dir, &referenced, &in_flight) {
+        for _ in crate::kubeconfig_file::sweep_unreferenced(&dir, &referenced, &in_flight) {
             tracing::info!(
-                "removed kubeconfig {} (no Kubernetes account of any vault points at it)",
-                path.display()
+                "removed a kubeconfig (no Kubernetes account of any vault points at it)"
             );
         }
     }

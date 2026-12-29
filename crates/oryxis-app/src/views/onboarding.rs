@@ -98,7 +98,7 @@ impl Oryxis {
         // accent gradient, top-left to bottom, like the active-tab wash in
         // the bar. The user leaves by creating the vault or continuing
         // without a password on the final slide (no close affordance).
-        container(card)
+        container(crate::views::vault::scrolling_card(card.boxed()))
             .center(Length::Fill)
             .style(|_| {
                 let base = OryxisColors::t().bg_sidebar;
@@ -398,8 +398,8 @@ impl Oryxis {
         };
 
         // Offer the biometric convenience layer at password-creation time
-        // (pre-checked when the platform supports it); `VaultSetup`
-        // enrolls the new password in the same flow.
+        // (`biometric::setup_preticked`); `VaultSetup` enrolls the new
+        // password in the same flow.
         let bio_opt: Element<'_, Message> = if self.biometric_available {
             column![
                 Space::new().height(10),
@@ -409,6 +409,10 @@ impl Oryxis {
                     Message::Vault(VaultMessage::ToggleSetupBiometric),
                 ))
                 .width(300),
+                text(crate::biometric::bio_setup_note())
+                    .size(11)
+                    .color(OryxisColors::t().text_secondary)
+                    .width(300),
             ].boxed()
         } else {
             Space::new().boxed()
@@ -420,6 +424,11 @@ impl Oryxis {
             text(t("vault_set_password_desc"))
                 .size(11)
                 .color(OryxisColors::t().text_muted)
+                .align_x(iced::alignment::Horizontal::Center),
+            Space::new().height(6),
+            text(self.no_recovery_text())
+                .size(11)
+                .color(OryxisColors::t().warning)
                 .align_x(iced::alignment::Horizontal::Center),
             Space::new().height(14),
             fields,

@@ -28,9 +28,13 @@ pub enum KeysMessage {
     /// Export the generated private key to a file, passphrase-
     /// encrypted when the pair fields are non-empty.
     ExportGeneratedPrivateKey,
+    /// The file for it was picked.
+    WriteGeneratedPrivateKey(std::path::PathBuf),
     KeyImportLabelChanged(String),
     KeyContentAction(text_editor::Action),
     BrowseKeyFile,
+    /// A key file dropped on the open key panel.
+    KeyFileDropped(std::path::PathBuf),
     KeyFileLoaded(String, String, Option<String>, Option<String>),
     KeyFileBrowseError(String),
     KeyImportPassphraseChanged(super::Redacted),

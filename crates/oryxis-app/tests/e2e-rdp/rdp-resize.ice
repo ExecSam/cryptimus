@@ -9,7 +9,7 @@ mode: Zen
 # no timed redraws, so a pointer move after the wait is what lets the
 # widget look again (a real window redraws on its own).
 # Run by the `rdp` CI job, not the E2E shards: it needs the server built.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"

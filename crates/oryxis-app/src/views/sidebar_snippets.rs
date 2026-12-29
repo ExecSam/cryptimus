@@ -646,6 +646,8 @@ impl Oryxis {
         // Scrolls: the list of actions has no fixed length.
         iced::widget::scrollable(form.width(Length::Fill))
             .id(iced::widget::Id::new("sidebar-snippet-editor-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .height(Length::Fill)
             .boxed()
     }

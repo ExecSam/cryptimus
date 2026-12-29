@@ -15,6 +15,9 @@ settle 250
 click "Skip"
 click "Continue without password"
 settle 250
+# The first Tab rings the toolbar's "New host", the second the hostname
+# field of the empty state.
+type tab
 type tab
 type enter
 # The focus lands a frame after the Enter that asked for it.

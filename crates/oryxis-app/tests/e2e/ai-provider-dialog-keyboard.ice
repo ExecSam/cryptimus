@@ -18,14 +18,14 @@ click "Continue without password"
 settle 250
 # Settings > Features & Plugins: the AI Assistant toggle, by position
 # (the `expect` is the loud failure if a row lands above it).
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 click "Features & Plugins"
 settle
 expect "AI Assistant"
-click (1142, 124)
+click (1146, 133)
 settle
 click "AI & MCP"
 settle

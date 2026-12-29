@@ -63,7 +63,7 @@ impl Oryxis {
                 if let Some(tab_idx) = self.pane_tab_index(pane_id)
                     && self.tabs[tab_idx].pane_grid.panes.len() > 1
                 {
-                    tracing::error!("pane SSH connect failed: {msg}");
+                    tracing::error!("pane SSH connect failed: {}", for_log(&msg));
                     // Through the one owner of a pane's end, so the
                     // verdict is recorded and `pane_end_action` applies;
                     // the failure itself was just printed above.
@@ -85,12 +85,14 @@ impl Oryxis {
                 {
                     let label = self.tabs[tab_idx].label.clone();
                     // Quick-connect hosts join the retry loop too: their
-                    // entry resolves by label like a saved host.
-                    if self.any_connection_by_label(&label).is_some() {
+                    // entry resolves by label like a saved host. A locked
+                    // vault has no hosts to ask: the retry loop looks the
+                    // label up itself after the unlock.
+                    if !self.vaults.cur().unlocked() || self.any_connection_by_label(&label).is_some() {
                         self.tabs[tab_idx].label = format!("{label} (disconnected)");
                     }
                 }
-                tracing::error!("pane SSH connect failed: {msg}");
+                tracing::error!("pane SSH connect failed: {}", for_log(&msg));
             }
             SshMessage::SshError(pane_id, err) => {
                 // A cancel provoked by the identity / key switch: retry with
@@ -124,13 +126,12 @@ impl Oryxis {
                     .pane_tab_index(pane_id)
                     .and_then(|i| self.tabs.get(i))
                     .map(|t| t.label.clone());
-                if self.should_record_history()
-                    && let Some(vault) = &self.vaults.cur().store {
+                if self.should_record_history() {
                     let label = pane_label.as_deref().unwrap_or("unknown");
                     let entry = oryxis_core::models::log_entry::LogEntry::new(
                         label, label, oryxis_core::models::log_entry::LogEvent::Error, &err,
                     );
-                    let _ = vault.add_log(&entry);
+                    self.vaults.cur_mut().add_history_row(entry);
                 }
                 // Empty-agent diagnostics (B3): when the auth failure
                 // touched the agent and the host's referenced key is a
@@ -211,5 +212,22 @@ impl Oryxis {
             m => return crate::dispatch::unrouted(m),
         }
         Task::none()
+    }
+}
+
+/// A dial's error without what the other end said in it: its further lines,
+/// and a proxy command's own output (`errors::proxy_said`).
+fn for_log(msg: &str) -> &str {
+    let line = msg.lines().next().unwrap_or_default();
+    line.split(" (the proxy said").next().unwrap_or(line)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_log_keeps_the_error_and_drops_what_the_proxy_said() {
+        let msg = "SSH over ProxyCommand: closed (the proxy said: Welcome to plan b)";
+        assert_eq!(super::for_log(msg), "SSH over ProxyCommand: closed");
+        assert_eq!(super::for_log("refused\nbanner"), "refused");
     }
 }

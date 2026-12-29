@@ -400,11 +400,8 @@ impl Oryxis {
     /// hide the search box entirely and let the empty state speak.
     pub(crate) fn active_view_search_empty(&self) -> bool {
         match self.cur_view() {
-            View::Dashboard => {
-                self.vaults.cur().connections.is_empty()
-                    && self.vaults.cur().groups.is_empty()
-                    && self.vaults.cur().session_groups.is_empty()
-            }
+            // The Hosts field also dials what is typed into it.
+            View::Dashboard => false,
             View::Keys => self.vaults.cur().keys.is_empty() && self.vaults.cur().identities.is_empty(),
             View::Snippets => self.vaults.cur().snippets.is_empty(),
             View::PortForwarding => self.vaults.cur().port_forward_rules.is_empty(),

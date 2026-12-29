@@ -8,7 +8,7 @@ mode: Zen
 #
 # The host points at a port nothing answers on; the tab is pinned while
 # it dials, and `reset` (keeping the vault) brings the pin back dormant.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -16,9 +16,10 @@ click "Continue"
 settle 400
 find "Label"
 type "127.0.0.1"
-click (988, 219)
+click #editor-label
 type "copyhost"
-click (1105, 608)
+# The port field, by its value.
+click "22"
 type ctrl+a
 type "1"
 settle 200
@@ -27,7 +28,7 @@ settle 700
 timeout 800
 click "copyhost"
 settle 300
-click right (300, 20)
+click right (350, 26)
 settle 400
 click "Pin tab"
 settle 500
@@ -36,8 +37,8 @@ settle
 # Back on Hosts: nothing dialled.
 expect "Hosts"
 expect "copyhost"
-# The dormant pin is the compact chip after Home.
-click right (164, 20)
+# The dormant pin is the compact chip after the Vaults and SFTP tabs.
+click right (300, 26)
 settle 400
 expect "Unpin tab"
 click "Copy host address"

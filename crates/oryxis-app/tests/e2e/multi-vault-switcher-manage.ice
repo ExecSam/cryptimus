@@ -3,11 +3,11 @@ mode: Zen
 -----
 # The vault switcher's "Manage vaults…" row opens Settings on its Vaults
 # section and closes the menu (`MultiVaultMessage::ShowVaultSettings`).
-# (133, 21) is the Home tab's chevron.
+# (162, 24) is the Vaults tab's chevron.
 click "Skip"
 click "Continue without password"
 settle 250
-click (133, 21)
+click (162, 24)
 settle 250
 expect "Manage vaults…"
 click "Manage vaults…"

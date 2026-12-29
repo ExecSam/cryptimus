@@ -46,7 +46,6 @@ pub(crate) struct PanelsOpen {
     /// the import/identity panels in the keys view).
     pub(crate) key_generate_panel: bool,
     pub(crate) identity_panel: bool,
-    pub(crate) keychain_add_menu: bool,
     /// Import-theme modal (paste an iTerm / Windows Terminal / base16
     /// scheme). On import the parsed colors open in the editor for review.
     pub(crate) theme_import: bool,

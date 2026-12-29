@@ -8,15 +8,17 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle
-# Settings (gear) -> Terminal Settings -> the active-theme card opens the gallery.
-# The card sits near y 2060 since the right-to-left rows (#305) joined
+# Settings (burger menu) -> Terminal Settings -> the active-theme card opens the gallery.
+# The card sits near y 2020 since the right-to-left rows (#305) joined
 # Appearance: the viewport keeps it on screen (a text click fails on a
 # target the scrollable clipped).
-click (1215, 64)
+click (24, 24)
+settle 300
+click "Settings"
 settle
 click "Terminal Settings"
 settle
-click "Follow app theme (Oryxis Dark)"
+click "Follow app theme (Cryptimus)"
 settle
 expect "Dracula"
 expect "Solarized Light"

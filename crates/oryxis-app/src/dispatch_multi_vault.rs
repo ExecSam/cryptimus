@@ -183,6 +183,7 @@ impl Oryxis {
             | MultiVaultMessage::HostTransferPasswordToggle
             | MultiVaultMessage::HostTransferSubmit
             | MultiVaultMessage::HostTransferDone(..)
+            | MultiVaultMessage::HostTransferRefused(..)
             | MultiVaultMessage::CancelHostTransfer) => return self.handle_host_transfer(m),
             MultiVaultMessage::RemoveVaultFromList(id) => {
                 self.error_dialog = Some(crate::state::ErrorDialog {
@@ -256,7 +257,10 @@ impl Oryxis {
                 let lockable: Vec<Uuid> = self
                     .vaults
                     .all()
-                    .filter(|v| v.vault_ui.has_user_password && v.vault_ui.state == VaultState::Unlocked)
+                    .filter(|v| {
+                        v.vault_ui.has_user_password
+                            && matches!(v.vault_ui.state, VaultState::Unlocked | VaultState::Converting)
+                    })
                     .map(|v| v.id)
                     .collect();
                 return Task::batch(lockable.into_iter().map(|id| {
@@ -496,41 +500,47 @@ impl Oryxis {
             Some(p) => VaultStore::open(p),
             None => Err(oryxis_vault::VaultError::Io(std::io::Error::other("No home directory"))),
         };
+        let vault = self.new_open_vault(entry.id, path, opened);
+        self.vaults.insert(vault);
+    }
+
+    /// The slot of vault `id`, just opened (or refused) at `path`, on the
+    /// screen it stands on.
+    pub(crate) fn new_open_vault(
+        &self,
+        id: Uuid,
+        path: Option<std::path::PathBuf>,
+        opened: Result<VaultStore, oryxis_vault::VaultError>,
+    ) -> OpenVault {
         let mut vault = match opened {
-            Ok(store) => OpenVault::new(entry.id, Some(store)),
+            Ok(store) => OpenVault { path, ..OpenVault::new(id, Some(store)) },
             Err(e) => {
-                tracing::error!(vault = %entry.id, "vault open failed: {e}");
-                let source = match &e {
-                    oryxis_vault::VaultError::Open { source, .. } => Some(&**source),
-                    _ => None,
-                };
-                let mut vault = OpenVault::new(entry.id, None);
-                vault.vault_ui.open_error = Some(e.to_string());
-                vault.vault_ui.open_read_only =
-                    matches!(source, Some(oryxis_vault::VaultError::ReadOnly));
-                vault.vault_ui.open_corrupt =
-                    matches!(source, Some(oryxis_vault::VaultError::Corrupt(_)));
-                vault
+                tracing::error!(vault = %id, "vault open failed: {e}");
+                OpenVault::refused(id, path, &e)
             }
         };
-        vault.path = path;
-        vault.vault_ui.setup_enable_biometric = self.biometric_available;
+        vault.vault_ui.setup_enable_biometric = crate::biometric::setup_preticked(self.biometric_available);
         if let Some(store) = vault.store.as_mut() {
             let (state, has_password) = crate::vault_slots::initial_lock_state(store, None);
             vault.vault_ui.state = state;
             vault.vault_ui.has_user_password = has_password;
+            crate::vault_slots::mark_vault_locked(id, state == VaultState::Locked);
             // Read before the unlock, like the first vault's at start:
             // the lock screen offers biometrics and wears the vault's
             // theme (a custom one resolves once its themes are loaded).
-            vault.prefs.biometric_unlock_enabled = matches!(
+            let opted_in = matches!(
                 store.get_setting("biometric_unlock_enabled").ok().flatten().as_deref(),
                 Some("true")
             );
+            // A file registered since the start missed the sweep there.
+            crate::biometric::purge_legacy_of(store.db_path());
+            vault.prefs.biometric_unlock_enabled =
+                crate::biometric::opt_in_stands(store.db_path(), opted_in, self.biometric_available);
             vault.ui_theme = crate::theme::ThemeSelection::named(
                 store.get_setting("app_theme").ok().flatten().as_deref(),
             );
         }
-        self.vaults.insert(vault);
+        vault
     }
 
     /// The window in the fields works on vault `id` from now on, and the
@@ -551,7 +561,7 @@ impl Oryxis {
     /// A vault a window just started showing: one already open whose data
     /// this process never loaded loads now; a locked one's unlock field
     /// takes the focus.
-    fn vault_shown(&mut self) -> Task<Message> {
+    pub(crate) fn vault_shown(&mut self) -> Task<Message> {
         match self.vaults.cur().vault_ui.state {
             // Opened without a password and never shown: everything an
             // unlock gives (data, sync, auto-start forwards, plugins).
@@ -575,6 +585,12 @@ impl Oryxis {
             .find(|v| v.connections.iter().any(|c| c.id == id))
             .map(|v| v.id)
         else {
+            // A locked vault's hosts are not in memory, so it cannot say
+            // the host is its own: the unlock of the one that holds it
+            // picks this up, and asks.
+            if self.vaults.all().any(|v| v.vault_ui.state == VaultState::Locked) {
+                self.pending_auto_connect = Some(id);
+            }
             return Task::none();
         };
         let (window, open) = if self.vault_of_window(self.input_window()) == owner {
@@ -621,10 +637,21 @@ impl Oryxis {
             }
             return Task::none();
         }
-        match self.make_vault(&name, copy_from) {
+        match self.make_vault(&name) {
             Ok(id) => {
                 self.vault_dialog = None;
-                self.enter_new_vault(id)
+                let settings = copy_from.map(|source| self.settings_to_copy(source));
+                let entered = self.enter_new_vault(id);
+                // Written once it is set up: until then its file is plain.
+                match settings {
+                    Some(Some(rows)) => self.vaults.cur_mut().pending_settings = rows,
+                    Some(None) => {
+                        let said = self.show_toast(crate::i18n::t("vault_settings_not_copied").to_string());
+                        return Task::batch([entered, said]);
+                    }
+                    None => {}
+                }
+                entered
             }
             Err(e) => {
                 if let Some(form) = self.vault_dialog.as_mut() {
@@ -635,11 +662,10 @@ impl Oryxis {
         }
     }
 
-    /// Make a vault called `name`: registered, its file made, and
-    /// `copy_from`'s preferences copied in once. Answers its id, or the
-    /// text of what failed (a vault whose file could not be made leaves
-    /// the registry again).
-    pub(crate) fn make_vault(&self, name: &str, copy_from: Option<Uuid>) -> Result<Uuid, String> {
+    /// Make a vault called `name`: registered, and its file made. Answers
+    /// its id, or the text of what failed (a vault whose file could not be
+    /// made leaves the registry again).
+    pub(crate) fn make_vault(&self, name: &str) -> Result<Uuid, String> {
         let failed = |e: String| crate::i18n::t("vault_create_failed").replacen("{error}", &e, 1);
         let device = oryxis_vault::device::installed().ok_or_else(|| failed("no device store".into()))?;
         let entry = device.create_entry(name).map_err(|e| failed(e.to_string()))?;
@@ -649,16 +675,10 @@ impl Oryxis {
             .map_or(Ok(()), std::fs::create_dir_all)
             .map_err(oryxis_vault::VaultError::Io)
             .and_then(|()| VaultStore::open(&path));
-        let store = match created {
-            Ok(store) => store,
-            Err(e) => {
-                // Nothing usable was made: the registry forgets it.
-                let _ = device.unregister(entry.id);
-                return Err(failed(e.to_string()));
-            }
-        };
-        if let Some(source) = copy_from {
-            self.copy_settings_into(source, &store);
+        if let Err(e) = created {
+            // Nothing usable was made: the registry forgets it.
+            let _ = device.unregister(entry.id);
+            return Err(failed(e.to_string()));
         }
         Ok(entry.id)
     }
@@ -746,6 +766,16 @@ impl Oryxis {
         oryxis_vault::device::installed().map(|d| d.resolve(&entry)).filter(|p| p.is_file())
     }
 
+    /// What a password costs, and the files a backup needs, by name.
+    pub(crate) fn no_recovery_text(&self) -> String {
+        let path = self.vaults.cur().path.clone().unwrap_or_else(|| "vault.db".into());
+        let name = |p: &std::path::Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        crate::i18n::t("vault_no_recovery")
+            .replacen("{key}", &name(&oryxis_vault::device::key_file_of(&path)), 1)
+            .replacen("{vault}", &name(&path), 1)
+            .replacen("{folder}", &path.parent().unwrap_or(&path).display().to_string(), 1)
+    }
+
     /// The vault that takes over the windows of vault `id` while it goes:
     /// the one this code is on, else another open one, else the first in
     /// the list that opens.
@@ -775,6 +805,10 @@ impl Oryxis {
         if self.vault_count() <= 1 {
             return Err(crate::i18n::t("vault_last_stays").to_string());
         }
+        // A worker holds its file.
+        if self.vaults.all().any(|v| v.id == id && v.vault_ui.state == VaultState::Converting) {
+            return Err(crate::i18n::t("vault_converting_wait").to_string());
+        }
         let Some(heir) = self.heir_of(id) else {
             return Err(crate::i18n::t("vault_no_heir").to_string());
         };
@@ -789,17 +823,10 @@ impl Oryxis {
         }
         let path = self.vault_file(id);
         if self.vaults.is_open(id) {
-            // The agent's own handle on the file goes first: its keys
-            // leave the roster, and the file is no longer held open
-            // (Windows refuses to delete an open file).
-            if let Some(runtime) = &self.agent.runtime {
-                runtime.detach(id);
-            }
+            // As a full lock: its sessions, its sync, its questions and
+            // the agent's own handle on the file go with it.
             let previous = self.vaults.act_on(id);
-            self.sever_vault_sessions();
-            tasks.push(self.stop_vault_forwards());
-            // Its sudo questions for `oryxis-mcp` cannot be signed any more.
-            self.mcp_sudo_on_lock();
+            tasks.push(self.teardown_for_lock(false));
             self.vaults.act_back(previous);
             // Whatever parked view still names it holds tabs that just
             // ended.
@@ -823,7 +850,7 @@ impl Oryxis {
             return Err(e.to_string());
         }
         if let Some(names) = names {
-            let secrets = crate::mcp::McpSecrets { names, token: String::new(), vault_pw: None };
+            let secrets = crate::mcp::McpSecrets { names, token: String::new() };
             tasks.push(Task::perform(
                 async move { crate::mcp::strip_vault_password_everywhere(&secrets) },
                 |result| match result {
@@ -834,13 +861,20 @@ impl Oryxis {
         }
         // Its spool was sealed under a key that went with it.
         crate::session_spool::SessionSpool::remove_for(id);
+        if delete {
+            crate::lock_outside::on_deleted(id);
+        } else {
+            // Nothing is sealed any more for a vault that is not in the list.
+            crate::edit_copies::leave_seal_key(id, None);
+        }
         if delete && let Some(path) = path {
             if self.biometric_available {
                 crate::biometric::forget_account_of(&path);
             }
             // The user was told the vault is deleted: a file that stays
             // (held open by another process) is said, not logged.
-            if !remove_vault_files(&path) {
+            if let Err(e) = oryxis_vault::remove_vault(&path) {
+                tracing::warn!("a deleted vault's file stays: {e}");
                 tasks.push(self.show_toast(
                     crate::i18n::t("vault_delete_file_left").replacen("{path}", &path.display().to_string(), 1),
                 ));
@@ -854,6 +888,15 @@ impl Oryxis {
     /// a set-up Oryxis vault is refused untouched; one already in the list
     /// is simply shown.
     fn open_existing_vault(&mut self, path: std::path::PathBuf) -> Task<Message> {
+        // An encrypted vault without its key file is still the user's
+        // vault: say what is missing, not that it is something else.
+        if oryxis_vault::device::vault_file_kind(&path) == oryxis_vault::device::VaultFileKind::SealedWithoutKey {
+            let key = oryxis_vault::device::key_file_of(&path);
+            return self.show_toast_secs(
+                crate::i18n::t("vault_open_key_missing").replacen("{path}", &key.display().to_string(), 1),
+                12,
+            );
+        }
         if !oryxis_vault::device::is_vault_file(&path) {
             return self.show_toast(crate::i18n::t("vault_open_not_a_vault").to_string());
         }
@@ -890,86 +933,27 @@ impl Oryxis {
         {
             tracing::warn!("could not unregister the abandoned vault: {e}");
         }
-        if let Some(path) = path {
-            for suffix in ["", "-wal", "-shm"] {
-                let file = std::path::PathBuf::from(format!("{}{suffix}", path.display()));
-                if let Err(e) = std::fs::remove_file(&file)
-                    && e.kind() != std::io::ErrorKind::NotFound
-                {
-                    tracing::warn!(path = %file.display(), "could not remove the abandoned vault: {e}");
-                }
-            }
+        if let Some(path) = path
+            && let Err(e) = oryxis_vault::remove_vault(&path)
+        {
+            tracing::warn!("could not delete the abandoned vault: {e}");
         }
         task
     }
 
-    /// Copy vault `source`'s preferences into `target` (a vault being
-    /// created), the rows `copies_to_new_vault` lets through. Read from
-    /// the open store when the source is open, from its file otherwise
-    /// (settings are plaintext: no unlock needed).
-    fn copy_settings_into(&self, source: Uuid, target: &VaultStore) {
-        let rows = match self.vaults.all().find(|v| v.id == source).and_then(|v| v.store.as_ref()) {
-            Some(store) => store.list_settings(),
-            None => {
-                let path = self
-                    .registered_vaults()
-                    .into_iter()
-                    .find(|v| v.id == source)
-                    .and_then(|e| oryxis_vault::device::installed().map(|d| d.resolve(&e)));
-                match path.map(VaultStore::open) {
-                    Some(Ok(store)) => store.list_settings(),
-                    Some(Err(e)) => Err(e),
-                    None => Ok(Vec::new()),
-                }
-            }
-        };
-        match rows {
-            Ok(rows) => {
-                for (key, value) in rows.into_iter().filter(|(k, _)| copies_to_new_vault(k)) {
-                    if let Err(e) = target.set_setting(&key, &value) {
-                        tracing::warn!("copying setting {key} into the new vault: {e}");
-                    }
-                }
-            }
-            Err(e) => tracing::warn!("reading the settings to copy: {e}"),
+    /// Vault `source`'s preferences for a vault being created: the rows
+    /// `copies_to_new_vault` lets through, from the open store or, when it
+    /// is not open here, from a file that is not encrypted. `None` when they
+    /// cannot be read (it is locked).
+    fn settings_to_copy(&self, source: Uuid) -> Option<Vec<(String, String)>> {
+        if let Some(store) = self.vaults.all().find(|v| v.id == source).and_then(|v| v.store.as_ref()) {
+            let rows = store.list_settings().ok()?;
+            return Some(rows.into_iter().filter(|(key, _)| copies_to_new_vault(key)).collect());
         }
+        let entry = self.registered_vaults().into_iter().find(|v| v.id == source)?;
+        let path = oryxis_vault::device::installed()?.resolve(&entry);
+        oryxis_vault::device::read_plain_settings(&path, copies_to_new_vault)
     }
-}
-
-/// Remove a vault's file and everything that lives beside it under its
-/// name: `-wal`, `-shm`, `.rebuild-lock`, and every `.damaged-<stamp>`
-/// copy (with their own `-wal` / `-shm`). A file already gone is fine;
-/// one that will not go is logged.
-/// Answers whether every file went.
-fn remove_vault_files(path: &std::path::Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    let Some(dir) = path.parent() else {
-        return false;
-    };
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    let mut all = true;
-    for entry in entries.flatten() {
-        let file = entry.file_name();
-        let Some(file) = file.to_str() else {
-            continue;
-        };
-        let companion = file == name
-            || file.strip_prefix(name).is_some_and(|rest| {
-                matches!(rest, "-wal" | "-shm" | ".rebuild-lock") || rest.starts_with(".damaged-")
-            });
-        if companion
-            && let Err(e) = std::fs::remove_file(entry.path())
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(path = %entry.path().display(), "could not remove a deleted vault's file: {e}");
-            all = false;
-        }
-    }
-    all
 }
 
 /// The id of the "New vault" dialog's name field.

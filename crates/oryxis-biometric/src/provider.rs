@@ -1,9 +1,10 @@
 //! The provider contract and the always-unavailable fallback.
 
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 /// Failure modes shared by every platform provider.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub enum BioError {
     /// The platform / session cannot biometrically unlock (no hardware,
     /// no keystore, an unsupported target). The caller should hide the
@@ -16,7 +17,14 @@ pub enum BioError {
     #[error("no biometric secret is enrolled for this vault")]
     NotEnrolled,
 
-    /// The user cancelled the prompt or failed the presence check.
+    /// Something is stored, but it can never open again: the platform key
+    /// behind it was removed or reset (Windows Hello set up anew), or the
+    /// entry was damaged. The way out is to enroll again.
+    #[error("the biometric enrollment is no longer valid")]
+    Invalidated,
+
+    /// The user cancelled the prompt or failed the presence check. The
+    /// enrollment stands.
     #[error("biometric verification was cancelled or denied")]
     Denied,
 
@@ -40,14 +48,40 @@ pub trait BiometricProvider: Send + Sync {
     /// feature at all.
     fn is_available(&self) -> bool;
 
+    /// Whether [`Self::enroll`] and [`Self::refresh`] raise a prompt. Where
+    /// they do, the caller runs them off the UI thread and only when the
+    /// user just asked for it, never as a silent upkeep step.
+    fn enroll_prompts(&self) -> bool {
+        false
+    }
+
+    /// Whether a secret in the current format is stored for `account`.
+    /// Never prompts, so it cannot promise that the secret still opens.
+    /// Backends that cannot look without risking a prompt say yes.
+    fn is_enrolled(&self, _account: &str) -> bool {
+        true
+    }
+
+    /// Delete what an earlier, weaker format stored for `account`. It is
+    /// deleted and not converted: the user has to enroll again.
+    fn purge_legacy(&self, _account: &str) -> Result<(), BioError> {
+        Ok(())
+    }
+
     /// Persist `secret` for `account`, replacing any existing value.
     fn enroll(&self, account: &str, secret: &str) -> Result<(), BioError>;
+
+    /// Store the new secret of an account that is already enrolled.
+    fn refresh(&self, account: &str, secret: &str) -> Result<(), BioError> {
+        self.enroll(account, secret)
+    }
 
     /// Raise the presence prompt and return the stored secret on success.
     /// `prompt` is the localized reason line shown in the OS dialog (the
     /// caller supplies it so it honors the app's language); backends that
-    /// cannot show a custom message (Linux keyring) ignore it.
-    fn retrieve(&self, account: &str, prompt: &str) -> Result<String, BioError>;
+    /// cannot show a custom message (Linux keyring, Windows Hello keys)
+    /// ignore it.
+    fn retrieve(&self, account: &str, prompt: &str) -> Result<Zeroizing<String>, BioError>;
 
     /// Remove any stored secret for `account`. Removing a missing entry
     /// is success, not an error (callers disable unconditionally).
@@ -68,7 +102,7 @@ impl BiometricProvider for UnavailableProvider {
         Err(BioError::Unavailable)
     }
 
-    fn retrieve(&self, _account: &str, _prompt: &str) -> Result<String, BioError> {
+    fn retrieve(&self, _account: &str, _prompt: &str) -> Result<Zeroizing<String>, BioError> {
         Err(BioError::Unavailable)
     }
 

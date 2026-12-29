@@ -15,14 +15,18 @@
 //! construction. Reading the secret is spelled `expose()` /
 //! `into_inner()` so a call site that leaks one has to say so.
 
+use zeroize::Zeroizing;
+
 /// A string payload that must never reach a log.
 ///
-/// `Debug` prints `<redacted>`; the value comes out only through
-/// [`Redacted::into_inner`], which is deliberately the ONLY accessor: no
+/// `Debug` prints `<redacted>`; the value comes out only through the
+/// consuming [`Redacted::into_inner`] / [`Redacted::into_zeroizing`]: no
 /// `Deref`, no `as_str`, so unwrapping a secret is always a visible act
 /// at the call site.
+///
+/// The buffer is zeroized when the message is dropped, handled or not.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct Redacted(String);
+pub struct Redacted(Zeroizing<String>);
 
 impl std::fmt::Debug for Redacted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -32,22 +36,33 @@ impl std::fmt::Debug for Redacted {
 
 impl Redacted {
     /// Take ownership of the secret. Every handler here does the same
-    /// thing with it (move it into the form / app state), so one
-    /// consuming accessor covers the set.
-    pub fn into_inner(self) -> String {
+    /// thing with it (move it into the form / app state).
+    pub fn into_inner(mut self) -> String {
+        std::mem::take(&mut *self.0)
+    }
+
+    /// The secret in a buffer that keeps wiping itself, for a handler that
+    /// uses it and drops it.
+    pub fn into_zeroizing(self) -> Zeroizing<String> {
         self.0
     }
 }
 
 impl From<String> for Redacted {
     fn from(value: String) -> Self {
+        Self(Zeroizing::new(value))
+    }
+}
+
+impl From<Zeroizing<String>> for Redacted {
+    fn from(value: Zeroizing<String>) -> Self {
         Self(value)
     }
 }
 
 impl From<&str> for Redacted {
     fn from(value: &str) -> Self {
-        Self(value.to_string())
+        Self(Zeroizing::new(value.to_string()))
     }
 }
 
@@ -75,6 +90,14 @@ mod tests {
         assert_eq!(r.into_inner(), "hunter2");
     }
 
+    /// The message that carries the master password itself.
+    #[test]
+    fn the_master_password_never_shows_in_a_message() {
+        use crate::app::{Message, VaultMessage};
+        let printed = format!("{:?}", Message::Vault(VaultMessage::BiometricUnlockResult(Ok("hunter2".into()))));
+        assert!(printed.contains("<redacted>") && !printed.contains("hunter2"), "{printed}");
+    }
+
     /// Structural guard: a secret-bearing message variant must carry
     /// `Redacted`, never a bare `String`. Adding
     /// `SomethingPasswordChanged(String)` to any sub-enum fails here,
@@ -90,8 +113,9 @@ mod tests {
         // on the list on purpose: it also names key SELECTION variants
         // (`EditorKeyChanged` is a saved-key id), so it would fire on
         // things that carry no secret at all.
-        const SECRET: [&str; 6] = [
-            "Password", "Passphrase", "ApiKey", "Secret", "Totp", "KbiInput",
+        // `BiometricUnlock` is the master password itself.
+        const SECRET: [&str; 7] = [
+            "Password", "Passphrase", "ApiKey", "Secret", "Totp", "KbiInput", "BiometricUnlock",
         ];
         let mut offenders: Vec<String> = Vec::new();
         for entry in std::fs::read_dir(&dir).expect("messages dir").flatten() {
@@ -111,7 +135,8 @@ mod tests {
                 if !SECRET.iter().any(|s| name.contains(s)) {
                     continue;
                 }
-                if payload.contains("String") {
+                // An error half may be text: `Result<Redacted, String>`.
+                if payload.contains("String") && !payload.contains("Redacted") {
                     offenders.push(format!(
                         "{}: {trimmed}",
                         path.file_name().unwrap_or_default().to_string_lossy()

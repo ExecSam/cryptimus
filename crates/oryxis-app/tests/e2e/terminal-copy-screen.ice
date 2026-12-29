@@ -23,7 +23,7 @@ settle 250
 expect "bash (default)"
 # Default scheme is Paste, so the chip's menu is the only door there is.
 # Coordinates because the chip's own label is the string being asserted.
-click right (150.00, 20.00)
+click right (360.00, 24.00)
 settle 250
 expect "Copy Screen"
 type escape
@@ -40,16 +40,16 @@ expect "Terminal Settings: Right-click"
 type enter
 settle 500
 screenshot copy-screen-scheme
-click (1058.00, 79.00)
+click (1060.00, 87.00)
 settle 400
-click (1022.00, 121.00)
+click (1060.00, 125.00)
 settle 400
 # Back on the shell: the chip's menu still opens (Close Tab is there) and
 # no longer carries an entry the terminal's own menu now answers for.
-click (150.00, 20.00)
+click (306.00, 24.00)
 settle 400
 timeout 500
-click right (150.00, 20.00)
+click right (360.00, 24.00)
 settle 250
 absent "Copy Screen"
 expect "Close Tab"

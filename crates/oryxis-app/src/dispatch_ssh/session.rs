@@ -419,16 +419,15 @@ impl Oryxis {
                     if let Some(log_id) = log_id {
                         self.end_session_log_now(log_id);
                     }
-                    if self.should_record_history()
-                        && let Some(vault) = &self.vaults.cur().store {
+                    if self.should_record_history() {
                         let entry = oryxis_core::models::log_entry::LogEntry::new(
                             &label, &label, oryxis_core::models::log_entry::LogEvent::Disconnected, "Session ended",
                         );
-                        let _ = vault.add_log(&entry);
+                        self.vaults.cur_mut().add_history_row(entry);
                     }
                     // Refresh session logs list (count + current page)
                     let ov = self.vaults.cur_mut();
-                    if let Some(vault) = &ov.store {
+                    if ov.unlocked() && let Some(vault) = &ov.store {
                         ov.session_logs_total =
                             vault.count_session_logs().unwrap_or(0);
                         ov.session_logs = vault
@@ -609,7 +608,7 @@ impl Oryxis {
                         );
                     }
                 }
-                tracing::info!("SSH connected: {}", label);
+                tracing::info!("SSH connected: {}", oryxis_core::redact::tag(&label));
                 if self.should_record_history()
                     && let Some(vault) = &self.vaults.cur().store {
                     let entry = oryxis_core::models::log_entry::LogEntry::new(

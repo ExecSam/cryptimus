@@ -365,7 +365,7 @@ impl Oryxis {
                     self.sftp.pane_mut(side).notice = Some(msg);
                 } else {
                     self.push_sftp_log(crate::state::SftpLogLevel::Ok, msg.clone());
-                    tracing::info!("sftp op: {}", msg);
+                    tracing::info!("sftp op done");
                 }
             }
             m => return Err(m),

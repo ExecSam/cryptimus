@@ -323,7 +323,7 @@ pub(crate) async fn probe(url: String) -> Result<u64, String> {
         return Err(crate::i18n::t("offline_mode").to_string());
     }
     let client = reqwest::Client::builder()
-        .user_agent(concat!("Oryxis/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Cryptimus/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(4))
         .timeout(std::time::Duration::from_secs(8))
         .https_only(true)

@@ -11,7 +11,7 @@ mode: Zen
 # BETWEEN the label and the controls; the label text and the two buttons
 # are deliberately not grabbable. With a shrink-width label on the left
 # and shrink-width controls on the right, that gap is the middle of the
-# strip: x=300 is inside it, y=54 is inside the 24 px header band.
+# strip: x=300 is inside it, y=64 is inside the 24 px header band.
 #
 # The move has to clear iced's own 10 px drag deadband (stricter than
 # the tab strip's 6 px), hence the two `move` lines rather than one.
@@ -37,11 +37,14 @@ mode: Zen
 # both shots should therefore show a HALF, x=600 w=600 over the right
 # pane's right third and x=0 w=600 on the left rim, not the ~300 wide
 # third and the ~27 wide band the cursor is actually inside.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
-click (1168, 55)
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 expect "Terminal Settings"
 click (95, 68)
 type "title bar"
@@ -49,9 +52,9 @@ settle 400
 expect "Title bar on each pane"
 type enter
 settle 500
-click (1140, 70)
+click (1145, 79)
 settle 400
-click (402, 20)
+click (482, 24)
 expect "Local Shell"
 timeout 800
 click "Local Shell"
@@ -76,9 +79,9 @@ expect "bash (default) (exited)"
 screenshot pane-drag-before
 # Drag the LIVE pane by its header, onto the grid's bottom edge: the
 # side-by-side split becomes a stacked one.
-press (300, 54)
+press (300, 64)
 settle 200
-move (340, 70)
+move (340, 80)
 settle 200
 # Over the right pane's right third: the preview is the right half of
 # the GRID, because the target inherits this pane's space on the way out.

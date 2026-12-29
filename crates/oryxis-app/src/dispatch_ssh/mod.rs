@@ -109,6 +109,7 @@ impl Oryxis {
             | SshMessage::QuickConnectProtocolPicked(..)) => self.handle_ssh_launch(m),
             m @ (SshMessage::SshProgress(..)
             | SshMessage::SshCloseProgress
+            | SshMessage::SshToggleProgressLogs
             | SshMessage::SshEditFromProgress
             | SshMessage::SshRetry
             | SshMessage::SshBanner(..)

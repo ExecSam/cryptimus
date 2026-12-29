@@ -11,15 +11,11 @@ impl Oryxis {
         let panel_title = if self.vaults.cur().identity_form.editing_id.is_some() { t("edit_identity") } else { t("new_identity") };
 
         // Panel header
-        let panel_header = container(
-            dir_row(vec![
-                text(panel_title).size(crate::widgets::PANEL_TITLE_SIZE).color(OryxisColors::t().text_primary).boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                crate::widgets::panel_close_button(Message::Keys(KeysMessage::HideIdentityPanel)),
-            ])
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 20.0, right: 20.0, bottom: 16.0, left: 20.0 });
+        let panel_header = crate::widgets::panel_header(
+            panel_title,
+            Vec::new(),
+            Message::Keys(KeysMessage::HideIdentityPanel),
+        );
 
         // Label field
         let label_field = column![
@@ -31,7 +27,7 @@ impl Oryxis {
                 text_input(t("my_identity_placeholder"), &self.vaults.cur().identity_form.label).size(crate::widgets::FIELD_TEXT_SIZE)
                     .id(iced::widget::Id::new("panel-identity-label"))
                     .on_input(|v| Message::Keys(KeysMessage::IdentityLabelChanged(v)))
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                     .boxed(),
             ),
@@ -52,7 +48,7 @@ impl Oryxis {
                     text_input("root", &self.vaults.cur().identity_form.username).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-identity-username"))
                         .on_input(|v| Message::Keys(KeysMessage::IdentityUsernameChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                         .boxed(),
                 ),
@@ -128,7 +124,7 @@ impl Oryxis {
                     .id(iced::widget::Id::new("identity-pick-key"))
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
-                    .padding(10).style(crate::widgets::rounded_pick_list_style)
+                    .padding(crate::widgets::FIELD_PADDING).style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
                 ),
             ]).align_y(iced::Alignment::Center),
@@ -196,7 +192,7 @@ impl Oryxis {
 
         let panel_content = column![
             panel_header,
-            container(
+            container(crate::widgets::panel_section(
                 column![
                     label_field,
                     Space::new().height(16),
@@ -206,16 +202,14 @@ impl Oryxis {
                     Space::new().height(16),
                     key_field,
                     linked_section,
-                ]
-                .width(Length::Fill)
-                .align_x(dir_align_x()),
-            )
-            .padding(Padding { top: 0.0, right: 20.0, bottom: 0.0, left: 20.0 })
+                ],
+            ))
+            .padding(Padding { top: 0.0, right: 15.0, bottom: 0.0, left: 15.0 })
             .height(Length::Fill),
             footer,
         ]
         .height(Length::Fill);
 
-        crate::widgets::side_panel_frame(panel_content.boxed(), OryxisColors::t().bg_sidebar, self.vaults.cur().panel_width)
+        crate::widgets::side_panel_frame(panel_content.boxed(), self.vaults.cur().panel_width)
     }
 }

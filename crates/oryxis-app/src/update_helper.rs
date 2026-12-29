@@ -136,7 +136,7 @@ pub(crate) fn run(swap: Swap) -> ! {
     if !wait_for_exit(swap.pid, PARENT_EXIT_WAIT) {
         let _ = std::fs::write(
             &swap.marker,
-            format!("Oryxis process {} did not exit within {}s", swap.pid, PARENT_EXIT_WAIT.as_secs()),
+            format!("Cryptimus process {} did not exit within {}s", swap.pid, PARENT_EXIT_WAIT.as_secs()),
         );
         let _ = std::fs::remove_file(&swap.src);
         std::process::exit(1);

@@ -14,7 +14,7 @@ mode: Zen
 # whether the typed value matches the saved passphrase, and a reveal
 # eye on the edit field reads back what was typed (the mask is what
 # hides the stray character a paste or an IME can leave behind).
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle
@@ -22,13 +22,13 @@ settle
 # Sync section exists in the sidebar. The switch sits on the row's
 # right edge (the toggle column is pinned); the row height is
 # language-independent (fixed-height rows, one-line descriptions).
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 click "Features & Plugins"
 settle
-click (1338, 207)
+click (1340, 223)
 # Enabling sync mounts an engine that keeps running, so from here on no
 # instruction reports done and each one waits out the per-instruction
 # timeout instead. Same rule the agent and PTY tests follow; declared
@@ -37,8 +37,8 @@ click (1338, 207)
 # clean local passes, 2026-10-20).
 timeout 1500
 settle
-# The sidebar gained "Sync" under SFTP (fixed-height rows: y 463).
-click (60, 487)
+# The sidebar gained "Sync" under SFTP.
+click "Sync"
 settle
 # A vault's first visit to Sync opens the setup assistant: skipped here.
 click "Skip setup"
@@ -71,11 +71,11 @@ expect "Synced, 0 records from the snapshot"
 reset
 settle
 expect "Create host"
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
-click (60, 487)
+click "Sync"
 settle
 click "••••••••"
 settle

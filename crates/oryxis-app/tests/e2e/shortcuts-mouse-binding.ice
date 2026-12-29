@@ -22,12 +22,15 @@ mode: Zen
 #
 # The capture flow itself (pressing a mouse button to RECORD one) is
 # owner QA: the harness grammar has no middle click.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle
-# Toolbar gear (icon only, no text selector).
-click (1175, 64)
+# Settings, from the burger menu (icon only, no text selector).
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 settle
 click "Shortcuts"
 settle
@@ -35,25 +38,27 @@ expect "Middle click"
 
 click "Terminal Settings"
 settle
-click (95, 68)
+click #search-settings
 type "middle"
 settle
 expect "Middle-click pastes"
 # Off: the chord leaves the binding table.
-click (1142, 70)
+click (1146, 80)
 settle
 click "Shortcuts"
 settle
-find "Middle click"
+absent "Middle click"
 expect "Reset"
 
 # On again: back to the exact factory list, chip included.
 click "Terminal Settings"
 settle
-click (95, 68)
+# The field still holds the first search: type over it.
+click #search-settings
+type ctrl+a
 type "middle"
 settle
-click (1142, 70)
+click (1146, 80)
 settle
 click "Shortcuts"
 settle

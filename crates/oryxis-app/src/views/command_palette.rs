@@ -62,6 +62,8 @@ impl Oryxis {
                 left: 0.0,
             }))
             .id(iced::widget::Id::new("palette-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .height(Length::Fixed(420.0))
             .boxed()
         };

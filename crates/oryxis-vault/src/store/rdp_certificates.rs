@@ -92,7 +92,7 @@ impl VaultStore {
                     Ok(uuid) => Some(uuid),
                     Err(_) => {
                         tracing::warn!(
-                            "rdp certificate {id} for {hostname}:{port} names an unreadable gateway; skipped"
+                            "rdp certificate {id} names an unreadable gateway; skipped"
                         );
                         continue;
                     }

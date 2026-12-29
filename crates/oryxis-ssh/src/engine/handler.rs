@@ -78,7 +78,7 @@ impl client::Handler for ClientHandler {
         if let Some(tx) = &self.banner_tx {
             let _ = tx.send(banner.to_string());
         } else {
-            tracing::info!("SSH banner from {}:{}: {}", self.hostname, self.port, banner.trim_end());
+            tracing::info!("SSH banner from {}:{}: {} characters", oryxis_core::redact::tag(&self.hostname), self.port, banner.trim_end().chars().count());
         }
         Ok(())
     }
@@ -94,7 +94,7 @@ impl client::Handler for ClientHandler {
         if key.certificate().is_some() {
             tracing::info!(
                 "{}:{} offered a host certificate, checking the key it certifies",
-                self.hostname, self.port
+                oryxis_core::redact::tag(&self.hostname), self.port
             );
         }
         let key = key.public_key();
@@ -103,7 +103,7 @@ impl client::Handler for ClientHandler {
 
         tracing::info!(
             "Server key for {}:{}, {} {}",
-            self.hostname, self.port, key_type, fingerprint
+            oryxis_core::redact::tag(&self.hostname), self.port, key_type, oryxis_core::redact::tag(&fingerprint)
         );
 
         let status = if let Some(ref cb) = self.host_key_check {
@@ -160,7 +160,7 @@ impl client::Handler for ClientHandler {
             reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
             tracing::warn!(
                 "rejecting unsolicited agent-forward channel from {}:{}",
-                self.hostname,
+                oryxis_core::redact::tag(&self.hostname),
                 self.port
             );
             return Ok(());
@@ -195,9 +195,9 @@ impl client::Handler for ClientHandler {
                 reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
                 tracing::warn!(
                     "rejecting unsolicited X11 channel from {}:{} ({}:{})",
-                    self.hostname,
+                    oryxis_core::redact::tag(&self.hostname),
                     self.port,
-                    originator_address,
+                    oryxis_core::redact::tag(originator_address),
                     originator_port
                 );
             }
@@ -243,7 +243,7 @@ impl client::Handler for ClientHandler {
                 reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
                 tracing::warn!(
                     "rejecting unsolicited forwarded-tcpip channel for {}:{}",
-                    connected_address,
+                    oryxis_core::redact::tag(connected_address),
                     connected_port
                 );
             }

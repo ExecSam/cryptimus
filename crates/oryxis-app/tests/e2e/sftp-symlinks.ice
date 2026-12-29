@@ -16,9 +16,6 @@ click "Continue without password"
 settle
 type ctrl+shift+e
 settle
-# Dismiss the host picker: this flow only needs the Local pane.
-click (785, 166)
-settle
 click right (300, 400)
 settle
 click "New folder"
@@ -27,12 +24,12 @@ type "ln-target"
 type enter
 settle
 # Filter to the test's own rows, so they sit at fixed heights: `..`
-# (y 165), then the rows from y 194 down, 28 px apart.
-click (453, 72)
+# (y 218), then the rows from y 258 down, 40 px apart.
+click "Filter"
 type "ln-"
 settle
 # A marker inside the target: what proves a link was followed.
-click double (300, 194)
+click double (300, 258)
 settle
 click right (300, 400)
 settle
@@ -42,7 +39,7 @@ type "ln-marker.txt"
 type enter
 settle
 expect "ln-marker.txt"
-click double (300, 165)
+click double (300, 218)
 settle
 absent "ln-marker.txt"
 # Esc closes the dialog and makes nothing.
@@ -74,14 +71,14 @@ absent "Link name"
 # A link to a folder sorts and opens as a folder.
 order "ln-linkx" "ln-target"
 wait 1200
-click double (300, 194)
+click double (300, 258)
 settle
 expect "ln-marker.txt"
-click double (300, 165)
+click double (300, 218)
 settle
 absent "ln-marker.txt"
 # From a row: the dialog comes up with the row as its target.
-click right (300, 222)
+click right (300, 298)
 settle
 click "Create link to this"
 settle
@@ -90,7 +87,7 @@ type enter
 settle
 order "ln-linkx" "ln-other" "ln-target"
 # Deleting a link removes the link, never the folder it leads to.
-click right (300, 194)
+click right (300, 258)
 settle
 click "Delete"
 settle
@@ -99,6 +96,6 @@ settle
 absent "ln-linkx"
 order "ln-other" "ln-target"
 wait 1200
-click double (300, 222)
+click double (300, 298)
 settle
 expect "ln-marker.txt"

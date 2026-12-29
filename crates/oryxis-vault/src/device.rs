@@ -39,8 +39,8 @@
 //! ONCE, read-only, from the first vault, filling only keys the device
 //! store does not hold yet, and marks the store seeded only after a read
 //! that succeeded (a vault that does not open today, the rebuild's
-//! patient, is read on the next start). The rows stay in the vault: a
-//! downgraded build still finds them.
+//! patient, is read on the next start; an encrypted one is read by its next
+//! unlock). The rows stay in the vault: a downgraded build still finds them.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -108,8 +108,6 @@ pub const DEVICE_KEYS: &[&str] = &[
     "update_channel",
     "skipped_update_version",
     // Programs and folders on THIS disk.
-    "local_terminals",
-    "local_terminal_default",
     "sftp_default_editor",
     "zmodem_download_dir",
     "session_log_file_dir",
@@ -140,9 +138,8 @@ pub const DEVICE_KEYS: &[&str] = &[
 /// the tree's own volume is stored relative to the tree
 /// ([`DeviceStore::with_relative_paths`]), so the setting survives the
 /// USB key coming up as another drive; reads hand back the absolute
-/// path either way. The program settings (`local_terminals`,
-/// `sftp_default_editor`) are command lines, not paths, and stay as
-/// written.
+/// path either way. `sftp_default_editor` is a command
+/// line, not a path, and stays as written.
 pub const DEVICE_FOLDER_KEYS: &[&str] = &[
     "zmodem_download_dir",
     "session_log_file_dir",
@@ -155,6 +152,14 @@ pub const DEVICE_FOLDER_KEYS: &[&str] = &[
 /// (`plugins_<id>_pinned_version`, `plugins_<id>_auto_update`,
 /// `plugins_auto_update_global`).
 pub const DEVICE_PREFIXES: &[&str] = &["hotkey_", "plugins_"];
+
+/// The vault settings the lock screen needs BEFORE the unlock: which theme
+/// to wear, whether to offer biometrics, whether the window is see-through.
+/// A sealed vault mirrors them into its registry entry
+/// ([`VaultEntry::lock_hints`]). Every key added here is readable by anyone
+/// with the disk: none that says anything about a host or a person, so a
+/// custom theme's name is not among the copies.
+pub const LOCK_HINT_KEYS: &[&str] = &["app_theme", "terminal_opacity", "biometric_unlock_enabled"];
 
 /// Whether `key` is a device setting (lives in `device.json`) rather
 /// than a vault setting.
@@ -208,6 +213,11 @@ pub struct VaultEntry {
     /// [`DeviceStore::rdp_folder`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub rdp_folders: BTreeMap<Uuid, PathBuf>,
+    /// What this vault's lock screen is drawn with, for a vault whose file
+    /// is sealed and cannot be asked before the password: copies of
+    /// [`LOCK_HINT_KEYS`] and of nothing else, since this file is plain.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lock_hints: BTreeMap<String, String>,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -241,6 +251,7 @@ impl VaultEntry {
             color: None,
             host_hotkeys: BTreeMap::new(),
             rdp_folders: BTreeMap::new(),
+            lock_hints: BTreeMap::new(),
             extra: serde_json::Map::new(),
         }
     }
@@ -337,6 +348,10 @@ pub enum DeviceError {
     /// (the registry it holds would go with it), reads see a fresh store.
     #[error("device store {path} does not parse ({reason}); not writing over it")]
     Unparsable { path: PathBuf, reason: String },
+    /// An encrypted vault file was to be registered and the file that
+    /// opens it is not beside it: the two were not copied together.
+    #[error("the vault is encrypted and its key file {path} is not beside it; copy both files together")]
+    KeyFileMissing { path: PathBuf },
 }
 
 /// `~/.oryxis/device.json`, read through, written under a lock.
@@ -535,6 +550,13 @@ impl DeviceStore {
             .collect()
     }
 
+    /// Take a setting out that used to be the device's and is a vault's now.
+    pub(crate) fn remove(&self, key: &str) -> Result<(), DeviceError> {
+        self.update(|f| {
+            f.settings.remove(key);
+        })
+    }
+
     /// Remove every device setting whose key starts with `prefix`.
     pub fn delete_with_prefix(&self, prefix: &str) -> Result<(), DeviceError> {
         if !self.with_current(|f| f.settings.keys().any(|k| k.starts_with(prefix))) {
@@ -557,7 +579,7 @@ impl DeviceStore {
     /// USB key) is never opened at a start: the open would make an empty
     /// vault in its place.
     pub fn boot_vault(&self) -> VaultEntry {
-        let present = |v: &VaultEntry| self.resolve(v).is_file();
+        let present = |v: &VaultEntry| vault_file_is_there(&self.resolve(v));
         self.with_current(|f| {
             f.last_vault
                 .and_then(|id| f.vaults.iter().find(|v| v.id == id))
@@ -574,19 +596,22 @@ impl DeviceStore {
     /// holds it, read while locked (`connections.id` is plaintext), the
     /// [`Self::boot_vault`] first when it is one of them (an imported
     /// host keeps its id, so two vaults can hold it); else
-    /// [`Self::boot_vault`].
+    /// [`Self::boot_vault`]. A sealed vault cannot be asked before its
+    /// password: when only one of those can hold the host this answers
+    /// [`Self::boot_vault`] too, and the dial waits for an unlock.
     pub fn boot_vault_for(&self, connect: Option<Uuid>) -> VaultEntry {
         let usual = self.boot_vault();
         let Some(id) = connect else {
             return usual;
         };
-        if file_holds_connection(&self.resolve(&usual), id) {
+        let holds = |v: &VaultEntry| file_holds_connection(&self.resolve(v), id) == Some(true);
+        if holds(&usual) {
             return usual;
         }
         let entries = self.with_current(|f| f.vaults.clone());
         entries
             .into_iter()
-            .find(|v| file_holds_connection(&self.resolve(v), id))
+            .find(holds)
             .unwrap_or(usual)
     }
 
@@ -623,6 +648,7 @@ impl DeviceStore {
                 color: None,
                 host_hotkeys: BTreeMap::new(),
                 rdp_folders: BTreeMap::new(),
+                lock_hints: BTreeMap::new(),
                 extra: serde_json::Map::new(),
             };
             f.vaults.push(entry.clone());
@@ -637,7 +663,11 @@ impl DeviceStore {
     /// form is only how two spellings of one file are told apart (on
     /// Windows it is a `\\?\` path no one should see). A file already
     /// registered is not registered twice: answers that entry and `false`.
+    /// A sealed vault without its key file is refused.
     pub fn register_existing(&self, path: &Path, label: &str) -> Result<(VaultEntry, bool), DeviceError> {
+        if vault_file_kind(path) == VaultFileKind::SealedWithoutKey {
+            return Err(DeviceError::KeyFileMissing { path: key_file_of(path) });
+        }
         let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let wanted = canonical(path);
         let mut out = None;
@@ -657,6 +687,7 @@ impl DeviceStore {
                 color: None,
                 host_hotkeys: BTreeMap::new(),
                 rdp_folders: BTreeMap::new(),
+                lock_hints: BTreeMap::new(),
                 extra: serde_json::Map::new(),
             };
             f.vaults.push(entry.clone());
@@ -743,6 +774,40 @@ impl DeviceStore {
         Some(if stored.is_absolute() { stored } else { oryxis_core::paths::join_lexically(&self.dir, &stored) })
     }
 
+    /// The registered vault whose file is `path`.
+    fn entry_at(&self, path: &Path) -> Option<VaultEntry> {
+        let entries = self.vaults();
+        if let Some(exact) = entries.iter().find(|v| self.resolve(v) == path) {
+            return Some(exact.clone());
+        }
+        let wanted = std::fs::canonicalize(path).ok()?;
+        entries.into_iter().find(|v| std::fs::canonicalize(self.resolve(v)).is_ok_and(|p| p == wanted))
+    }
+
+    /// Whether `path` is the vault [`Self::seed_from_first_vault`] reads.
+    pub(crate) fn is_first_vault(&self, path: &Path) -> bool {
+        self.entry_at(path).is_some_and(|v| v.id == FIRST_VAULT_ID)
+    }
+
+    /// The copy of setting `key` ([`LOCK_HINT_KEYS`]) of the vault at
+    /// `path`.
+    pub(crate) fn lock_hint(&self, path: &Path, key: &str) -> Option<String> {
+        self.entry_at(path)?.lock_hints.remove(key)
+    }
+
+    /// Replace those copies. Writes only when they differ; a vault that is
+    /// not registered has no lock screen to draw.
+    pub(crate) fn set_lock_hints(&self, path: &Path, hints: BTreeMap<String, String>) -> Result<(), DeviceError> {
+        let Some(entry) = self.entry_at(path).filter(|v| v.lock_hints != hints) else {
+            return Ok(());
+        };
+        self.update(|f| {
+            if let Some(v) = f.vaults.iter_mut().find(|v| v.id == entry.id) {
+                v.lock_hints = hints;
+            }
+        })
+    }
+
     /// Take vault `id` off the registry; its file is left where it is.
     /// The last vault cannot go (a device always has one to open):
     /// answers `false` then, and for an id that is not registered.
@@ -785,6 +850,9 @@ impl DeviceStore {
             f.vaults.iter().find(|v| v.id == FIRST_VAULT_ID).cloned()
         });
         let rows = match first.map(|e| self.resolve(&e)) {
+            // Encrypted, so nothing to read before its unlock, which does
+            // this instead ([`Self::seed_with`]).
+            Some(path) if path.exists() && !crate::store::sealed::is_plain(&path).unwrap_or(true) => return Ok(0),
             Some(path) if path.exists() => match read_device_rows(&path) {
                 Ok(rows) => rows,
                 Err(e) => {
@@ -796,6 +864,12 @@ impl DeviceStore {
             // nothing to copy, ever.
             _ => Vec::new(),
         };
+        self.seed_with(rows)
+    }
+
+    /// [`Self::seed_from_first_vault`] with the rows already read, from the
+    /// handle of a first vault that is open.
+    pub(crate) fn seed_with(&self, rows: Vec<(String, String)>) -> Result<usize, DeviceError> {
         let mut copied = 0;
         self.update(|f| {
             for (key, value) in rows {
@@ -938,140 +1012,174 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     out.sync_all()
 }
 
-/// Whether `path` is an Oryxis vault with a master password set, read
-/// without writing anything (no schema step: a file that is something
-/// else must come out of the check unchanged).
-pub fn is_vault_file(path: &Path) -> bool {
-    let probe = || -> rusqlite::Result<bool> {
-        let db = rusqlite::Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
+/// What a file is, as far as it says without a password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultFileKind {
+    /// Not there, or nothing this app made and set up.
+    NotAVault,
+    /// A set-up vault anyone can read: it has no password, or had one
+    /// before files were sealed and has not been unlocked since.
+    Plain,
+    /// An encrypted vault, its key file beside it.
+    Sealed,
+    /// A file that is not readable as a database and has no key file: an
+    /// encrypted vault copied without it, or something else altogether.
+    SealedWithoutKey,
+}
+
+/// Whether there is a vault file at `path`, or what a crash left of one
+/// that the next open finishes putting there.
+pub fn vault_file_is_there(path: &Path) -> bool {
+    path.is_file() || crate::store::sealed::was_interrupted(path)
+}
+
+/// The key file of the vault at `path` (`vault.db.key`). It moves, and is
+/// backed up, with the vault or not at all.
+pub fn key_file_of(path: &Path) -> PathBuf {
+    crate::store::key_file_of(path)
+}
+
+/// What the file at `path` is, read without writing anything (no schema
+/// step: a file that is something else must come out of the check
+/// unchanged).
+pub fn vault_file_kind(path: &Path) -> VaultFileKind {
+    if !path.is_file() {
+        return VaultFileKind::NotAVault;
+    }
+    match crate::store::is_sealed_file(path) {
+        Some(true) => return VaultFileKind::Sealed,
+        Some(false) => {}
+        None => return VaultFileKind::SealedWithoutKey,
+    }
+    let set_up = probe_plain(path, |db| {
         db.query_row(
             "SELECT EXISTS(SELECT 1 FROM vault_meta WHERE key = 'password_check')",
             [],
-            |row| row.get(0),
+            |row| row.get::<_, bool>(0),
         )
+    });
+    if set_up == Some(true) { VaultFileKind::Plain } else { VaultFileKind::NotAVault }
+}
+
+/// Whether `path` is an Oryxis vault that was set up and that this device
+/// can open, given its password.
+pub fn is_vault_file(path: &Path) -> bool {
+    matches!(vault_file_kind(path), VaultFileKind::Plain | VaultFileKind::Sealed)
+}
+
+/// Ask a closed vault file something, read-only and without its password.
+/// `None` when it cannot answer: it is sealed, damaged or busy. That is
+/// "unknown" and never "no" to a caller that guards something.
+fn probe_plain<T>(path: &Path, ask: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>) -> Option<T> {
+    // Asked first: an engine without the key would try to recover a sealed
+    // file's WAL.
+    if !matches!(crate::store::sealed::is_plain(path), Ok(true)) {
+        return None;
+    }
+    let probe = || -> rusqlite::Result<T> {
+        let db = rusqlite::Connection::open_with_flags(
+            crate::store::sealed::engine_path(path),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        ask(&db)
     };
-    path.is_file() && probe().unwrap_or(false)
+    probe().ok()
 }
 
 /// Whether the vault file at `path` holds saved host `id`, read-only,
-/// without its password (the id column is plaintext). A missing or
-/// unreadable file holds nothing.
-pub fn file_holds_connection(path: &Path, id: Uuid) -> bool {
-    let probe = || -> rusqlite::Result<bool> {
-        let db = rusqlite::Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
-        db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM connections WHERE id = ?1)",
-            [id.to_string()],
-            |row| row.get(0),
-        )
-    };
-    path.is_file() && probe().unwrap_or(false)
+/// without its password. A missing file holds nothing; `None` is a file
+/// that cannot say ([`probe_plain`]).
+pub fn file_holds_connection(path: &Path, id: Uuid) -> Option<bool> {
+    if !path.is_file() {
+        return Some(false);
+    }
+    probe_plain(path, |db| {
+        db.query_row("SELECT EXISTS(SELECT 1 FROM connections WHERE id = ?1)", [id.to_string()], |row| row.get(0))
+    })
 }
 
-/// A vault file's plaintext `settings` rows among `keys`, read-only and
+/// A vault file's plaintext `settings` rows that are `wanted`, read-only and
 /// without its password (only `ENCRYPTED_SETTING_KEYS` are sealed): what
-/// another vault, locked or not open, is configured to do. A missing or
-/// unreadable file has no rows.
-pub fn read_plain_settings(path: &Path, keys: &[&str]) -> Vec<(String, String)> {
-    let probe = || -> rusqlite::Result<Vec<(String, String)>> {
-        let db = rusqlite::Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
+/// another vault, locked or not open, is configured to do. A missing file
+/// has no rows; `None` is a file that cannot say ([`probe_plain`]), and
+/// must not be taken for one with nothing configured.
+pub fn read_plain_settings(path: &Path, wanted: impl Fn(&str) -> bool) -> Option<Vec<(String, String)>> {
+    if !path.is_file() {
+        return Some(Vec::new());
+    }
+    probe_plain(path, |db| {
         let mut stmt = db.prepare("SELECT key, value FROM settings")?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         let mut out = Vec::new();
         for row in rows {
             let (key, value) = row?;
-            if keys.contains(&key.as_str()) && !crate::store::ENCRYPTED_SETTING_KEYS.contains(&key.as_str()) {
+            if wanted(&key) && !crate::store::ENCRYPTED_SETTING_KEYS.contains(&key.as_str()) {
                 out.push((key, value));
             }
         }
         Ok(out)
-    };
-    if !path.is_file() {
-        return Vec::new();
-    }
-    probe().unwrap_or_default()
+    })
 }
 
 /// A saved host's address (hostname, port) in a vault file, read-only
-/// and without its password (both columns are plaintext).
+/// and without its password. `None` when the file has no such host or
+/// cannot say ([`probe_plain`]).
 pub fn read_host_address(path: &Path, id: Uuid) -> Option<(String, u16)> {
-    let probe = || -> rusqlite::Result<(String, u16)> {
-        let db = rusqlite::Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
-        db.query_row(
-            "SELECT hostname, port FROM connections WHERE id = ?1",
-            [id.to_string()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-    };
     if !path.is_file() {
         return None;
     }
-    probe().ok()
+    probe_plain(path, |db| {
+        db.query_row("SELECT hostname, port FROM connections WHERE id = ?1", [id.to_string()], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+    })
 }
 
 /// Whether the vault file at `path` has an ACTIVE sync peer `peer_id`,
-/// read-only and without its password (the id column is plaintext): a
-/// remote identity pairs with one vault per device.
-pub fn file_holds_sync_peer(path: &Path, peer_id: Uuid) -> bool {
-    let probe = || -> rusqlite::Result<bool> {
-        let db = rusqlite::Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
+/// read-only and without its password: a remote identity pairs with one
+/// vault per device. A missing file has none; `None` is a file that cannot
+/// say ([`probe_plain`]).
+pub fn file_holds_sync_peer(path: &Path, peer_id: Uuid) -> Option<bool> {
+    if !path.is_file() {
+        return Some(false);
+    }
+    probe_plain(path, |db| {
         db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sync_peers WHERE peer_id = ?1 AND is_active = 1)",
             [peer_id.to_string()],
             |row| row.get(0),
         )
-    };
-    path.is_file() && probe().unwrap_or(false)
+    })
 }
 
 /// The `config` of every Kubernetes cloud account in the vault file at
-/// `path`, read-only and without its password (the column is plaintext;
-/// secrets sit in `secret`). `None` when the file is not there or cannot
-/// be read: the caller must then treat its references as unknown.
+/// `path`, read-only and without its password (secrets sit in `secret`).
+/// `None` when the file is not there or cannot be read ([`probe_plain`]):
+/// the caller must then treat its references as unknown.
 pub fn read_k8s_profile_configs(path: &Path) -> Option<Vec<String>> {
-    let probe = || -> rusqlite::Result<Vec<String>> {
-        let db = rusqlite::Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
-        let mut stmt = db.prepare("SELECT config FROM cloud_profiles WHERE provider = 'k8s'")?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        rows.collect()
-    };
     if !path.is_file() {
         return None;
     }
-    probe().ok()
+    probe_plain(path, |db| {
+        let mut stmt = db.prepare("SELECT config FROM cloud_profiles WHERE provider = 'k8s'")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect()
+    })
 }
 
 /// The device keys of a vault file's `settings` table, read-only.
 fn read_device_rows(path: &Path) -> rusqlite::Result<Vec<(String, String)>> {
     let db = rusqlite::Connection::open_with_flags(
-        path,
+        crate::store::sealed::engine_path(path),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
+    device_rows(&db)
+}
+
+/// [`read_device_rows`] of a vault that is open.
+pub(crate) fn device_rows(db: &rusqlite::Connection) -> rusqlite::Result<Vec<(String, String)>> {
     let mut stmt = db.prepare("SELECT key, value FROM settings")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     let mut out = Vec::new();

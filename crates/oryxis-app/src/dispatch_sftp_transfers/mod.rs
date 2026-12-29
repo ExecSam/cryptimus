@@ -305,7 +305,7 @@ impl Oryxis {
                     match src_client.rename(&src_path, &target).await {
                         Ok(()) => return Ok(None),
                         Err(e) => tracing::debug!(
-                            "move: rename {src_path} -> {target} failed, \
+                            "move: rename failed, \
                              falling back to copy and delete: {e}"
                         ),
                     }

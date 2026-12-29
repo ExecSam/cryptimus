@@ -39,6 +39,8 @@ WORKDIR /src
 # tree is copied second.
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+# The workspace patches a dependency from here: cargo reads it for any crate.
+COPY vendor ./vendor
 
 RUN TARGET="$(cat /target)" \
     && cargo build --release --target "${TARGET}" -p oryxis-relay \
@@ -59,6 +61,7 @@ LABEL org.opencontainers.image.source="https://github.com/wilsonglasser/oryxis"
 LABEL org.opencontainers.image.licenses="AGPL-3.0-or-later"
 
 COPY --from=builder /oryxis-relay /usr/local/bin/oryxis-relay
+COPY LICENSE NOTICE /usr/share/doc/oryxis-relay/
 
 # Default port; override with --port / ORYXIS_RELAY_PORT.
 EXPOSE 8080

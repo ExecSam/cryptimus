@@ -1,13 +1,18 @@
 //! SFTP view helpers: columns. Split out of views/sftp/mod.rs.
 
 use super::*;
-use iced::widget::row;
-/// Width of the leading icon + gap column, used both as the header's
-/// alignment pad and to size the fixed-width row when columns overflow.
-pub(crate) const ICON_COL_W: f32 = 21.0;
-
-/// Left + right padding applied to every header / row container.
-pub(crate) const ROW_PAD_X: f32 = 24.0;
+use iced::widget::{column, row};
+/// Left inset of the Name column (header label, icon and filename).
+pub(crate) const NAME_PAD_LEFT: f32 = 20.0;
+/// Height of the column header row, its rule included.
+pub(crate) const COL_HEADER_H: f32 = 45.0;
+/// Slot of the file icon, and the gap to its filename.
+pub(crate) const ICON_SLOT_W: f32 = 20.0;
+pub(crate) const ICON_GAP: f32 = 5.0;
+/// Left inset of a data cell's value; its header label sits further in.
+pub(crate) const CELL_PAD_LEFT: f32 = 7.0;
+/// Size of a filename and of a data cell.
+pub(crate) const CELL_TEXT_SIZE: f32 = 13.0;
 
 /// Width of the resize handle (and its visible divider) on the right edge of
 /// each column header.
@@ -70,10 +75,9 @@ pub(crate) fn autofit_column_width(
     col: crate::state::SftpColumn,
 ) -> f32 {
     use crate::state::SftpColumn;
-    // Name renders its filename at size 12; every data cell at size 11.
-    let text_size = if col == SftpColumn::Name { 12.0 } else { 11.0 };
-    // Floor: the header label (size 11) must never clip either.
-    let mut max_w = measure_text_width(data_col_label(col), 11.0);
+    let text_size = CELL_TEXT_SIZE;
+    // Floor: the header label must never clip either.
+    let mut max_w = measure_text_width(data_col_label(col), CELL_TEXT_SIZE) + NAME_PAD_LEFT;
     if is_remote {
         for e in remote {
             let s = match col {
@@ -103,7 +107,7 @@ pub(crate) fn autofit_column_width(
     // holds the leading file icon + gap.
     let mut extra = 18.0 + COL_RESIZE_HANDLE_W;
     if col == SftpColumn::Name {
-        extra += ICON_COL_W + 8.0;
+        extra += NAME_PAD_LEFT + ICON_SLOT_W + ICON_GAP;
     }
     max_w + extra
 }
@@ -126,7 +130,7 @@ impl ColLayout {
     /// Build the layout for a pane `avail` px wide given the visible columns'
     /// total width (Name included).
     pub(crate) fn resolve(cols_total: f32, avail: f32) -> Self {
-        let total = ROW_PAD_X + cols_total;
+        let total = cols_total;
         ColLayout {
             row_len: if total <= avail {
                 Length::Fill
@@ -195,7 +199,7 @@ pub(crate) fn col_resize_handle<'a>(
         )
         .width(Length::Fixed(COL_RESIZE_HANDLE_W))
         .height(Length::Fill)
-        .center_x(Length::Fixed(COL_RESIZE_HANDLE_W)),
+        .align_right(Length::Fixed(COL_RESIZE_HANDLE_W)),
     )
     .on_press(Message::Sftp(SftpMessage::SftpColResizeStart(side, target)))
     .on_double_click(Message::Sftp(SftpMessage::SftpColAutoFit(side, target)))
@@ -237,17 +241,13 @@ pub(crate) fn header_cell<'a>(
     use crate::state::SftpColumn;
     let sortable = col.sort_column();
     let active_sort = sortable.is_some_and(|sc| sort.column == sc);
-    let label_color = if active_sort {
-        OryxisColors::t().text_primary
-    } else {
-        OryxisColors::t().text_muted
-    };
     let label_w = (w - COL_RESIZE_HANDLE_W).max(8.0);
 
     let label = text(data_col_label(col).to_string())
-        .size(11)
-        .color(label_color)
-        .width(Length::Fill)
+        .size(12)
+        .font(crate::theme::system_ui_bold())
+        .color(OryxisColors::t().text_primary)
+        .width(if active_sort { Length::Shrink } else { Length::Fill })
         .wrapping(iced::widget::text::Wrapping::None)
         .ellipsis(iced::widget::text::Ellipsis::End);
 
@@ -271,7 +271,7 @@ pub(crate) fn header_cell<'a>(
         // label baseline (the chevron's mark otherwise sits high in its box).
         let arrow = container(
             MouseArea::new(iced::widget::tooltip(
-                glyph.size(12).color(OryxisColors::t().accent),
+                glyph.size(12).color(OryxisColors::t().text_muted),
                 tooltip_chip(tip),
             )
             .position(iced::widget::tooltip::Position::Top))
@@ -291,20 +291,11 @@ pub(crate) fn header_cell<'a>(
 
     // Name keeps a leading icon-width pad so the "Name" header aligns with the
     // filenames below, even after Name is dragged out of first position.
-    let inner_content: Element<'a, Message> = if col == SftpColumn::Name {
-        row![Space::new().width(Length::Fixed(ICON_COL_W)), label_row]
-            .height(Length::Fill)
-            .align_y(iced::Alignment::Center)
-            .boxed()
-    } else {
-        label_row.boxed()
-    };
-
     let label_area = MouseArea::new(
-        container(inner_content)
+        container(label_row)
             .width(Length::Fixed(label_w))
             .height(Length::Fill)
-            .padding(Padding { top: 4.0, right: 6.0, bottom: 4.0, left: 6.0 })
+            .padding(Padding { top: 0.0, right: 6.0, bottom: 0.0, left: NAME_PAD_LEFT })
             .align_y(iced::alignment::Vertical::Center),
     )
     .on_press(Message::Sftp(SftpMessage::SftpColDragStart(side, col)))
@@ -366,24 +357,23 @@ pub(crate) fn column_headers<'a>(
         ));
     }
 
-    container(
+    let band = container(
         iced::widget::Row::with_children(children)
             .height(Length::Fill)
             .align_y(iced::Alignment::Center),
     )
     // Fixed height so the Fill-height resize handles don't balloon the strip
     // (and thus the whole header band) to fill the pane vertically.
-    .height(Length::Fixed(28.0))
-    .padding(Padding { top: 4.0, right: 12.0, bottom: 4.0, left: 12.0 })
-    .width(layout.row_len)
-    .style(|_| container::Style {
-        background: Some(Background::Color(OryxisColors::t().bg_surface)),
-        border: Border {
-            width: 0.0,
-            color: OryxisColors::t().border,
-            radius: Radius::from(0.0),
-        },
-        ..Default::default()
-    })
-    .boxed()
+    .height(Length::Fixed(COL_HEADER_H - 1.0))
+    .width(layout.row_len);
+    let rule = container(Space::new())
+        .width(layout.row_len)
+        .height(Length::Fixed(1.0))
+        .style(|_| container::Style {
+            background: Some(Background::Color(OryxisColors::t().border)),
+            ..Default::default()
+        });
+    column![band, rule]
+        .width(layout.row_len)
+        .boxed()
 }

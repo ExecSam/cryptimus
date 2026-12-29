@@ -12,9 +12,9 @@ impl Oryxis {
         let label_field: Element<'_, Message> = self.panel_nav_slot(
             crate::keynav::RowAction::input(iced::widget::Id::new("editor-label")),
             10.0,
-            text_input(t("my_server_placeholder"), &self.vaults.cur().editor_form.label).size(crate::widgets::FIELD_TEXT_SIZE)
+            text_input(t("label"), &self.vaults.cur().editor_form.label).size(crate::widgets::FIELD_TEXT_SIZE)
                 .id(iced::widget::Id::new("editor-label"))
-                .on_input(|v| Message::Editor(EditorMessage::EditorLabelChanged(v))).on_submit_maybe(self.hp_submit()).padding(10)
+                .on_input(|v| Message::Editor(EditorMessage::EditorLabelChanged(v))).on_submit_maybe(self.hp_submit()).padding(crate::widgets::FIELD_PADDING)
                 .style(crate::widgets::rounded_input_style).align_x(dir_align_x()).boxed(),
         );
         label_field
@@ -43,15 +43,15 @@ impl Oryxis {
         // text; constant whether or not the button is live, so toggling
         // it does not reflow the field.
         let trailing = 32.0;
-        let (pad_left, pad_right) = if rtl { (trailing, 10.0) } else { (10.0, trailing) };
+        let (pad_left, pad_right) = if rtl { (trailing, 30.0) } else { (30.0, trailing) };
         let parent_input: Element<'_, Message> = text_input(
-            t("group_placeholder"),
+            t("parent_group"),
             &self.vaults.cur().editor_form.group_name,
         ).size(crate::widgets::FIELD_TEXT_SIZE)
         .id(iced::widget::Id::new("editor-parent-group"))
         .on_input(|v| Message::Editor(EditorMessage::EditorGroupChanged(v)))
         .on_submit_maybe(self.hp_submit())
-        .padding(Padding { top: 10.0, right: pad_right, bottom: 10.0, left: pad_left })
+        .padding(Padding { top: 8.5, right: pad_right, bottom: 8.5, left: pad_left })
         .width(Length::Fill)
         .style(crate::widgets::rounded_input_style)
         .align_x(dir_align_x())
@@ -62,6 +62,7 @@ impl Oryxis {
         // field's own index on the first letter typed, so the selection
         // that named the field moved onto the × and its reveal scrolled
         // the drawer under the caret.
+        let parent_input = crate::widgets::field_icon(crate::ui_icons::Ico::Group, parent_input);
         let parent_input = self.panel_nav_slot(
             crate::keynav::RowAction::input(iced::widget::Id::new("editor-parent-group")),
             10.0,
@@ -181,14 +182,17 @@ impl Oryxis {
         let tags_field: Element<'_, Message> = self.panel_nav_slot(
             crate::keynav::RowAction::input(iced::widget::Id::new("editor-tags")),
             10.0,
-            text_input(t("tags_placeholder"), &self.vaults.cur().editor_form.tags_text).size(crate::widgets::FIELD_TEXT_SIZE)
+            crate::widgets::field_icon(
+                crate::ui_icons::Ico::Tag,
+    text_input(t("tags"), &self.vaults.cur().editor_form.tags_text).size(crate::widgets::FIELD_TEXT_SIZE)
                 .id(iced::widget::Id::new("editor-tags"))
                 .on_input(|v| Message::Editor(EditorMessage::EditorTagsChanged(v)))
                 .on_submit_maybe(self.hp_submit())
-                .padding(10)
+                .padding(crate::widgets::field_icon_padding())
                 .style(crate::widgets::rounded_input_style)
                 .align_x(dir_align_x())
                 .boxed(),
+            ),
         );
         tags_field
     }
@@ -212,7 +216,7 @@ impl Oryxis {
             custom_icon,
             custom_color,
             editing_conn.and_then(|c| c.username.as_deref()),
-            OryxisColors::t().accent,
+            crate::theme::tile_bg(),
         );
         // The icon opens the icon / color picker, which overrides the OS
         // mark: a saved host's row is written at once, a new host's
@@ -226,10 +230,10 @@ impl Oryxis {
             8.0,
             button(
                 container(addr_glyph.view(18.0, Color::WHITE))
-                    .width(Length::Fixed(32.0))
-                    .height(Length::Fixed(32.0))
-                    .center_x(Length::Fixed(32.0))
-                    .center_y(Length::Fixed(32.0)),
+                    .width(Length::Fixed(36.0))
+                    .height(Length::Fixed(36.0))
+                    .center_x(Length::Fixed(36.0))
+                    .center_y(Length::Fixed(36.0)),
             )
             .on_press(open_picker)
             .padding(0)
@@ -261,7 +265,7 @@ impl Oryxis {
                     .id(iced::widget::Id::new("editor-hostname"))
                     .on_input(|v| Message::Editor(EditorMessage::EditorHostnameChanged(v)))
                     .on_submit_maybe(self.hp_submit())
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style).align_x(dir_align_x()).boxed(),
             ),
         ]).align_y(iced::Alignment::Center).boxed();
@@ -303,16 +307,12 @@ impl Oryxis {
                     // The card's whole width, like the fields above it: a
                     // fixed one cut "Remote Desktop" in the open list.
                     .width(Length::Fill)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
             );
             Some(
-                column![
-                    text(t("protocol")).size(12).color(OryxisColors::t().text_muted),
-                    Space::new().height(8),
-                    picker,
-                ].boxed(),
+                picker,
             )
         };
         protocol_row
@@ -351,7 +351,7 @@ impl Oryxis {
                     .id(iced::widget::Id::new("editor-pick-cloud-transport"))
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
                 );
@@ -389,8 +389,8 @@ impl Oryxis {
                     .id(iced::widget::Id::new("editor-port"))
                     .on_input(|v| Message::Editor(EditorMessage::EditorPortChanged(v)))
                     .on_submit_maybe(self.hp_submit())
-                    .padding(6)
-                    .width(56)
+                    .padding(Padding { top: 4.5, right: 10.0, bottom: 4.5, left: 10.0 })
+                    .width(78)
                     .style(crate::widgets::rounded_input_style).align_x(dir_align_x()).boxed(),
             )
         };
@@ -457,7 +457,7 @@ impl Oryxis {
                 .id(iced::widget::Id::new(id))
                 .on_input(move |v| Message::Editor(make(v)))
                 .on_submit_maybe(self.hp_submit())
-                .padding(10)
+                .padding(crate::widgets::FIELD_PADDING)
                 .style(crate::widgets::rounded_input_style)
                 .align_x(dir_align_x())
                 .boxed(),
@@ -484,17 +484,13 @@ impl Oryxis {
             8.0,
             panel_option_row(
                 iced_fonts::lucide::radio(),
-                t("mosh_enabled"),
+                t("mosh_section"),
                 hp_toggle_button(on, Message::Editor(EditorMessage::EditorToggleMosh)),
             ),
         );
         let mut col = column![toggle_row];
         if !on {
-            return col
-                .push(
-                    text(t("mosh_enabled_desc")).size(11).color(OryxisColors::t().text_muted).boxed(),
-                )
-                .boxed();
+            return col.boxed();
         }
 
         col = col
@@ -544,7 +540,7 @@ impl Oryxis {
     /// from it. When the list is empty the picker says so and points at
     /// the place that fills it, rather than offering nothing.
     pub(super) fn hp_local_block(&self) -> Element<'_, Message> {
-        let entries = self.local_terminals.as_deref().unwrap_or(&[]);
+        let entries = self.vaults.cur().local_terminals.as_deref().unwrap_or(&[]);
         // The default-shell row is a real option, not an empty
         // selection: "whatever this machine's shell is" is a choice a
         // local host can legitimately make.
@@ -579,7 +575,7 @@ impl Oryxis {
                         by_label.get(&v).copied().flatten(),
                     ))
                 })
-                .padding(10)
+                .padding(crate::widgets::FIELD_PADDING)
                 .style(crate::widgets::rounded_pick_list_style)
                 .boxed(),
         );
@@ -590,7 +586,7 @@ impl Oryxis {
                 .id(iced::widget::Id::new("editor-local-cwd"))
                 .on_input(|v| Message::Editor(EditorMessage::EditorLocalCwdChanged(v)))
                 .on_submit_maybe(self.hp_submit())
-                .padding(10)
+                .padding(crate::widgets::FIELD_PADDING)
                 .style(crate::widgets::rounded_input_style)
                 .align_x(dir_align_x())
                 .boxed(),
@@ -616,21 +612,18 @@ impl Oryxis {
 /// hover / press swap it for the accent so the control answers the
 /// pointer like every other button in the app.
 pub(super) fn hp_toggle_button<'a>(on: bool, msg: Message) -> Element<'a, Message> {
-    let bg = if on { OryxisColors::t().success } else { OryxisColors::t().bg_hover };
-    let fg = crate::theme::contrast_text_for(bg);
+    let c = OryxisColors::t();
     button(
-        text(if on { crate::i18n::t("toggle_on") } else { crate::i18n::t("toggle_off") })
-            .size(12)
-            .color(fg),
+        text(if on { crate::i18n::t("toggle_enabled") } else { crate::i18n::t("toggle_disabled") })
+            .size(crate::widgets::FIELD_TEXT_SIZE)
+            .color(if on { c.accent } else { c.text_muted }),
     )
     .on_press(msg)
-    .style(move |_theme, status| button::Style {
-        background: Some(Background::Color(match status {
-            button::Status::Hovered | button::Status::Pressed => OryxisColors::t().accent,
-            _ => bg,
-        })),
-        border: Border { radius: Radius::from(4.0), ..Default::default() },
-        text_color: fg,
+    .padding(Padding { top: 4.0, right: 6.0, bottom: 4.0, left: 6.0 })
+    .style(|_theme, status| button::Style {
+        background: matches!(status, button::Status::Hovered | button::Status::Pressed)
+            .then(|| Background::Color(OryxisColors::t().bg_hover)),
+        border: Border { radius: Radius::from(6.0), ..Default::default() },
         ..Default::default()
     })
     .boxed()

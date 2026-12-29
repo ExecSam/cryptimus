@@ -13,7 +13,7 @@ mode: Zen
 # The username is pinned in every target on purpose: an unstated one
 # resolves to the OS user, which differs between a developer's machine
 # and CI.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"

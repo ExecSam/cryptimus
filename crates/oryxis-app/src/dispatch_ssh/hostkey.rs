@@ -89,7 +89,7 @@ impl Oryxis {
                     // say in the user's language, so the toast does.
                     tracing::warn!(
                         target = "oryxis::dispatch_ssh",
-                        host = %query.target_host,
+                        host = %oryxis_core::redact::tag(&query.target_host),
                         "refusing an unapproved command proxy on an unattended dial"
                     );
                     if let Some(tx) = self.proxy_command_response_tx.as_ref() {

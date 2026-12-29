@@ -8,7 +8,7 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle 250
-click (133, 21)
+click (170, 24)
 settle 250
 click "New vault…"
 settle 250
@@ -31,14 +31,14 @@ type enter
 settle 500
 wait 2000
 settle 250
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 click "Vaults"
 settle 250
 # The option's toggle.
-click (1141, 717)
+click (1141, 721)
 settle 250
 reset
 settle 500

@@ -14,13 +14,12 @@ click "Continue without password"
 settle 250
 click "Snippets"
 settle
-click "SNIPPET"
+click "New snippet"
 settle
-# Name and command fields by position: a text_input's value is not
-# text-selectable.
-click (990.00, 145.00)
+# The name field by id, the command editor by position.
+click #panel-snippet-name
 type "deploy-bar"
-click (990.00, 612.00)
+click (990.00, 646.00)
 type "echo bar-ran"
 click "Save"
 settle 300
@@ -34,7 +33,7 @@ settle 400
 expect "bash (default)"
 # No snippet is marked: no bar.
 absent "deploy-bar"
-click "Personal"
+click "Vaults"
 settle 300
 click "Snippets"
 settle 300
@@ -48,7 +47,7 @@ expect "deploy-bar"
 click "deploy-bar"
 settle 400
 # The menu now offers the other way.
-click "Personal"
+click "Vaults"
 settle 300
 click "Snippets"
 settle 300

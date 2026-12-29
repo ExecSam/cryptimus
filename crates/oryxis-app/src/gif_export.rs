@@ -53,15 +53,15 @@ pub(crate) async fn render(
     cast_body: String,
     output: PathBuf,
 ) -> Result<String, String> {
-    let cast_path = std::env::temp_dir()
-        .join(format!("oryxis-gif-{}.cast", uuid::Uuid::new_v4()));
+    let cast_path = crate::edit_copies::scratch(&format!("oryxis-gif-{}.cast", uuid::Uuid::new_v4()))
+        .map_err(|e| format!("temp cast write: {e}"))?;
     tokio::fs::write(&cast_path, cast_body)
         .await
         .map_err(|e| format!("temp cast write: {e}"))?;
 
     let result = run_plugin(&binary, &cast_path, &output).await;
-    // The recording's raw bytes shouldn't outlive the render in the
-    // OS temp dir (same privacy posture as the sync temp files).
+    // The recording's raw bytes shouldn't outlive the render (same
+    // privacy posture as the sync temp files).
     let _ = tokio::fs::remove_file(&cast_path).await;
     result.map(|()| output.display().to_string())
 }

@@ -1,7 +1,7 @@
 //! Relaunching Oryxis.
 //!
-//! The renderer switch relaunches the app in place, handing the master
-//! password to the replacement on stdin. Not a shortcut: it lives here
+//! The renderer switch relaunches the app in place, handing the open
+//! vault's keys to the replacement on stdin. Not a shortcut: it lives here
 //! because the menu entry that triggers it does, and getting it out of
 //! the key router is exactly the point of this split. (A new WINDOW is
 //! not a new process: see `window_ctx`.)
@@ -50,19 +50,23 @@ impl Oryxis {
         if crate::logging::is_forced() {
             cmd.arg("--debug-log");
         }
-        let inherit = self.vaults.cur().master_password.is_some();
-        if inherit {
+        let ov = self.vaults.cur();
+        let keys = ov
+            .vault_ui
+            .has_user_password
+            .then(|| ov.second_handle().map(|(_, keys)| keys.to_handover()))
+            .flatten();
+        if keys.is_some() {
             cmd.arg("--inherit-vault");
             cmd.stdin(std::process::Stdio::piped());
         }
         match cmd.spawn() {
             Ok(mut child) => {
-                if inherit
+                if let Some(keys) = keys
                     && let Some(mut stdin) = child.stdin.take()
-                    && let Some(pw) = self.vaults.cur().master_password.as_ref()
                 {
                     use std::io::Write as _;
-                    let _ = writeln!(stdin, "{}", pw.as_str());
+                    let _ = writeln!(stdin, "{}", keys.as_str());
                     drop(stdin);
                 }
                 // The point of no return, and the last place anything
@@ -72,6 +76,7 @@ impl Oryxis {
                 // app running, and a "final" flush on a live pane would
                 // hand the recording a tail in the middle of itself.
                 self.persist_before_exit();
+                crate::lock_outside::on_exit(self);
                 // Hand off cleanly: the child is up, drop this process so
                 // the mutex releases and the child promotes to primary.
                 std::process::exit(0);

@@ -6,12 +6,13 @@ use alacritty_terminal::vte::ansi::{self, NamedColor};
 pub enum TerminalTheme {
     OryxisDark,
     OryxisLight,
-    Termius,
+    Cryptimus,
     Darcula,
     IslandsDark,
     Dracula,
     Monokai,
     HackerGreen,
+    HackerBlue,
     OneDark,
     GruvboxDark,
     Nord,
@@ -37,6 +38,19 @@ pub enum TerminalTheme {
     Zenburn,
 }
 
+/// The name a built-in theme goes by now, for one saved under the name it
+/// had before (app and terminal themes are saved by name). Any other name
+/// comes back as it is.
+pub fn current_theme_name(saved: &str) -> &str {
+    match saved {
+        "Termius" => "Cryptimus",
+        // Oryxis, which this is a fork of, called its own two after itself.
+        "Oryxis Dark" => "Cryptimus Dark",
+        "Oryxis Light" => "Cryptimus Light",
+        other => other,
+    }
+}
+
 impl TerminalTheme {
     /// Picker order: the dark group first, then the light group,
     /// alphabetical by display name within each (the h3 curation
@@ -47,11 +61,14 @@ impl TerminalTheme {
         // Dark
         Self::AyuDark,
         Self::CatppuccinMocha,
+        Self::Cryptimus,
+        Self::OryxisDark,
         Self::Darcula,
         Self::Dracula,
         Self::EverforestDark,
         Self::GithubDark,
         Self::GruvboxDark,
+        Self::HackerBlue,
         Self::HackerGreen,
         Self::Horizon,
         Self::IslandsDark,
@@ -60,35 +77,34 @@ impl TerminalTheme {
         Self::NightOwl,
         Self::Nord,
         Self::OneDark,
-        Self::OryxisDark,
         Self::RosePine,
         Self::SolarizedDark,
-        Self::Termius,
         Self::TokyoNight,
         Self::Zenburn,
         // Light
         Self::AyuLight,
         Self::CatppuccinLatte,
+        Self::OryxisLight,
         Self::GithubLight,
         Self::GruvboxLight,
         Self::NightOwlLight,
         Self::NordLight,
         Self::OneLight,
-        Self::OryxisLight,
         Self::PaperLight,
         Self::SolarizedLight,
     ];
 
     pub fn name(&self) -> &'static str {
         match self {
-            Self::OryxisDark => "Oryxis Dark",
-            Self::OryxisLight => "Oryxis Light",
-            Self::Termius => "Termius",
+            Self::OryxisDark => "Cryptimus Dark",
+            Self::OryxisLight => "Cryptimus Light",
+            Self::Cryptimus => "Cryptimus",
             Self::Darcula => "Darcula",
             Self::IslandsDark => "Islands Dark",
             Self::Dracula => "Dracula",
             Self::Monokai => "Monokai",
             Self::HackerGreen => "Hacker Green",
+            Self::HackerBlue => "Hacker Blue",
             Self::OneDark => "One Dark",
             Self::GruvboxDark => "Gruvbox Dark",
             Self::Nord => "Nord",
@@ -124,12 +140,13 @@ impl TerminalTheme {
         match self {
             Self::OryxisDark => TerminalPalette::oryxis_dark(),
             Self::OryxisLight => TerminalPalette::oryxis_light(),
-            Self::Termius => TerminalPalette::termius(),
+            Self::Cryptimus => TerminalPalette::cryptimus(),
             Self::Darcula => TerminalPalette::darcula(),
             Self::IslandsDark => TerminalPalette::islands_dark(),
             Self::Dracula => TerminalPalette::dracula(),
             Self::Monokai => TerminalPalette::monokai(),
             Self::HackerGreen => TerminalPalette::hacker_green(),
+            Self::HackerBlue => TerminalPalette::hacker_blue(),
             Self::OneDark => TerminalPalette::one_dark(),
             Self::GruvboxDark => TerminalPalette::gruvbox_dark(),
             Self::Nord => TerminalPalette::nord(),
@@ -577,13 +594,41 @@ impl TerminalPalette {
         }
     }
 
-    /// Termius, neutral dark navy with cyan accent matching the app
+    /// Hacker Blue: electric blue on near-black navy, the default
+    /// terminal of the default app theme.
+    pub fn hacker_blue() -> Self {
+        Self {
+            foreground: Color::from_rgb8(0x11, 0xb7, 0xff),
+            background: Color::from_rgb8(0x01, 0x05, 0x15),
+            cursor: Color::from_rgb8(0x10, 0xb6, 0xff),
+            ansi: [
+                Color::from_rgb8(0x1b, 0x2a, 0x45),
+                Color::from_rgb8(0xe0, 0x50, 0x70),
+                Color::from_rgb8(0x52, 0x9c, 0xbd),
+                Color::from_rgb8(0x8f, 0xb2, 0xe0),
+                Color::from_rgb8(0x1a, 0x78, 0xc8),
+                Color::from_rgb8(0xd2, 0x54, 0x9a),
+                Color::from_rgb8(0x11, 0xb7, 0xff),
+                Color::from_rgb8(0xb8, 0xdc, 0xf2),
+                Color::from_rgb8(0x3d, 0x5a, 0x80),
+                Color::from_rgb8(0xf5, 0x70, 0x8c),
+                Color::from_rgb8(0x6f, 0xc3, 0xe6),
+                Color::from_rgb8(0xb4, 0xcf, 0xf5),
+                Color::from_rgb8(0x3b, 0x9d, 0xf0),
+                Color::from_rgb8(0xf0, 0x6c, 0xb4),
+                Color::from_rgb8(0x5f, 0xd0, 0xff),
+                Color::from_rgb8(0xec, 0xf8, 0xff),
+            ],
+        }
+    }
+
+    /// Cryptimus, neutral dark navy with cyan accent matching the app
     /// theme of the same name.
-    pub fn termius() -> Self {
+    pub fn cryptimus() -> Self {
         Self {
             foreground: Color::from_rgb8(224, 229, 237),
             background: Color::from_rgb8(22, 26, 33),
-            cursor: Color::from_rgb8(43, 194, 208),       // Termius cyan
+            cursor: Color::from_rgb8(43, 194, 208),       // the cyan accent
             ansi: [
                 Color::from_rgb8(38, 44, 56),
                 Color::from_rgb8(232, 98, 98),
@@ -1436,6 +1481,18 @@ mod tests {
     /// MEASURED (background luminance), not hand-tagged, so a new theme
     /// slotted into the wrong half (or dropped at the end of the list,
     /// the natural mistake) fails here with its name.
+    #[test]
+    fn earlier_theme_names_still_name_a_built_in() {
+        for saved in ["Termius", "Oryxis Dark", "Oryxis Light"] {
+            let now = current_theme_name(saved);
+            assert_ne!(now, saved);
+            assert!(TerminalTheme::ALL.iter().any(|t| t.name() == now), "{saved} -> {now}");
+        }
+        for theme in TerminalTheme::ALL {
+            assert_eq!(current_theme_name(theme.name()), theme.name());
+        }
+    }
+
     #[test]
     fn list_order_is_dark_then_light_alphabetical() {
         let is_light = |t: &TerminalTheme| t.palette().tone() == ThemeTone::Light;

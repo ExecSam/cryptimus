@@ -15,6 +15,9 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle
+# Cloud Accounts sits in the burger menu until one exists.
+click (24, 24)
+settle 300
 click "Cloud Accounts"
 settle
 expect "No cloud provider installed"

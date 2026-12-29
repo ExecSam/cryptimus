@@ -12,6 +12,13 @@ impl Oryxis {
             EditorMessage::ShowNewConnection => {
                 return self.open_new_host_editor();
             }
+            EditorMessage::ShowNewSerialConnection => {
+                let open = self.open_new_host_editor();
+                let serial = self.update(Message::Editor(EditorMessage::EditorProtocolChanged(
+                    oryxis_core::models::connection::ConnectionProtocol::Serial,
+                )));
+                return Task::batch([open, serial]);
+            }
             EditorMessage::EditConnection(id) => {
                 // Another host may still be open with a debouncing
                 // auto-save; persist it before its form is replaced.
@@ -71,6 +78,7 @@ impl Oryxis {
                 // Not through `CopyToClipboard`, which would carry the
                 // secret in a message.
                 if let Some(secret) = self.host_field_secret(&host, &field) {
+                    crate::lock_outside::note_secret_copied(&secret);
                     return iced::clipboard::write(secret.to_string())
                         .map(|result| Message::ClipboardWritten(result.is_ok()));
                 }
@@ -369,46 +377,6 @@ impl Oryxis {
                             let _ = vault.replace_host_field_secrets(&dup.id, &secrets);
                         }
                         self.load_data_from_vault();
-                    }
-                }
-            }
-            EditorMessage::EditorPresetPicked(preset) => {
-                use crate::state::{HostEditorPreset as P, HostEditorSection as S};
-                match preset {
-                    P::BasicSsh => {
-                        // Also the "back to plain" verb: protocol and
-                        // port reset, the section state folds shut.
-                        self.vaults.cur_mut().editor_form.protocol =
-                            oryxis_core::models::connection::ConnectionProtocol::Ssh;
-                        self.vaults.cur_mut().editor_form.port = "22".to_string();
-                        self.host_editor_open_sections.clear();
-                    }
-                    P::ViaBastion => {
-                        self.vaults.cur_mut().editor_form.protocol =
-                            oryxis_core::models::connection::ConnectionProtocol::Ssh;
-                        self.host_editor_open_sections.insert(S::Network);
-                        // Jump straight into picking the bastion when
-                        // the vault has candidates; on an empty vault
-                        // the opened section explains itself and an
-                        // empty picker would only confuse.
-                        if !self.vaults.cur().connections.is_empty() {
-                            self.vaults.cur_mut().panels.chain_editor = true;
-                            self.vaults.cur_mut().chain_editor_adding = true;
-                            self.vaults.cur_mut().chain_editor_search.clear();
-                        }
-                    }
-                    P::Cloud => {
-                        // The cloud import lives in its own view; the
-                        // pristine create form has nothing to keep.
-                        self.vaults.cur_mut().panels.host_panel = false;
-                        self.panel_nav_clear();
-                        self.vaults.cur_mut().host_panel_error = None;
-                        self.vaults.cur_mut().editor_form.sweep_secrets();
-                        return self.update(Message::Navigation(
-                            crate::app::NavigationMessage::ChangeView(
-                                crate::state::View::Cloud,
-                            ),
-                        ));
                     }
                 }
             }

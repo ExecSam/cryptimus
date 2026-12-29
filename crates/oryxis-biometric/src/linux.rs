@@ -5,10 +5,13 @@
 //! Honesty note: Linux has no standard biometric API, so there is no
 //! fingerprint prompt here. The secret is guarded by the user's *unlocked
 //! login session* (the keyring is unlocked at login), which is the same
-//! protection every Linux password manager relies on. The app's UI must
-//! present this as "OS keystore", not "fingerprint", on this platform.
+//! protection every Linux password manager relies on. It also means there is
+//! no check of WHO asks: whoever sits at the unlocked session, and every
+//! program running in it, gets the secret without a question. The app says
+//! exactly that next to the switch, and never turns it on by itself.
 
 use keyring::{Entry, Error as KeyringError};
+use zeroize::Zeroizing;
 
 use crate::provider::{BioError, BiometricProvider};
 
@@ -59,12 +62,12 @@ impl BiometricProvider for SecretServiceStore {
         Self::entry(account)?.set_password(secret).map_err(map_err)
     }
 
-    fn retrieve(&self, account: &str, _prompt: &str) -> Result<String, BioError> {
+    fn retrieve(&self, account: &str, _prompt: &str) -> Result<Zeroizing<String>, BioError> {
         // The keyring may prompt to unlock the login collection here if it
         // is locked; on success it returns the secret. No biometric gate
         // and no custom prompt message on this platform (see the module
         // note), so `_prompt` is unused.
-        Self::entry(account)?.get_password().map_err(|e| match e {
+        Self::entry(account)?.get_password().map(Zeroizing::new).map_err(|e| match e {
             KeyringError::NoEntry => BioError::NotEnrolled,
             other => map_err(other),
         })

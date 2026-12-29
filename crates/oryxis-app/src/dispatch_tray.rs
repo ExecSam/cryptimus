@@ -52,6 +52,7 @@ impl Oryxis {
                 if crate::tray::take_native_hide() {
                     self.is_window_hidden = true;
                     crate::tray::set_visible(true);
+                    self.note_ipc_privacy();
                     self.broadcast_ipc_state_if_child();
                 }
                 // Windows JumpList refresh rides this unconditional-Windows
@@ -59,7 +60,7 @@ impl Oryxis {
                 // ever becomes tray-gated, move this to its own timer).
                 // Cheap: hashes the top-10 recent hosts and only touches
                 // the shell when that set changed.
-                self.refresh_jumplist();
+                self.refresh_jumplist(None);
                 // 500 ms multi-window IPC heartbeat. Rebuild the dynamic
                 // submenu (Active sessions + Recent hosts) when the state
                 // behind it changed, plus the child IPC command drain and
@@ -71,128 +72,8 @@ impl Oryxis {
                 // connection last_used times; the hash is cheap but the
                 // IPC registry scan behind it stats files, which the
                 // 500 ms cadence keeps infrequent.
-                {
-                    use std::collections::hash_map::DefaultHasher;
-                    use std::hash::{Hash, Hasher};
-
-                    // Labels handed to the OS menu go through the same
-                    // Privacy Mode redactor as the tab strip / status
-                    // bar (issue #78): the tray outlives the app's own
-                    // chrome, so raw host labels must never leave the
-                    // process while privacy is on (a no-op when it's
-                    // off). The menu lists are built every tick and
-                    // the signature is taken over what actually
-                    // renders, so a privacy toggle or per-host
-                    // override flip refreshes the menu like any label
-                    // change. One terms pass per tick, never per row.
-                    let privacy_terms = self.privacy_terms();
-                    // `&` is the Windows menu accelerator prefix:
-                    // a host named "R&D" would render as "RD" with
-                    // D underlined. Doubling the `&` escapes it.
-                    // Capped at 20: a user with 50+ open tabs gets
-                    // an unwieldy submenu otherwise; recent-hosts
-                    // submenu already had a `.take(10)` for the
-                    // same reason. Redaction keys on the automatic
-                    // label (volatile OSC titles stay out on purpose:
-                    // hashing them would churn the menu rebuild) so a
-                    // custom rename keeps the per-host override.
-                    let active: Vec<(String, String)> = self
-                        .tabs
-                        .iter()
-                        .enumerate()
-                        .take(20)
-                        .map(|(i, t)| {
-                            let shown = t.custom_name.as_deref().unwrap_or(&t.label);
-                            let shown =
-                                self.privacy_display_label(&t.label, shown, &privacy_terms);
-                            (shown.replace('&', "&&"), i.to_string())
-                        })
-                        .collect();
-                    // Recent hosts: top 10, through the one
-                    // authority every recency surface reads.
-                    // Every open vault's, each row naming its vault
-                    // when there are several.
-                    let recent: Vec<(String, String)> = self
-                        .recent_connections_everywhere(10)
-                        .iter()
-                        .map(|(vault, c)| {
-                            let shown =
-                                self.privacy_display_label(&c.label, &c.label, &privacy_terms);
-                            let shown = self.recent_host_door_label(*vault, &shown);
-                            (shown.replace('&', "&&"), c.id.to_string())
-                        })
-                        .collect();
-                    // Unified "Windows" list: every window the
-                    // user owns that's currently hidden, primary
-                    // first (when the primary itself is hidden)
-                    // then each hidden child via the IPC registry.
-                    // The id-suffix is the owning process's PID;
-                    // the menu click dispatcher checks self_pid
-                    // to decide between local TrayShow and an
-                    // IPC send_command. Cheap: list_instances does
-                    // one dir scan + PID liveness check per entry,
-                    // which on a typical setup means <5 file reads.
-                    let mut hidden: Vec<(String, String)> = Vec::new();
-                    if self.is_window_hidden {
-                        let primary_label = self
-                            .active_tab
-                            .and_then(|i| self.tabs.get(i))
-                            .map(|t| {
-                                let shown = t.custom_name.as_deref().unwrap_or(&t.label);
-                                self.privacy_display_label(&t.label, shown, &privacy_terms)
-                            })
-                            .unwrap_or_else(|| crate::i18n::t("tray_main_window").to_string());
-                        hidden.push((
-                            primary_label.replace('&', "&&"),
-                            std::process::id().to_string(),
-                        ));
-                    }
-                    for inst in crate::tray_ipc::Primary::list_instances() {
-                        if !inst.is_hidden {
-                            continue;
-                        }
-                        // A child's title is a host label from another
-                        // window over the same vault; redact it with
-                        // this process's terms like our own labels
-                        // (per-host overrides resolve by label lookup,
-                        // global setting is the fallback).
-                        let label = if inst.title.is_empty() || inst.title == "Oryxis" {
-                            format!("{} (PID {})", crate::i18n::t("tray_main_window"), inst.pid)
-                        } else {
-                            self.privacy_display_label(&inst.title, &inst.title, &privacy_terms)
-                        };
-                        hidden.push((label.replace('&', "&&"), inst.pid.to_string()));
-                    }
-                    // Signature over the rendered lists plus our OWN
-                    // hidden state, which drives both the "Windows"
-                    // section and `set_visible` below, so it has to be
-                    // part of the signature. Leaving it out meant a
-                    // primary that hid itself produced an unchanged
-                    // signature, skipped the whole block, and never
-                    // called `set_visible(true)`: the window was gone
-                    // and no tray icon ever appeared to bring it back.
-                    let mut h = DefaultHasher::new();
-                    self.is_window_hidden.hash(&mut h);
-                    active.hash(&mut h);
-                    recent.hash(&mut h);
-                    hidden.hash(&mut h);
-                    let sig = h.finish();
-                    if sig != self.tray_menu_signature {
-                        self.tray_menu_signature = sig;
-                        if let Err(e) = crate::tray::rebuild_menu(&active, &recent, &hidden) {
-                            tracing::warn!("tray menu rebuild failed: {e}");
-                        }
-                        // Tray icon is only visible when at least
-                        // one window (primary's own or any child's)
-                        // is currently hidden. The "1 tray to rule
-                        // them all" UX the user asked for: when
-                        // everything's visible on screen there's no
-                        // reason to clutter the notification area
-                        // with a redundant icon.
-                        let any_hidden = self.is_window_hidden || !hidden.is_empty();
-                        crate::tray::set_visible(any_hidden);
-                    }
-                }
+                self.note_ipc_privacy();
+                self.refresh_tray_menu(None);
                 // Drain whatever the tray-icon crate's event threads
                 // queued since the last poll. Each menu id resolves
                 // to a real Message via Task::batch so we can emit
@@ -365,6 +246,7 @@ impl Oryxis {
                 // `.discard()` drops the `()` return so the chain
                 // matches the dispatcher's `Task<Message>` shape.
                 self.is_window_hidden = false;
+                self.note_ipc_privacy();
                 self.broadcast_ipc_state_if_child();
                 return crate::app::resident_window()
                     .and_then(|id| {
@@ -376,6 +258,7 @@ impl Oryxis {
             }
             TrayMessage::Hide => {
                 self.is_window_hidden = true;
+                self.note_ipc_privacy();
                 self.broadcast_ipc_state_if_child();
                 return crate::app::resident_window()
                     .and_then(|id| {
@@ -424,6 +307,11 @@ impl Oryxis {
                 // user sees the tab swap and the window pop in the
                 // same frame.
                 if idx < self.tabs.len() {
+                    // A menu built before the lock can still be open: the
+                    // window comes up on its lock screen, no tab with it.
+                    if !self.tab_shown_outside(self.tabs[idx].vault, None) {
+                        return Task::done(Message::Tray(TrayMessage::Show));
+                    }
                     return Task::batch(vec![
                         Task::done(Message::Tray(TrayMessage::Show)),
                         Task::done(Message::Tabs(TabsMessage::SelectTab(idx))),
@@ -431,11 +319,151 @@ impl Oryxis {
                 }
             }
             TrayMessage::OpenHost(uuid) => {
+                // Same rule: a stale click on a locked vault's host shows
+                // the lock screen and queues no dial behind it.
+                let locked = self
+                    .vaults
+                    .all()
+                    .any(|v| !crate::lock_outside::shown(v, None) && v.connections.iter().any(|c| c.id == uuid));
+                if locked {
+                    return Task::done(Message::Tray(TrayMessage::Show));
+                }
                 let open = self.open_host_anywhere(uuid);
                 return Task::batch(vec![Task::done(Message::Tray(TrayMessage::Show)), open]);
             }
         }
         Task::none()
+    }
+
+    /// Rebuild the tray menu when what it lists changed. `locking` is a
+    /// vault on its way to the lock screen (`lock_outside::on_lock`):
+    /// already gone from the menu, whatever its state still says.
+    ///
+    /// Only a vault that is open names anything here: the menu is one
+    /// click away on the desktop, in front of any lock screen of ours.
+    pub(crate) fn refresh_tray_menu(&mut self, locking: Option<uuid::Uuid>) {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+
+        // Labels handed to the OS menu go through the same
+        // Privacy Mode redactor as the tab strip / status
+        // bar (issue #78): the tray outlives the app's own
+        // chrome, so raw host labels must never leave the
+        // process while privacy is on (a no-op when it's
+        // off). The menu lists are built every tick and
+        // the signature is taken over what actually
+        // renders, so a privacy toggle or per-host
+        // override flip refreshes the menu like any label
+        // change. One terms pass per tick, never per row.
+        let privacy_terms = self.privacy_terms();
+        // `&` is the Windows menu accelerator prefix:
+        // a host named "R&D" would render as "RD" with
+        // D underlined. Doubling the `&` escapes it.
+        // Capped at 20: a user with 50+ open tabs gets
+        // an unwieldy submenu otherwise; recent-hosts
+        // submenu already had a `.take(10)` for the
+        // same reason. Redaction keys on the automatic
+        // label (volatile OSC titles stay out on purpose:
+        // hashing them would churn the menu rebuild) so a
+        // custom rename keeps the per-host override.
+        let active: Vec<(String, String)> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| self.tab_shown_outside(t.vault, locking))
+            .take(20)
+            .map(|(i, t)| {
+                let shown = t.custom_name.as_deref().unwrap_or(&t.label);
+                let shown =
+                    self.privacy_display_label(&t.label, shown, &privacy_terms);
+                (shown.replace('&', "&&"), i.to_string())
+            })
+            .collect();
+        // Recent hosts: top 10, through the one
+        // authority every recency surface reads.
+        // Every open vault's, each row naming its vault
+        // when there are several.
+        let recent: Vec<(String, String)> = self
+            .recent_connections_everywhere(10, |v| crate::lock_outside::shown(v, locking))
+            .iter()
+            .map(|(vault, c)| {
+                let shown =
+                    self.privacy_display_label(&c.label, &c.label, &privacy_terms);
+                let shown = self.recent_host_door_label(*vault, &shown);
+                (shown.replace('&', "&&"), c.id.to_string())
+            })
+            .collect();
+        // Unified "Windows" list: every window the
+        // user owns that's currently hidden, primary
+        // first (when the primary itself is hidden)
+        // then each hidden child via the IPC registry.
+        // The id-suffix is the owning process's PID;
+        // the menu click dispatcher checks self_pid
+        // to decide between local TrayShow and an
+        // IPC send_command. Cheap: list_instances does
+        // one dir scan + PID liveness check per entry,
+        // which on a typical setup means <5 file reads.
+        let mut hidden: Vec<(String, String)> = Vec::new();
+        if self.is_window_hidden {
+            let primary_label = self
+                .active_tab
+                .and_then(|i| self.tabs.get(i))
+                .filter(|t| self.tab_shown_outside(t.vault, locking))
+                .map(|t| {
+                    let shown = t.custom_name.as_deref().unwrap_or(&t.label);
+                    self.privacy_display_label(&t.label, shown, &privacy_terms)
+                })
+                .unwrap_or_else(|| crate::i18n::t("tray_main_window").to_string());
+            hidden.push((
+                primary_label.replace('&', "&&"),
+                std::process::id().to_string(),
+            ));
+        }
+        for inst in crate::tray_ipc::Primary::list_instances() {
+            if !inst.is_hidden {
+                continue;
+            }
+            // A child's title is a host label from another
+            // window over the same vault; redact it with
+            // this process's terms like our own labels
+            // (per-host overrides resolve by label lookup,
+            // global setting is the fallback).
+            let label = if inst.title.is_empty() || inst.title == "Cryptimus" {
+                format!("{} (PID {})", crate::i18n::t("tray_main_window"), inst.pid)
+            } else {
+                self.privacy_display_label(&inst.title, &inst.title, &privacy_terms)
+            };
+            hidden.push((label.replace('&', "&&"), inst.pid.to_string()));
+        }
+        // Signature over the rendered lists plus our OWN
+        // hidden state, which drives both the "Windows"
+        // section and `set_visible` below, so it has to be
+        // part of the signature. Leaving it out meant a
+        // primary that hid itself produced an unchanged
+        // signature, skipped the whole block, and never
+        // called `set_visible(true)`: the window was gone
+        // and no tray icon ever appeared to bring it back.
+        let mut h = DefaultHasher::new();
+        self.is_window_hidden.hash(&mut h);
+        active.hash(&mut h);
+        recent.hash(&mut h);
+        hidden.hash(&mut h);
+        let sig = h.finish();
+        if sig != self.tray_menu_signature {
+            self.tray_menu_signature = sig;
+            if let Err(e) = crate::tray::rebuild_menu(&active, &recent, &hidden) {
+                tracing::warn!("tray menu rebuild failed: {e}");
+            }
+            // Tray icon is only visible when at least
+            // one window (primary's own or any child's)
+            // is currently hidden. The "1 tray to rule
+            // them all" UX the user asked for: when
+            // everything's visible on screen there's no
+            // reason to clutter the notification area
+            // with a redundant icon.
+            let any_hidden = self.is_window_hidden || !hidden.is_empty();
+            crate::tray::set_visible(any_hidden);
+        }
     }
 
     /// The tray's exit itself, with no prompt. Reached directly when
@@ -453,8 +481,7 @@ impl Oryxis {
         // The window may have been shown and resized / maximized since
         // the hide-to-tray persisted geometry, so this writes the final
         // state along with the two flushes.
-        self.persist_before_exit();
-        self.drain_plugins_before_exit().then(|_| iced::exit())
+        self.exit_app()
     }
 
     /// Rebuild the Windows taskbar JumpList's recent-hosts category when
@@ -462,13 +489,24 @@ impl Oryxis {
     /// 10 saved connections by `last_used`, never-connected ones filtered
     /// out). Gated on its own signature so the shell is only touched on a
     /// real change; a full no-op off Windows.
-    pub(crate) fn refresh_jumplist(&mut self) {
+    ///
+    /// Windows keeps the list in a plain file of its own that outlives the
+    /// app, so a vault with a master password never puts a host in it,
+    /// open or not. The first pass of a run always reaches the shell, which
+    /// is what empties the list an older version left.
+    pub(crate) fn refresh_jumplist(&mut self, locking: Option<uuid::Uuid>) {
+        // The list belongs to the user's real taskbar.
+        if cfg!(test) || crate::app::harness_active() {
+            return;
+        }
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
 
         // Every open vault's: the entry launches `--connect <id>`, and
         // that start opens the vault holding the id.
-        let recent = self.recent_connections_everywhere(10);
+        let recent = self.recent_connections_everywhere(10, |v| {
+            crate::lock_outside::shown(v, locking) && !v.vault_ui.has_user_password
+        });
         // JumpList titles are persisted by the shell, so they go
         // through the same Privacy Mode redactor as the tab strip
         // (issue #78); the entry still launches by uuid, so a

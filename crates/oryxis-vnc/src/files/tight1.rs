@@ -358,8 +358,8 @@ impl Tight1 {
                 self.draining_until = Some(Instant::now() + CANCEL_DRAIN);
                 self.done(out);
             }
-            (msg, running) => {
-                tracing::debug!(?msg, "vnc: a TightVNC file transfer message nothing waits for");
+            (_, running) => {
+                tracing::debug!("vnc: a TightVNC file transfer message nothing waits for");
                 self.running = running;
             }
         }

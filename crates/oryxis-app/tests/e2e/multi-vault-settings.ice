@@ -5,11 +5,12 @@ mode: Zen
 # its state and file, the window's own vault marked. Rename asks for the
 # name; Delete wants the vault's name typed back (the button stays inert
 # until it matches) and moves this window off the vault before its file
-# goes. With a single vault left, the switcher chip may be hidden.
+# goes. With a single vault left, the switcher may be hidden (the Home
+# tab then reads "Vaults" and has no chevron).
 click "Skip"
 click "Continue without password"
 settle 250
-click (133, 21)
+click (170, 24)
 settle 250
 click "New vault…"
 settle 250
@@ -23,7 +24,7 @@ settle 250
 wait 3000
 settle 250
 expect "Work"
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
@@ -42,7 +43,7 @@ settle 250
 expect "Home"
 absent "Personal"
 # Work's Delete (the second one): nothing happens until the name matches.
-click (678, 457)
+click (655, 467)
 settle 250
 expect "Delete Work?"
 type "Wor"
@@ -58,10 +59,14 @@ absent "Delete Work?"
 absent "Work"
 expect "This window"
 expect "Home"
-# One vault left: the chip may go (the row's toggle).
+# One vault left: the chevron may go (the row's toggle).
 click (1141, 469)
 settle 250
-click (56, 20)
+click (96, 24)
 settle 250
 expect "Create host"
 absent "Home"
+# Where the chevron sat, nothing opens the switcher's menu now.
+click (170, 24)
+settle 250
+absent "New vault…"

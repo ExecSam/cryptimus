@@ -10,43 +10,47 @@ click "Skip"
 click "Continue without password"
 settle 250
 # A folder whose hosts inherit a username.
+# The menu on the "New host" chevron (icon only).
+click (317, 130)
+settle 250
 click "New group"
 settle 250
-click (940.00, 145.00)
+click #group-edit-name
 type "Prod"
 click "Defaults for hosts in this group"
 settle 250
-click (940.00, 465.00)
+# The first "Not set" is the Username field.
+click "Not set"
 type "deploy"
 settle 250
 click "Save"
 settle 250
 click "Prod"
 settle 250
-click "HOST"
+click "New host"
 settle 250
 expect "Inherits deploy from Prod"
 # The hostname field opens focused; the username stays blank.
 type "web01"
-click "My Server"
+click "Label"
 type "web01"
 click "Save"
 settle 250
 expect "web01"
 # Settings > Interface > "Show host address": the toggler itself, at
 # the trailing edge of its row (the label is not the control).
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 expect "Interface"
-click (1182, 460)
+click (1185, 471)
 settle
-click (57, 20)
+click (95, 24)
 settle
 expect "deploy@web01 · Auto"
 # The inherited login is searchable, like a typed one.
-click "Search hosts or quick connect (user@host)..."
+click "Find a host or ssh user@hostname..."
 type "deploy"
 settle 250
 expect "deploy@web01 · Auto"

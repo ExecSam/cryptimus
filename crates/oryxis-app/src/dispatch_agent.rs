@@ -31,8 +31,7 @@ impl Oryxis {
                 // The confirm setting is read at listener start; restart
                 // the runtime so the change takes effect immediately.
                 if self.agent.enabled {
-                    self.stop_agent_server();
-                    return self.start_agent_server();
+                    return self.restart_agent_server();
                 }
             }
             AgentMessage::AgentAllowAddToggled(on) => {
@@ -43,8 +42,7 @@ impl Oryxis {
                 );
                 // Baked into the source at spawn, same as confirm.
                 if self.agent.enabled {
-                    self.stop_agent_server();
-                    return self.start_agent_server();
+                    return self.restart_agent_server();
                 }
             }
             AgentMessage::AgentOpensshPipeToggled(on) => {
@@ -54,8 +52,7 @@ impl Oryxis {
                     if on { "true" } else { "false" },
                 );
                 if self.agent.enabled {
-                    self.stop_agent_server();
-                    return self.start_agent_server();
+                    return self.restart_agent_server();
                 }
             }
             AgentMessage::KeyExposeViaAgentToggled(id) => {
@@ -108,6 +105,18 @@ impl Oryxis {
     /// Start the agent runtime, wiring its confirm receiver into the
     /// update loop. Reverts the toggle on a bind failure.
     pub(crate) fn start_agent_server(&mut self) -> Task<Message> {
+        self.start_agent_server_after(&[])
+    }
+
+    /// Apply a setting the listener reads only at its start.
+    fn restart_agent_server(&mut self) -> Task<Message> {
+        let released = self.stop_agent_server();
+        self.start_agent_server_after(&released)
+    }
+
+    /// [`Self::start_agent_server`], right after a stop that let go of the
+    /// `released` pipe names.
+    fn start_agent_server_after(&mut self, released: &[String]) -> Task<Message> {
         if self.agent.runtime.is_some() {
             self.agent.enabled = true;
             return Task::none();
@@ -116,6 +125,7 @@ impl Oryxis {
             self.agent.confirm,
             self.agent.allow_add,
             self.agent.openssh_pipe,
+            released,
         ) {
             Ok((runtime, confirm_rx)) => {
                 // A busy OpenSSH alias is non-fatal: the main listener
@@ -173,13 +183,13 @@ impl Oryxis {
     }
 
     /// Stop the runtime (aborts the listener, removes the socket) and
-    /// sweep the confirm state / session grants.
-    pub(crate) fn stop_agent_server(&mut self) {
-        if let Some(runtime) = self.agent.runtime.take() {
-            runtime.shutdown();
-        }
+    /// sweep the confirm state / session grants. Returns the pipe names it
+    /// let go of (see `AgentRuntime::shutdown`).
+    pub(crate) fn stop_agent_server(&mut self) -> Vec<String> {
+        let released = self.agent.runtime.take().map(|r| r.shutdown()).unwrap_or_default();
         self.agent.alias_error = None;
         self.agent.deny_all_and_clear_grants();
+        released
     }
 
     /// The acting vault's keys leave the agent on its soft / hard lock
@@ -205,23 +215,17 @@ impl Oryxis {
     }
 
     /// Attach the acting vault to a running agent when it is unlocked:
-    /// a handle of the agent's own on its file, unlocked with the
-    /// password the app holds. A failure is logged (the other vaults
-    /// keep serving).
+    /// a handle of the agent's own on its file. A failure is logged (the
+    /// other vaults keep serving).
     fn agent_attach_current(&self) {
         let ov = self.vaults.cur();
         if ov.vault_ui.state != crate::state::VaultState::Unlocked {
             return;
         }
-        let (Some(runtime), Some(store)) = (&self.agent.runtime, &ov.store) else {
+        let (Some(runtime), Some((path, keys))) = (&self.agent.runtime, ov.second_handle()) else {
             return;
         };
-        if let Err(e) = runtime.attach(
-            ov.id,
-            self.vault_name(ov.id),
-            store.db_path(),
-            ov.master_password.as_ref().map(|pw| pw.as_str()),
-        ) {
+        if let Err(e) = runtime.attach(ov.id, self.vault_name(ov.id), &path, &keys) {
             tracing::warn!(target = "oryxis::agent", vault = %ov.id, "agent could not serve a vault: {e}");
         }
     }

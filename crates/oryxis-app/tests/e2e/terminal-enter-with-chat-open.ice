@@ -15,14 +15,14 @@ click "Continue without password"
 settle 250
 # Settings > Features & Plugins: the AI Assistant toggle, by position
 # (the `expect` is the loud failure if a row lands above it).
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 click "Features & Plugins"
 settle
 expect "AI Assistant"
-click (1142, 124)
+click (1146, 133)
 settle
 timeout 500
 type ctrl+shift+l
@@ -42,7 +42,7 @@ settle 400
 type ctrl+shift+b
 settle 400
 expect "Ask AI about this session"
-click (1025, 693)
+click #chat-input
 settle 200
 type "draft"
 settle 200

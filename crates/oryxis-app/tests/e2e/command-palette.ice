@@ -8,7 +8,7 @@ mode: Zen
 # text-selectable, hence the final step is a screenshot). `timeout
 # 500` only after a live shell opens: the zen emulator never quiesces
 # with a running PTY.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"

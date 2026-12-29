@@ -10,11 +10,11 @@ mode: Zen
 # "not allowed" chip instead of the target (no pointer / open affordance).
 # `timeout 500` once a PTY is live: the zen emulator never quiesces with a
 # running shell.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
-click (160, 20)
+click (289, 24)
 expect "Local Shell"
 timeout 500
 click "Local Shell"

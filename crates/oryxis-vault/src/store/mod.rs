@@ -5,7 +5,7 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit},
     ChaCha20Poly1305, Nonce,
 };
-use rusqlite::{params, Connection as SqliteConn};
+use rusqlite::{params, Connection as SqliteConn, OptionalExtension as _};
 use zeroize::{Zeroize, Zeroizing};
 use uuid::Uuid;
 
@@ -93,6 +93,34 @@ pub enum VaultError {
     /// for exactly this and nothing else; the text is the engine's.
     #[error("The vault file is damaged: {0}")]
     Corrupt(String),
+
+    /// The vault file is encrypted (or its first bytes are damaged) and
+    /// the key file that opens it is not beside it, nor its copy, in a
+    /// readable state. Not a new vault and not a damaged one: the file has
+    /// to be found, and nothing may be written over either meanwhile.
+    #[error("The vault's key file is missing or damaged. It is the file with the vault's name plus \".key\" and belongs in the same folder: without it an encrypted vault cannot be opened, not even with its password")]
+    KeyFileMissing,
+
+    /// The key file opened with the password, and what it holds is the key
+    /// of another vault file.
+    #[error("The key does not belong to this vault file: the \".key\" file beside it comes from another vault, or from another copy of this one")]
+    KeyFileMismatch,
+
+    /// There is no vault file, and files that only exist beside one are
+    /// there (`.key`, a half-done conversion). Creating an empty vault
+    /// would look like the loss of everything.
+    #[error("The vault file is missing, but files that belong to it are still in its folder. Put the vault file back beside them")]
+    VaultFileMissing,
+
+    /// The vault file has to be replaced and something else has it open.
+    #[error("The vault is in use by another program: close other Cryptimus windows and AI clients, then try again")]
+    SealBusy,
+
+    /// Encrypting the vault file, or decrypting it, did not finish. The
+    /// vault is what it was before, except at the step "reopen", which
+    /// comes after the change: then it is locked and opens with an unlock.
+    #[error("Could not convert the vault file at step \"{step}\": {source}")]
+    Sealing { step: &'static str, source: Box<VaultError> },
 }
 
 impl VaultError {
@@ -100,16 +128,35 @@ impl VaultError {
     fn at_open_step(step: &'static str) -> impl FnOnce(VaultError) -> VaultError {
         move |source| VaultError::Open { step, source: Box::new(source) }
     }
+
+    /// For a read of one row that has to be there: no such row is
+    /// [`VaultError::NotFound`], and any other failure stays what it is (a
+    /// locked vault holds its hosts, it only does not say).
+    fn not_found_or(what: impl FnOnce() -> String) -> impl FnOnce(rusqlite::Error) -> Self {
+        |e| match e {
+            rusqlite::Error::QueryReturnedNoRows => VaultError::NotFound(what()),
+            e => e.into(),
+        }
+    }
+
+    /// Whether this is damage of the vault file, wrapped or not: what
+    /// [`rebuild_vault`](rebuild::rebuild_vault) is for.
+    pub fn is_corrupt(&self) -> bool {
+        match self {
+            VaultError::Corrupt(_) => true,
+            VaultError::Open { source, .. } | VaultError::Sealing { source, .. } => source.is_corrupt(),
+            _ => false,
+        }
+    }
 }
 
 impl From<rusqlite::Error> for VaultError {
     fn from(e: rusqlite::Error) -> Self {
-        match &e {
-            rusqlite::Error::SqliteFailure(err, _)
-                if err.code == rusqlite::ErrorCode::DatabaseCorrupt =>
-            {
-                VaultError::Corrupt(e.to_string())
-            }
+        match e.sqlite_error_code() {
+            Some(rusqlite::ErrorCode::DatabaseCorrupt) => VaultError::Corrupt(e.to_string()),
+            // The placeholder of a locked sealed vault, and nothing else,
+            // denies statements (`sealed::placeholder`).
+            Some(rusqlite::ErrorCode::AuthorizationForStatementDenied) => VaultError::Locked,
             _ => VaultError::Database(e.to_string()),
         }
     }
@@ -243,6 +290,29 @@ impl KdfParams {
     /// The floor: a tuned vault is never weaker than an untuned one.
     pub const DEFAULT: KdfParams = KdfParams { m_kib: 19456, t: 2, p: 1 };
 
+    /// The least a password typed into the app is stretched with: the file
+    /// is open to guessing by whoever copies it, and [`Self::DEFAULT`]
+    /// makes that cheap. [`calibrate_kdf`] never answers less.
+    pub const FLOOR: KdfParams = KdfParams { m_kib: 65536, t: 3, p: 1 };
+
+    /// These parameters, raised to [`Self::FLOOR`] where they are below it
+    /// (a vault from before the calibration being sealed).
+    pub fn at_least_floor(self) -> Self {
+        Self { m_kib: self.m_kib.max(Self::FLOOR.m_kib), t: self.t.max(Self::FLOOR.t), p: self.p.max(1) }
+    }
+
+    /// Refuse parameters read from a file that no build ever wrote: too
+    /// weak to have been chosen, or enough to hang or exhaust the machine.
+    fn check(self) -> Result<(), VaultError> {
+        let sane = (Self::DEFAULT.m_kib..=1 << 20).contains(&self.m_kib)
+            && (Self::DEFAULT.t..=16).contains(&self.t)
+            && (1..=4).contains(&self.p);
+        if !sane {
+            return Err(VaultError::Crypto(format!("key derivation parameters out of range: {self:?}")));
+        }
+        Ok(())
+    }
+
     fn to_argon2(self) -> Result<argon2::Params, VaultError> {
         argon2::Params::new(self.m_kib, self.t, self.p, Some(KEY_LEN))
             .map_err(|e| VaultError::Crypto(format!("Argon2 params: {}", e)))
@@ -273,9 +343,8 @@ fn derive_key_with_params(
 ///
 /// Strategy: probe the fixed memory steps 64/128/256 MiB at t=1, pick the
 /// largest whose probe stays under ~350 ms, then scale t to hit ~1 s and
-/// confirm once. Floors at [`KdfParams::DEFAULT`] so a tuned vault is
-/// never weaker than the crate default; a low-memory box that can't even
-/// allocate 64 MiB steps straight down to the default profile.
+/// confirm once. Floors at [`KdfParams::FLOOR`]: a slow or busy machine
+/// waits longer, it does not get a weaker vault.
 pub fn calibrate_kdf() -> KdfParams {
     use std::time::Instant;
     const TARGET_MS: u128 = 1000;
@@ -305,10 +374,9 @@ pub fn calibrate_kdf() -> KdfParams {
             _ => break,
         }
     }
-    // If even the smallest step never ran (very low memory), fall back to
-    // the default profile entirely.
+    // Not even the smallest step fit the budget.
     if chosen_probe_ms == 0 {
-        return KdfParams::DEFAULT;
+        return KdfParams::FLOOR;
     }
 
     // Scale t so t * probe_ms ~ 1 s, clamped to [2, 8].
@@ -326,15 +394,7 @@ pub fn calibrate_kdf() -> KdfParams {
         }
     }
 
-    // Never weaker than the default.
-    if params.m_kib < KdfParams::DEFAULT.m_kib {
-        params.m_kib = KdfParams::DEFAULT.m_kib;
-    }
-    if params.t < KdfParams::DEFAULT.t {
-        params.t = KdfParams::DEFAULT.t;
-    }
-    params.p = 1;
-    params
+    params.at_least_floor()
 }
 
 /// Application-wide salt for the SFTP-sync group secret. Unlike vault
@@ -480,7 +540,19 @@ pub const SYNC_CLOUD_GRANT_KEYS: [&str; 3] = ["sync_onedrive_grant", "sync_dropb
 
 /// Vault store, manages SQLite database with encrypted secrets.
 pub struct VaultStore {
+    /// The open vault file; while a sealed vault is locked, a database in
+    /// memory that refuses every statement (`sealed::placeholder`).
     db: SqliteConn,
+    /// The file is encrypted whole: the vault has a master password
+    /// (`sealed`).
+    sealed: bool,
+    /// `db` is the file and not the placeholder.
+    attached: bool,
+    /// What the file was opened with, for the key file's next rewrite and
+    /// for [`Self::keys`]. `None` while locked, and for a plain file.
+    file_key: Option<keyfile::FileKey>,
+    /// See [`Self::plain_file_has_another_name`].
+    plain_name_left: bool,
     /// The vault key derived once at unlock (Argon2id over the master
     /// password and the vault-level `kdf_salt`). Field operations use
     /// it directly, so they don't pay a KDF each. `Zeroizing` wipes
@@ -512,26 +584,47 @@ mod forwarding;
 mod groups;
 mod identities;
 mod inheritance;
+mod keyfile;
 mod keys;
 mod known_hosts;
 mod custom_fields;
 mod login_scripts;
 mod logs;
 mod mcp_consent;
+#[cfg(any(test, feature = "old-vaults"))]
+mod old_vault;
+#[cfg(any(test, feature = "old-vaults"))]
+pub use old_vault::old_password_vault;
 mod proxy_trust;
 mod rdp_certificates;
 pub mod rebuild;
 mod schema;
+pub(crate) mod sealed;
 mod settings;
 mod snippets;
 mod sync;
 
+pub use keyfile::VaultKeys;
 pub use chat::{ChatConversationEntry, ChatMessageEntry};
 pub use logs::{SealedSessionOutput, CONTENT_SEARCH_MAX_SCAN_BYTES};
 pub use proxy_trust::TrustedProxyCommand;
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) fn key_file_of(vault: &Path) -> PathBuf {
+    keyfile::sibling(&sealed::follow_link(vault), keyfile::KEY)
+}
+
+/// Whether the vault file at `path` is sealed: `None` when it is neither a
+/// plain database nor has a key file that says so.
+pub(crate) fn is_sealed_file(path: &Path) -> Option<bool> {
+    match keyfile::file_state(&sealed::follow_link(path)) {
+        Ok(keyfile::FileState::Sealed(_)) => Some(true),
+        Ok(_) => Some(false),
+        Err(_) => None,
+    }
+}
 
 impl VaultStore {
     /// Open or create the vault database at the default location
@@ -574,71 +667,60 @@ impl VaultStore {
     }
 
     /// Open or create the vault database at a specific path.
+    ///
+    /// A sealed vault (`store::sealed`) opens LOCKED: nothing of it can be
+    /// read before [`Self::unlock`], and until then every read answers
+    /// [`VaultError::Locked`]. Callers open and then unlock either kind
+    /// the same way.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, VaultError> {
-        let path = path.as_ref().to_path_buf();
-        // Tighten file permissions to 0600 on Unix, the vault holds
-        // encrypted credentials but if another local user can read the
-        // ciphertext they can attempt offline brute force at leisure.
-        // Best-effort: a missing chmod (e.g., readonly fs, exotic mount)
-        // shouldn't break vault open, just log and move on. BEFORE the
-        // open: an owner's file at 0444 (a restore from read-only
-        // media) opens read-only and would be refused below, where the
-        // chmod makes it writable first; SQLite mirrors the file's mode
-        // onto the `-wal` / `-shm` it creates.
-        Self::tighten_perms(&path);
-        let db = SqliteConn::open(&path)
-            .map_err(VaultError::from)
-            .map_err(VaultError::at_open_step("open"))?;
-        // SQLite falls back to a read-only open when the file cannot be
-        // opened for writing (EACCES, EROFS) and says nothing; the first
-        // write (the WAL pragma on a rollback-journal file, else the
-        // schema step) would fail with a text that names the statement,
-        // not the cause. The flag is set at open time, so it is read
-        // before any statement runs.
-        if db
-            .is_readonly(rusqlite::MAIN_DB)
-            .map_err(VaultError::from)
-            .map_err(VaultError::at_open_step("open"))?
-        {
-            return Err(VaultError::Open { step: "open", source: Box::new(VaultError::ReadOnly) });
+        let path = sealed::follow_link(path.as_ref());
+        let _lock = sealed::FileLock::shared(&path)?;
+        sealed::finish_interrupted(&path).map_err(VaultError::at_open_step("open"))?;
+        match keyfile::file_state(&path) {
+            Ok(keyfile::FileState::New | keyfile::FileState::Plain) => {
+                let db = sealed::connect(&path, None, true)?;
+                let mut store = Self::over(db, path, crate::device::installed());
+                store.create_tables().map_err(VaultError::at_open_step("schema"))?;
+                Ok(store)
+            }
+            Ok(keyfile::FileState::Sealed(_)) => {
+                let mut store = Self::over(sealed::placeholder(&path)?, path, crate::device::installed());
+                store.sealed = true;
+                store.attached = false;
+                Ok(store)
+            }
+            // Said as they are: each has its own way out, and none of them
+            // is a step of the open that failed.
+            Err(
+                e @ (VaultError::KeyFileMissing | VaultError::KeyFileMismatch | VaultError::VaultFileMissing),
+            ) => Err(e),
+            Err(e) => Err(VaultError::at_open_step("open")(e)),
         }
-        // WAL lets readers and a writer coexist; `busy_timeout` covers
-        // the rare two-writer overlap (e.g. the sync engine opens its
-        // own handle on the same file, see `oryxis-app::sync_runtime`)
-        // so a contended write waits briefly instead of failing with
-        // SQLITE_BUSY.
-        //
-        // `synchronous=NORMAL` is the SQLite-recommended pairing with WAL:
-        // the writer no longer fsyncs on every commit (only at checkpoint),
-        // which is what made high-frequency writers (session-log appends)
-        // hammer the disk. The durability trade-off is bounded: a power
-        // loss can drop the last committed transaction, never corrupt the
-        // file. Acceptable here, the vault is re-derivable user state.
-        //
-        // The first statement is the first read of the file: a file that
-        // is not a database, or a schema the engine cannot parse, fails
-        // here, so the step is named.
-        db.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;",
-        )
-        .map_err(VaultError::from)
-        .map_err(VaultError::at_open_step("pragmas"))?;
-        // Again AFTER the open: a file SQLite just created (the first
-        // run, a rebuild's staging file) did not exist for the chmod
-        // above and was made with the umask's mode, and the WAL pragma
-        // has just created its `-wal` / `-shm` siblings.
-        Self::tighten_perms(&path);
+    }
 
-        let mut store = Self {
+    /// A store on an open connection, locked, no schema step run.
+    fn over(
+        db: SqliteConn,
+        db_path: PathBuf,
+        device: Option<std::sync::Arc<crate::device::DeviceStore>>,
+    ) -> Self {
+        Self {
             db,
+            sealed: false,
+            attached: true,
+            file_key: None,
+            plain_name_left: false,
             master_key: None,
             session_log_key: std::sync::Mutex::new(None),
             command_history_migrated: std::sync::atomic::AtomicBool::new(false),
-            db_path: path,
-            device: crate::device::installed(),
-        };
-        store.create_tables().map_err(VaultError::at_open_step("schema"))?;
-        Ok(store)
+            db_path,
+            device,
+        }
+    }
+
+    /// For the parts of the store that live outside this module.
+    pub(crate) fn db(&self) -> &SqliteConn {
+        &self.db
     }
 
     /// Filesystem path of the SQLite database backing this vault. The
@@ -664,7 +746,7 @@ impl VaultStore {
     #[cfg(unix)]
     fn tighten_perms(path: &Path) {
         use std::os::unix::fs::PermissionsExt as _;
-        for ext in ["", "-wal", "-shm"] {
+        for ext in ["", "-wal", "-shm", keyfile::KEY, keyfile::KEY_BAK] {
             let mut p = path.to_path_buf();
             if !ext.is_empty()
                 && let Some(name) = p.file_name().and_then(|n| n.to_str())
@@ -694,8 +776,12 @@ impl VaultStore {
         self.master_key.is_none()
     }
 
-    /// Check if a master password has been set (vault_meta has "password_check").
+    /// Check if the vault was set up: sealed, or `vault_meta` has a
+    /// `password_check` (a vault without a password has one too).
     pub fn has_master_password(&self) -> Result<bool, VaultError> {
+        if self.sealed {
+            return Ok(true);
+        }
         let exists: bool = self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM vault_meta WHERE key = 'password_check')",
             [],
@@ -717,8 +803,13 @@ impl VaultStore {
     /// Set the master password for the first time with EXPLICIT KDF
     /// parameters (E1): the app calibrates off-thread and passes the
     /// result here, so the UI shows a "calibrating" spinner instead of
-    /// freezing. The params are persisted to `vault_meta` and used for
-    /// this and every future unlock of this vault.
+    /// freezing. The params are persisted with the vault and used for
+    /// this and every future unlock of it.
+    ///
+    /// With a password this encrypts the file (`sealed`), which nothing
+    /// else may have open then ([`VaultError::SealBusy`]). On an error the
+    /// vault is still not set up, with nothing written. The empty password
+    /// (a vault without one) leaves the file plain.
     pub fn set_master_password_with_params(
         &mut self,
         password: &str,
@@ -729,40 +820,73 @@ impl VaultStore {
                 "Master password already set. Use unlock() instead.".into(),
             ));
         }
-        // Persist first so `derive_vault_key` below reads the tuned params.
-        self.write_kdf_params(params)?;
-        let pw_bytes = password.as_bytes();
-        let key = self.derive_vault_key(pw_bytes)?;
-        // Store an encrypted known value so we can verify the password on unlock.
-        let check = encrypt_with_key(CHECK_PLAIN, &key)?;
-        self.db.execute(
-            "INSERT INTO vault_meta (key, value) VALUES ('password_check', ?1)",
-            params![check],
-        )?;
-        // Mirror the flag that `set_user_password` / `remove_user_password`
-        // maintain. Lets `Oryxis::boot` skip the wake-up Argon2id KDF on
-        // brand-new vaults without ever running an empty-password unlock
-        // attempt to discover the state.
-        let flag = if pw_bytes.is_empty() { "0" } else { "1" };
-        self.db.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES ('has_user_password', ?1)",
-            params![flag],
-        )?;
+        if !password.is_empty() {
+            // The field key owes nothing to the password: it is random and
+            // travels wrapped in the key file.
+            let mut field = Zeroizing::new(vec![0u8; KEY_LEN]);
+            os_random(&mut field)?;
+            self.master_key = Some(field);
+            let sealed = self.seal_with_first_password(password, params);
+            if sealed.is_err() && !self.sealed {
+                self.master_key = None;
+            }
+            sealed?;
+            tracing::info!("Vault master password set");
+            return Ok(());
+        }
+        params.check()?;
+        let mut salt = [0u8; SALT_LEN];
+        os_random(&mut salt)?;
+        let key = Zeroizing::new(derive_key_with_params(b"", &salt, params)?);
+        self.db.execute_batch("BEGIN")?;
+        // The flag is what lets a start skip the wake-up Argon2id KDF
+        // without running an empty-password unlock to discover the state.
+        let written = self
+            .write_password_rows(&salt, params, &*key)
+            .and_then(|()| self.write_password_flag(false))
+            .and_then(|()| Ok(self.db.execute_batch("COMMIT")?));
+        if let Err(e) = written {
+            let _ = self.db.execute_batch("ROLLBACK");
+            return Err(e);
+        }
         self.master_key = Some(Zeroizing::new(key.to_vec()));
-        tracing::info!("Vault master password set");
+        tracing::info!("Vault set up without a password");
         Ok(())
     }
 
     /// Unlock the vault by verifying the master password.
-    pub fn unlock(&mut self, password: &str) -> Result<(), VaultError> {
-        let check: Vec<u8> = self
-            .db
-            .query_row(
-                "SELECT value FROM vault_meta WHERE key = 'password_check'",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|_| VaultError::Locked)?;
+    ///
+    /// A sealed vault's file is opened here, so an unlock can also fail for
+    /// what the file is: [`VaultError::is_corrupt`] after a password that
+    /// was RIGHT means damage ([`Self::keys_for`] and
+    /// [`rebuild_vault`](rebuild::rebuild_vault) are the way on).
+    pub fn unlock(&mut self, mut password: &str) -> Result<(), VaultError> {
+        if self.sealed && self.attached {
+            // Open already: only the password is in question.
+            return keyfile::read(&self.db_path)?.unwrap(password).map(drop);
+        }
+        if !self.attached {
+            let _lock = sealed::FileLock::shared(&self.db_path)?;
+            match keyfile::file_state(&self.db_path)? {
+                keyfile::FileState::Sealed(header) => {
+                    let keys = header.unwrap(password)?;
+                    self.attach_sealed(&keys)?;
+                    keyfile::repair_copies(&self.db_path, &header);
+                    tracing::info!("Vault unlocked");
+                    return Ok(());
+                }
+                // Another process removed the password meanwhile. Whatever
+                // was typed, there is none to check it against.
+                keyfile::FileState::Plain => {
+                    self.attach_plain()?;
+                    if self.password_flag()? == Some(false) {
+                        password = "";
+                    }
+                }
+                keyfile::FileState::New => return Err(VaultError::VaultFileMissing),
+            }
+        }
+        let check = self.password_check()?.ok_or(VaultError::Locked)?;
 
         let pw_bytes = password.as_bytes();
         if check_is_derived_key_format(&check) {
@@ -784,12 +908,59 @@ impl VaultStore {
             if plain != CHECK_PLAIN {
                 return Err(VaultError::InvalidPassword);
             }
-            let key = self.derive_vault_key(pw_bytes)?;
-            self.migrate_fields_to_derived_key(pw_bytes, &key)?;
+            let key = self.migrate_fields_to_derived_key(pw_bytes)?;
             self.master_key = Some(Zeroizing::new(key.to_vec()));
         }
         tracing::info!("Vault unlocked");
         Ok(())
+    }
+
+    /// What this unlocked vault opens with, for a second handle on it that
+    /// should not hold the master password ([`Self::unlock_with_keys`]).
+    /// Good until the vault's password is set, changed or removed: each of
+    /// those gives it new ones. `None` while locked.
+    pub fn keys(&self) -> Option<VaultKeys> {
+        let field = self.field_key().ok()?;
+        Some(VaultKeys { file: self.file_key.clone(), field })
+    }
+
+    /// Unlock with the [`Self::keys`] of another handle on the same vault:
+    /// no password, no Argon2. [`VaultError::KeyFileMismatch`] or
+    /// [`VaultError::InvalidPassword`] when they are not (or no longer)
+    /// this vault's.
+    pub fn unlock_with_keys(&mut self, keys: &VaultKeys) -> Result<(), VaultError> {
+        if !self.attached {
+            let _lock = sealed::FileLock::shared(&self.db_path)?;
+            match keyfile::file_state(&self.db_path)? {
+                keyfile::FileState::Sealed(_) => {
+                    self.attach_sealed(keys)?;
+                    tracing::info!("Vault unlocked");
+                    return Ok(());
+                }
+                keyfile::FileState::Plain => self.attach_plain()?,
+                keyfile::FileState::New => return Err(VaultError::VaultFileMissing),
+            }
+        } else if self.sealed {
+            return match (&self.file_key, &keys.file) {
+                (Some(mine), Some(theirs)) if mine.id == theirs.id => Ok(()),
+                _ => Err(VaultError::KeyFileMismatch),
+            };
+        }
+        let check = self.password_check()?.ok_or(VaultError::Locked)?;
+        if decrypt_with_key(&check, &*keys.field)? != CHECK_PLAIN {
+            return Err(VaultError::InvalidPassword);
+        }
+        self.master_key = Some(Zeroizing::new(keys.field.to_vec()));
+        tracing::info!("Vault unlocked");
+        Ok(())
+    }
+
+    /// The keys of the sealed vault at `path`, without opening it: what
+    /// [`rebuild_vault`](rebuild::rebuild_vault) needs for a vault whose
+    /// unlock answered damage. [`VaultError::InvalidPassword`] for a wrong
+    /// password.
+    pub fn keys_for(path: &Path, password: &str) -> Result<VaultKeys, VaultError> {
+        keyfile::read(&sealed::follow_link(path))?.unwrap(password)
     }
 
     /// Verify `password` against the stored check value without touching
@@ -798,14 +969,14 @@ impl VaultStore {
     /// Returns `Ok(false)` for a wrong password (decryption fails);
     /// real errors (locked / no check row / corrupt salt) propagate.
     pub fn verify_password(&self, password: &str) -> Result<bool, VaultError> {
-        let check: Vec<u8> = self
-            .db
-            .query_row(
-                "SELECT value FROM vault_meta WHERE key = 'password_check'",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|_| VaultError::Locked)?;
+        if self.sealed {
+            return match keyfile::read(&self.db_path)?.unwrap(password) {
+                Ok(_) => Ok(true),
+                Err(VaultError::InvalidPassword) => Ok(false),
+                Err(e) => Err(e),
+            };
+        }
+        let check = self.password_check()?.ok_or(VaultError::Locked)?;
         let pw_bytes = password.as_bytes();
         let plain = if check_is_derived_key_format(&check) {
             let key = self.derive_vault_key(pw_bytes)?;
@@ -816,56 +987,48 @@ impl VaultStore {
         Ok(matches!(plain, Ok(p) if p == CHECK_PLAIN))
     }
 
-    /// Argon2id over the vault-level salt stored in `vault_meta`
-    /// (`kdf_salt`), created on first use. The parameters come from the
-    /// `kdf_params` row (E1 auto-tuning); a missing or unparseable row
-    /// means the crate defaults, so every pre-E1 vault unlocks unchanged.
-    fn derive_vault_key(&self, password: &[u8]) -> Result<[u8; KEY_LEN], VaultError> {
-        let salt: Option<Vec<u8>> = self
+    /// One value of `vault_meta`: `None` only when the row is not there. A
+    /// read that FAILS is an error: taking it for an absent row is how a
+    /// salt gets replaced, and with it every secret lost.
+    fn meta_value<T: rusqlite::types::FromSql>(&self, key: &str) -> Result<Option<T>, VaultError> {
+        Ok(self
             .db
-            .query_row(
-                "SELECT value FROM vault_meta WHERE key = 'kdf_salt'",
-                [],
-                |row| row.get(0),
-            )
-            .ok();
-        let salt = match salt {
-            Some(s) if s.len() == SALT_LEN => s,
-            _ => {
-                let mut s = [0u8; SALT_LEN];
-                os_random(&mut s)?;
-                self.db.execute(
-                    "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('kdf_salt', ?1)",
-                    params![s.to_vec()],
-                )?;
-                s.to_vec()
-            }
-        };
-        derive_key_with_params(password, &salt, self.read_kdf_params())
+            .query_row("SELECT value FROM vault_meta WHERE key = ?1", params![key], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// The stored check value, `None` on a vault never set up.
+    fn password_check(&self) -> Result<Option<Vec<u8>>, VaultError> {
+        self.meta_value("password_check")
+    }
+
+    /// Argon2id over the vault-level salt stored in `vault_meta`
+    /// (`kdf_salt`). The parameters come from the `kdf_params` row (E1
+    /// auto-tuning); a missing row means the crate defaults, so every
+    /// pre-E1 vault unlocks unchanged. A missing salt is an error, never
+    /// the occasion to make one: a new salt derives another key.
+    fn derive_vault_key(&self, password: &[u8]) -> Result<[u8; KEY_LEN], VaultError> {
+        let salt: Vec<u8> = self
+            .meta_value("kdf_salt")?
+            .ok_or_else(|| VaultError::Crypto("the vault's key derivation salt is missing".into()))?;
+        if salt.len() != SALT_LEN {
+            return Err(VaultError::Crypto("the vault's key derivation salt is damaged".into()));
+        }
+        derive_key_with_params(password, &salt, self.read_kdf_params()?)
     }
 
     /// Read the vault's tuned KDF parameters (E1), or the crate defaults
-    /// when the `kdf_params` row is absent (pre-E1 vaults) or unparseable
-    /// (a corrupt row logs a warning and falls back; the wrong params
-    /// then fail `password_check` loudly as "invalid password" rather
-    /// than silently accepting a wrong key).
-    fn read_kdf_params(&self) -> KdfParams {
-        let json: Option<String> = self
-            .db
-            .query_row(
-                "SELECT value FROM vault_meta WHERE key = 'kdf_params'",
-                [],
-                |row| row.get(0),
-            )
-            .ok();
-        match json.as_deref().map(serde_json::from_str::<KdfParams>) {
-            Some(Ok(p)) => p,
-            Some(Err(e)) => {
-                tracing::warn!("kdf_params unparseable, using defaults: {e}");
-                KdfParams::DEFAULT
-            }
-            None => KdfParams::DEFAULT,
-        }
+    /// when the `kdf_params` row is absent (pre-E1 vaults). An unparseable
+    /// or unreasonable row is an error: other parameters derive another
+    /// key, which would read as a wrong password.
+    fn read_kdf_params(&self) -> Result<KdfParams, VaultError> {
+        let Some(json) = self.meta_value::<String>("kdf_params")? else {
+            return Ok(KdfParams::DEFAULT);
+        };
+        let params: KdfParams = serde_json::from_str(&json)
+            .map_err(|e| VaultError::Crypto(format!("kdf_params unreadable: {e}")))?;
+        params.check()?;
+        Ok(params)
     }
 
     /// Persist the vault's tuned KDF parameters (E1). Participates in the
@@ -880,46 +1043,80 @@ impl VaultStore {
         Ok(())
     }
 
+    /// The rows a plain vault's unlock needs: the salt, the KDF parameters
+    /// and the check value under `key`, derived from them. Participates in
+    /// the caller's transaction.
+    fn write_password_rows(&self, salt: &[u8; SALT_LEN], params: KdfParams, key: &[u8]) -> Result<(), VaultError> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('kdf_salt', ?1)",
+            params![salt.to_vec()],
+        )?;
+        self.write_kdf_params(params)?;
+        let check = encrypt_with_key(CHECK_PLAIN, key)?;
+        self.db.execute(
+            "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('password_check', ?1)",
+            params![check],
+        )?;
+        Ok(())
+    }
+
+    fn write_password_flag(&self, has_password: bool) -> Result<(), VaultError> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('has_user_password', ?1)",
+            params![if has_password { "1" } else { "0" }],
+        )?;
+        Ok(())
+    }
+
+    /// The `has_user_password` row, `None` on a vault that predates it.
+    fn password_flag(&self) -> Result<Option<bool>, VaultError> {
+        let flag: Option<String> = self
+            .db
+            .query_row("SELECT value FROM settings WHERE key = 'has_user_password'", [], |row| row.get(0))
+            .optional()?;
+        Ok(flag.map(|f| f == "1"))
+    }
+
     /// The vault's effective KDF parameters, for the read-only display in
-    /// Settings > Advanced (E1). `None` = untuned (crate defaults).
+    /// Settings > Advanced (E1). `None` = untuned (crate defaults), or not
+    /// readable.
     pub fn kdf_params(&self) -> Option<KdfParams> {
-        self.db
-            .query_row(
-                "SELECT value FROM vault_meta WHERE key = 'kdf_params'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .ok()
-            .and_then(|json| serde_json::from_str::<KdfParams>(&json).ok())
+        if self.sealed {
+            return keyfile::read(&self.db_path).ok().map(|h| h.params);
+        }
+        let json = self.meta_value::<String>("kdf_params").ok().flatten()?;
+        serde_json::from_str::<KdfParams>(&json).ok()
     }
 
     /// One-time migration from the legacy per-field-KDF format to the
     /// derived-key format, run inside a transaction during the first
     /// unlock after the update. Lenient per row: a blob that fails to
     /// decrypt was already unreadable, so it's left in place rather
-    /// than blocking the unlock.
-    fn migrate_fields_to_derived_key(
-        &mut self,
-        password: &[u8],
-        key: &[u8; KEY_LEN],
-    ) -> Result<(), VaultError> {
+    /// than blocking the unlock. Answers the new key.
+    fn migrate_fields_to_derived_key(&mut self, password: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN]>, VaultError> {
+        // A vault this old has no salt of its own yet (one that does keeps
+        // it: an interrupted earlier migration).
+        let salt: [u8; SALT_LEN] = match self.meta_value::<Vec<u8>>("kdf_salt")?.map(<[u8; SALT_LEN]>::try_from) {
+            Some(Ok(salt)) => salt,
+            _ => {
+                let mut salt = [0u8; SALT_LEN];
+                os_random(&mut salt)?;
+                salt
+            }
+        };
+        let params = self.read_kdf_params()?;
+        let key = Zeroizing::new(derive_key_with_params(password, &salt, params)?);
         let dec = |b: &[u8]| decrypt(b, password);
-        let enc = |p: &[u8]| encrypt_with_key(p, key);
+        let enc = |p: &[u8]| encrypt_with_key(p, &*key);
         self.db.execute_batch("BEGIN")?;
-        let result = (|| -> Result<(), VaultError> {
-            self.convert_all_fields(&dec, &enc, true)?;
-            let check = encrypt_with_key(CHECK_PLAIN, key)?;
-            self.db.execute(
-                "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('password_check', ?1)",
-                params![check],
-            )?;
-            Ok(())
-        })();
+        let result = self
+            .convert_all_fields(&dec, &enc, true)
+            .and_then(|()| self.write_password_rows(&salt, params, &*key));
         match result {
             Ok(()) => {
                 self.db.execute_batch("COMMIT")?;
                 tracing::info!("Vault fields migrated to derived-key format");
-                Ok(())
+                Ok(key)
             }
             Err(e) => {
                 let _ = self.db.execute_batch("ROLLBACK");
@@ -928,10 +1125,24 @@ impl VaultStore {
         }
     }
 
+    /// Forget the keys. A sealed vault's file is closed with them, so
+    /// nothing of it, names included, can be read through this store until
+    /// the next unlock.
     pub fn lock(&mut self) {
+        if self.sealed {
+            self.detach();
+        }
         self.master_key = None;
         self.wipe_session_log_key();
         tracing::info!("Vault locked");
+    }
+
+    /// [`Self::lock`], and close the file of a vault that is not sealed
+    /// too: another process may be about to seal it, which needs every
+    /// handle gone. The next unlock opens it again.
+    pub fn release(&mut self) {
+        self.lock();
+        self.detach();
     }
 
     /// Clear the cached session-recording content key, zeroizing the
@@ -947,7 +1158,7 @@ impl VaultStore {
         }
     }
 
-    fn require_unlocked(&self) -> Result<&[u8], VaultError> {
+    pub(crate) fn require_unlocked(&self) -> Result<&[u8], VaultError> {
         self.master_key
             .as_ref()
             .map(|k| k.as_slice())
@@ -974,15 +1185,10 @@ impl VaultStore {
 
     /// Check if the vault has a user-set master password (vs the default empty password).
     pub fn has_user_password(&self) -> Result<bool, VaultError> {
-        let val: Option<String> = self
-            .db
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'has_user_password'",
-                [],
-                |row| row.get(0),
-            )
-            .ok();
-        Ok(val.as_deref() == Some("1"))
+        if self.sealed {
+            return Ok(true);
+        }
+        Ok(self.password_flag()? == Some(true))
     }
 
     /// Open a vault that was set up without a password. One that was never
@@ -1006,37 +1212,11 @@ impl VaultStore {
         }
     }
 
-    /// Check if the vault has ANY master password set (regardless of user flag).
-    pub fn is_initialized(&self) -> bool {
-        self.has_master_password().unwrap_or(false)
-    }
-
-    /// Destroy the vault database and recreate it fresh. Every table is
-    /// dropped (read from the database, not a list: `create_tables` uses
-    /// IF NOT EXISTS, so one the list forgot would silently keep its
-    /// rows), then VACUUM releases the freed pages so the destroyed
-    /// data doesn't linger in the file.
-    pub fn destroy_and_recreate(&mut self) -> Result<(), VaultError> {
-        let tables: Vec<String> = self
-            .db
-            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'")?
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        // Off for the drops: with it on, dropping a table others point at
-        // fails on their rows, which are about to go too.
-        let mut sql = String::from("PRAGMA foreign_keys = OFF;\n");
-        for table in tables {
-            sql.push_str(&format!("DROP TABLE \"{}\";\n", table.replace('"', "\"\"")));
-        }
-        let dropped = self.db.execute_batch(&sql);
-        self.db.execute_batch("PRAGMA foreign_keys = ON;")?;
-        dropped?;
-        self.db.execute_batch("VACUUM;")?;
-        self.master_key = None;
-        self.wipe_session_log_key();
-        self.create_tables()?;
-        tracing::info!("Vault destroyed and recreated");
-        Ok(())
+    /// Check if the vault has ANY master password set (regardless of user
+    /// flag). An error is not "no": a vault that cannot be read right now
+    /// must not be offered the first-run setup.
+    pub fn is_initialized(&self) -> Result<bool, VaultError> {
+        self.has_master_password()
     }
 
     /// Set a user password on the vault with the DEFAULT (fast, untuned)
@@ -1048,18 +1228,30 @@ impl VaultStore {
         self.set_user_password_with_params(new_password, KdfParams::DEFAULT)
     }
 
-    /// Set a user password with EXPLICIT KDF parameters (E1). Rotates the
-    /// salt + params together with the re-encryption of every field, all
-    /// inside one transaction (see [`Self::change_master_key`]).
+    /// Set a user password with EXPLICIT KDF parameters (E1).
+    ///
+    /// On a vault that has one, only the key file is rewritten: the vault
+    /// file and every other handle on it are untouched, and so an old copy
+    /// of the key file still opens it with the old password
+    /// ([`Self::change_password_and_keys`] ends that). On a vault without
+    /// one this encrypts the file (`sealed`), which nothing else may have
+    /// open then: [`VaultError::SealBusy`], and like any error it leaves
+    /// the vault with the password it had, or none.
     pub fn set_user_password_with_params(
         &mut self,
         new_password: &str,
         params: KdfParams,
     ) -> Result<(), VaultError> {
-        let old_key = self.require_unlocked()?.to_vec();
-        let (salt, new_key) = self.rotate_vault_key(new_password, params)?;
-
-        self.change_master_key(&old_key, &new_key, "1", &salt, params)?;
+        self.require_unlocked()?;
+        if new_password.is_empty() {
+            return Err(VaultError::Crypto("the password is empty; remove it instead".into()));
+        }
+        if self.sealed {
+            let file = self.file_key.as_ref().ok_or(VaultError::Locked)?;
+            keyfile::write(&self.db_path, file, &*self.field_key()?, new_password, params)?;
+        } else {
+            self.seal_with_new_password(new_password, params)?;
+        }
         tracing::info!("Vault user password set");
         Ok(())
     }
@@ -1082,7 +1274,7 @@ impl VaultStore {
         Ok((salt, key))
     }
 
-    /// Shared tail of a master password change: persist the new
+    /// Take the password off a vault that is still plain: persist the new
     /// `kdf_salt` + KDF params, re-encrypt every field, rewrite the
     /// password check and the `has_user_password` flag, all inside one
     /// transaction so a crash mid-change can't leave the vault half
@@ -1091,29 +1283,15 @@ impl VaultStore {
         &mut self,
         old_key: &[u8],
         new_key: &[u8],
-        user_flag: &str,
         salt: &[u8; SALT_LEN],
         params: KdfParams,
     ) -> Result<(), VaultError> {
         self.db.execute_batch("BEGIN")?;
-        let result = (|| -> Result<(), VaultError> {
-            self.db.execute(
-                "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('kdf_salt', ?1)",
-                params![salt.to_vec()],
-            )?;
-            self.write_kdf_params(params)?;
-            self.re_encrypt_all(old_key, new_key)?;
-            let check = encrypt_with_key(CHECK_PLAIN, new_key)?;
-            self.db.execute(
-                "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('password_check', ?1)",
-                params![check],
-            )?;
-            self.db.execute(
-                "INSERT OR REPLACE INTO settings (key, value) VALUES ('has_user_password', ?1)",
-                params![user_flag],
-            )?;
-            Ok(())
-        })();
+        let result = self
+            .re_encrypt_all(old_key, new_key)
+            .and_then(|()| self.keep_files_key(old_key, new_key))
+            .and_then(|()| self.write_password_rows(salt, params, new_key))
+            .and_then(|()| self.write_password_flag(false));
         match result {
             Ok(()) => {
                 self.db.execute_batch("COMMIT")?;
@@ -1129,14 +1307,22 @@ impl VaultStore {
 
     /// Remove the user password, reverting to the default empty password.
     /// Re-encrypts all encrypted fields from the current key to empty string.
+    ///
+    /// The file of a sealed vault becomes a PLAIN one anyone can read, so
+    /// ask for the current password first ([`Self::verify_password`]). It
+    /// is replaced for that, and nothing else may have it open
+    /// ([`VaultError::SealBusy`]); on an error it stays sealed.
     pub fn remove_user_password(&mut self) -> Result<(), VaultError> {
+        if self.sealed {
+            return self.unseal_file();
+        }
         let old_key = self.require_unlocked()?.to_vec();
         // A passwordless vault derives over the empty string, so there is
         // no password entropy to protect: reset to the default (untuned)
         // KDF params rather than calibrating for a moot secret.
         let (salt, new_key) = self.rotate_vault_key("", KdfParams::DEFAULT)?;
 
-        self.change_master_key(&old_key, &new_key, "0", &salt, KdfParams::DEFAULT)?;
+        self.change_master_key(&old_key, &new_key, &salt, KdfParams::DEFAULT)?;
         tracing::info!("Vault user password removed");
         Ok(())
     }
@@ -1186,6 +1372,7 @@ impl VaultStore {
         // converted; the chunks themselves are sealed with the
         // (unchanged) content key.
         self.convert_meta_blob("session_log_key", dec, enc, lenient)?;
+        self.convert_meta_blob(crate::ephemeral::EARLIER_KEYS, dec, enc, lenient)?;
         Ok(())
     }
 

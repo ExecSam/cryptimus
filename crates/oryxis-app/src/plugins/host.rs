@@ -563,7 +563,8 @@ async fn stderr_task(stderr: ChildStderr, provider_id: String) {
     while let Ok(Some(line)) = lines.next_line().await {
         let line = line.trim();
         if !line.is_empty() {
-            tracing::debug!(
+            // Below the debug log's level: a plugin writes what it likes here.
+            tracing::trace!(
                 target = "oryxis::plugins",
                 provider = %provider_id,
                 "{line}"

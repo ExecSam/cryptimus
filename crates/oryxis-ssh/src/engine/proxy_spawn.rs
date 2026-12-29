@@ -598,15 +598,15 @@ async fn drain_proxy_stderr(
         logged += 1;
         tracing::warn!(
             target: "oryxis::ssh::proxy",
-            %host,
+            host = %oryxis_core::redact::tag(&host),
             port,
-            "command proxy: {}",
-            line
+            "command proxy: {} characters on its error stream",
+            line.chars().count()
         );
         if logged == LOGGED_LINES {
             tracing::warn!(
                 target: "oryxis::ssh::proxy",
-                %host,
+                host = %oryxis_core::redact::tag(&host),
                 port,
                 "command proxy: further output is kept for the dial error but no longer logged"
             );

@@ -119,24 +119,13 @@ impl Oryxis {
                 let Some(result) = self.vaults.cur().keys_ui.generate_form.result.clone() else {
                     return Ok(Task::none());
                 };
-                return Ok(Task::perform(
-                    tokio::task::spawn_blocking(move || {
-                        let file = rfd::FileDialog::new()
-                            .set_title(crate::i18n::t("save_public_key_title"))
-                            .set_file_name(format!("{}.pub", sanitize_key_filename(&result.label)))
-                            .save_file();
-                        match file {
-                            Some(path) => std::fs::write(&path, format!("{}\n", result.public_key))
-                                .map_err(|e| format!("Failed to write: {}", e)),
-                            None => Err("cancelled".to_string()),
-                        }
-                    }),
-                    |result| match result {
-                        Ok(Ok(())) => Message::Keys(KeysMessage::KeyFileBrowseError(String::new())),
-                        Ok(Err(e)) => Message::Keys(KeysMessage::KeyFileBrowseError(e)),
-                        Err(e) => Message::Keys(KeysMessage::KeyFileBrowseError(format!("Thread error: {}", e))),
-                    },
-                ));
+                let dialog = rfd::FileDialog::new()
+                    .set_title(crate::i18n::t("save_public_key_title"))
+                    .set_file_name(format!("{}.pub", sanitize_key_filename(&result.label)));
+                return Ok(self.save_export(dialog, format!("{}\n", result.public_key), |done| {
+                    let error = done.err().map(|e| format!("Failed to write: {e}"));
+                    Message::Keys(KeysMessage::KeyFileBrowseError(error.unwrap_or_default()))
+                }));
             }
             KeysMessage::KeyGenExportPassphraseChanged(v) => {
                 self.vaults.cur_mut().keys_ui.generate_form.export_passphrase = v.into_inner();
@@ -155,6 +144,36 @@ impl Oryxis {
                     !self.vaults.cur().keys_ui.generate_form.export_passphrase_confirm_visible;
             }
             KeysMessage::ExportGeneratedPrivateKey => {
+                let Some(result) = &self.vaults.cur().keys_ui.generate_form.result else {
+                    return Ok(Task::none());
+                };
+                let form = &self.vaults.cur().keys_ui.generate_form;
+                if form.export_passphrase != form.export_passphrase_confirm {
+                    self.vaults.cur_mut().keys_ui.generate_form.error =
+                        Some(crate::i18n::t("keygen_passphrase_mismatch").to_string());
+                    return Ok(Task::none());
+                }
+                // The key is read once the file is picked: the vault may
+                // have locked behind the dialog, and then it is not.
+                let vault = self.vaults.current_id();
+                let name = sanitize_key_filename(&result.label);
+                return Ok(Task::perform(
+                    tokio::task::spawn_blocking(move || {
+                        rfd::FileDialog::new()
+                            .set_title(crate::i18n::t("keygen_export_private"))
+                            .set_file_name(name)
+                            .save_file()
+                    }),
+                    move |picked| match picked {
+                        Ok(Some(path)) => {
+                            let write = Message::Keys(KeysMessage::WriteGeneratedPrivateKey(path));
+                            Message::ForVault(vault, Box::new(write))
+                        }
+                        _ => Message::Keys(KeysMessage::KeyFileBrowseError("cancelled".into())),
+                    },
+                ));
+            }
+            KeysMessage::WriteGeneratedPrivateKey(path) => {
                 let Some(result) = self.vaults.cur().keys_ui.generate_form.result.clone() else {
                     return Ok(Task::none());
                 };
@@ -192,27 +211,11 @@ impl Oryxis {
                         }
                     }
                 };
-                let name = sanitize_key_filename(&result.label);
-                return Ok(Task::perform(
-                    tokio::task::spawn_blocking(move || {
-                        let file = rfd::FileDialog::new()
-                            .set_title(crate::i18n::t("keygen_export_private"))
-                            .set_file_name(name)
-                            .save_file();
-                        match file {
-                            Some(path) => {
-                                write_private_key_file(&path, &payload)
-                                    .map_err(|e| format!("Failed to write: {}", e))
-                            }
-                            None => Err("cancelled".to_string()),
-                        }
-                    }),
-                    |result| match result {
-                        Ok(Ok(())) => Message::Keys(KeysMessage::KeyFileBrowseError(String::new())),
-                        Ok(Err(e)) => Message::Keys(KeysMessage::KeyFileBrowseError(e)),
-                        Err(e) => Message::Keys(KeysMessage::KeyFileBrowseError(format!("Thread error: {}", e))),
-                    },
-                ));
+                let error = crate::dispatch_share::write_private_file(&path, payload.as_bytes())
+                    .err()
+                    .map(|e| format!("Failed to write: {e}"))
+                    .unwrap_or_default();
+                return Ok(Task::done(Message::Keys(KeysMessage::KeyFileBrowseError(error))));
             }
 
             m => return Err(m),
@@ -228,19 +231,4 @@ fn sanitize_key_filename(label: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
         .collect();
     if cleaned.is_empty() { "oryxis-key".into() } else { cleaned }
-}
-
-/// Write exported private-key material with owner-only permissions on
-/// Unix (0600, matching ssh-keygen); Windows relies on the user
-/// profile ACLs like every SSH tool there.
-fn write_private_key_file(path: &std::path::Path, payload: &str) -> std::io::Result<()> {
-    std::fs::write(path, payload)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(path)?.permissions();
-        perms.set_mode(0o600);
-        std::fs::set_permissions(path, perms)?;
-    }
-    Ok(())
 }

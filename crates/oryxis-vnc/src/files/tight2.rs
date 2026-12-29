@@ -310,7 +310,7 @@ impl Tight2 {
 
     pub(crate) fn message(&mut self, msg: Message, out: &mut Vec<u8>) {
         let Some(running) = self.running.take() else {
-            tracing::debug!(?msg, "vnc: a TightVNC reply nothing waits for");
+            tracing::debug!("vnc: a TightVNC reply nothing waits for");
             return;
         };
         let failed = |why: &str| FileError::Refused(why.to_owned());
@@ -390,8 +390,8 @@ impl Tight2 {
                 self.done(out);
             }
             (_, Running::Dropping) => self.done(out),
-            (msg, running) => {
-                tracing::debug!(?msg, "vnc: a TightVNC reply out of order");
+            (_, running) => {
+                tracing::debug!("vnc: a TightVNC reply out of order");
                 self.running = Some(running);
             }
         }

@@ -1,12 +1,11 @@
 //! Leaving the vault, by hand or by idle timer.
 //!
-//! The two paths differ on purpose and are worth reading side by
-//! side: `LockVault` is a full teardown (sessions, tabs, secrets),
-//! `SoftLockVault` is soft (zeroize the key, show the lock screen,
-//! keep the live SSH sessions, since an established channel never
-//! needs the key again).
-
-use zeroize::Zeroize as _;
+//! Every way out is one teardown (`teardown_for_lock`): what still has
+//! to be written is written, whatever works for the vault is stopped or
+//! refused, everything read out of it is forgotten, and the key goes
+//! last. `SoftLockVault` keeps the live sessions, connected but hidden
+//! and out of reach (an established channel never needs the key again);
+//! `LockVault` and the destruction of a vault sever them.
 
 use super::*;
 
@@ -73,290 +72,33 @@ impl Oryxis {
 
             // ── Vault lock (manual + idle auto-lock) ──
             VaultMessage::SoftLockVault => {
-                // Soft lock: the user walked away, not "I'm done". Zeroize
-                // the master key and drop to the lock screen, but keep
-                // live SSH sessions and tabs so long-running remote work
-                // survives the idle period (established channels never
-                // need the key again; credentials are only read at
-                // connect time). The manual LockVault stays a full
-                // teardown. While locked, the session-log flush and
-                // auto-reconnect tickers unmount (subscription.rs), so
-                // nothing hits the sealed vault; what the recordings
-                // produce meanwhile is spooled to disk under a key of
-                // this process (`session_spool`) and drained after
-                // unlock.
-                // A debouncing host-editor auto-save needs the key;
-                // persist it before the vault seals. Interrupted: an
-                // idle lock concluded nothing, so a half-typed Parent
-                // Group name must not become a vault group.
-                self.editor_flush_interrupted();
-                // What the recordings hold now reaches the vault while
-                // the key is still there; only what arrives after the
-                // lock goes to the spool.
-                if self.vaults.cur().store.is_some() && self.vaults.cur().vault_ui.has_user_password {
-                    self.flush_session_logs();
+                // Soft lock: the user walked away, not "I'm done", so
+                // long-running remote work survives it. What the
+                // recordings produce meanwhile is spooled to disk under a
+                // key of this process (`session_spool`) and drained after
+                // the unlock. A vault without a master password has
+                // nothing to lock behind.
+                let ov = self.vaults.cur();
+                if ov.unlocked() && ov.vault_ui.has_user_password {
+                    return self.teardown_for_lock(true);
                 }
-                let ov = self.vaults.cur_mut();
-                if let Some(vault) = &mut ov.store
-                    && ov.vault_ui.has_user_password
-                {
-                    vault.lock();
-                    self.vaults.cur_mut().vault_ui.state = VaultState::Locked;
-                    self.vaults.cur_mut().master_password = None;
-                    // What of the app's own (one-per-app) state this lock
-                    // may sweep: only what belongs to this vault. The idle
-                    // lock of a vault in the background runs with another
-                    // vault's window in the fields, whose surface stays.
-                    let scope = self.lock_sweep_scope();
-                    // The lock screen leads with biometrics when enrolled;
-                    // a fallback choice from a previous lock must not stick.
-                    self.vaults.cur_mut().vault_ui.password_fallback = false;
-                    // The confirm dialog cannot survive either lock path: it
-                    // is moot once the lock screen is up, and a stale latch
-                    // would re-open over the unlocked app.
-                    self.vaults.cur_mut().vault_ui.lock_confirm = false;
-                    // Sweep UI that may hold typed or revealed secrets;
-                    // everything else (tabs, terminals) stays.
-                    self.vaults.cur_mut().revealed_secrets.clear();
-                    // A confirm dialog from the unlocked app must not
-                    // outlive the lock: the lock screen now renders a
-                    // dialog that exists (so the close-window guard can
-                    // ask there), and a "Delete?" from before the lock
-                    // would be one click from acting on a vault whose
-                    // owner walked away. Only a dialog raised over this
-                    // vault: an idle lock of a vault in the background
-                    // leaves another vault's dialog alone.
-                    if scope.floats_mine {
-                        self.error_dialog = None;
-                    }
-                    self.vaults.cur_mut().panels.host_panel = false;
-                    self.vaults.cur_mut().host_panel_error = None;
-                    self.vaults.cur_mut().editor_form = crate::state::ConnectionForm::default();
-                    self.vaults.cur_mut().set_editor_note(None);
-                    self.vaults.cur_mut().custom_fields_ui = Default::default();
-                    self.sidebar_field_secret = None;
-                    self.sidebar_notes.clear();
-                    // The highlight-rule editor edits a copy of a row in
-                    // one of those lists; with its list gone, close it so
-                    // nothing reopens over the unlocked screen.
-                    self.close_highlight_rule_editor();
-                    // The key-generation panel carries export
-                    // passphrases and a public-key view; sweep it (a
-                    // still-running generation task is dropped on
-                    // completion by the locked-vault check).
-                    self.vaults.cur_mut().panels.key_generate_panel = false;
-                    self.vaults.cur_mut().keys_ui.generate_form = crate::state::KeyGenerateForm::default();
-                    // The key import panel (holds a pasted cert / PEM) and
-                    // the cert viewer are vault-area surfaces; drop them.
-                    // The live PEM editor buffer is private material, so it
-                    // is reset too, matching the generate-panel sweep.
-                    self.vaults.cur_mut().panels.key_panel = false;
-                    self.vaults.cur_mut().keys_ui.import_form = crate::state::KeyImportForm::default();
-                    self.vaults.cur_mut().keys_ui.import_content = iced::widget::text_editor::Content::new();
-                    self.vaults.cur_mut().keys_ui.import_public_content = iced::widget::text_editor::Content::new();
-                    self.vaults.cur_mut().keys_ui.import_cert_content = iced::widget::text_editor::Content::new();
-                    self.vaults.cur_mut().cert_viewer = None;
-                    // The History content-search results hold decrypted
-                    // command lines / output excerpts; same rule.
-                    self.history_content_reset();
-                    // The ssh-agent goes dark (keys ungated) while locked;
-                    // the listener stays up so a `git` sees an empty agent.
-                    self.agent_on_lock();
-                    // A sudo question from `oryxis-mcp` for this vault is
-                    // refused: its answer could not be signed.
-                    self.mcp_sudo_on_lock();
-                    // Floats, pickers, the SFTP buffer's dialogs, the
-                    // monitor and the pending dial prompts are the app's
-                    // (one each), swept only when this vault's; see
-                    // `lock_sweep_scope` for what the lock screen still
-                    // needs of them (issue #169, the careful paste).
-                    self.sweep_app_surface_for_lock(scope);
-                    // A master-password candidate typed into the change /
-                    // set-password form must not survive the soft lock.
-                    self.vaults.cur_mut().vault_ui.new_password.zeroize();
-                    self.vaults.cur_mut().vault_ui.confirm_password.zeroize();
-                    // Abort an in-flight KDF calibration too: its snapshot is
-                    // secret material and the apply must not land post-lock.
-                    self.vaults.cur_mut().vault_ui.pending_kdf_pw = None;
-                    // Same for the MCP panel's master-password confirm.
-                    self.vaults.cur_mut().mcp.vault_pw_prompt = None;
-                    self.vaults.cur_mut().mcp.vault_pw_error = false;
-                    // The one Show on the MCP panel governs the master
-                    // password too (when the snippet embeds it); a reveal
-                    // left on would spell it out the moment the vault opens.
-                    self.vaults.cur_mut().mcp.token_visible = false;
-                    // Quick-connect entries hold typed plaintext credentials;
-                    // sweep the secrets but keep the connections themselves,
-                    // matching the soft-lock promise that live tabs survive.
-                    // A post-unlock reconnect of a password-based quick host
-                    // falls back to the interactive prompt.
-                    for entry in self.vaults.cur_mut().quick_connects.values_mut() {
-                        entry.password = None;
-                        entry.totp_secret = None;
-                        entry.proxy_password = None;
-                    }
-                    self.sweep_sync_passphrase();
-                    self.sweep_cloud_sync();
-                    // Land the keyboard in the unlock field so the user
-                    // returning to the machine just types the password:
-                    // in the window that shows this vault's lock screen.
-                    if scope.in_view {
-                        return crate::widgets::focus_input(iced::widget::Id::new(
-                            "vault-unlock-password",
-                        ));
-                    }
-                }
+                self.lock_after_conversion(true);
             }
             VaultMessage::LockVault => {
-                // Same as the soft lock: flush a debouncing host-editor
-                // auto-save while the key still exists, and on the same
-                // interrupted terms.
-                self.editor_flush_interrupted();
-                if let Some(vault) = self.vaults.cur_mut().store.as_mut() {
-                    vault.lock();
-                    // The dialog that armed this is committed; clear the
-                    // latch so it cannot re-open over the unlocked app.
-                    self.vaults.cur_mut().vault_ui.lock_confirm = false;
-                    if self.vaults.cur().vault_ui.has_user_password {
-                        self.vaults.cur_mut().vault_ui.state = VaultState::Locked;
-                        // The in-memory master password dies with the
-                        // lock, like the soft lock already does (it
-                        // feeds biometric enroll and the MCP config
-                        // embed; neither may outlive the vault key).
-                        self.vaults.cur_mut().master_password = None;
-                        // ssh-agent goes dark on lock (listener stays up).
-                        self.agent_on_lock();
-                        // And `oryxis-mcp`'s sudo questions for this vault.
-                        self.mcp_sudo_on_lock();
-                        // And the MCP panel's typed confirm buffer.
-                        self.vaults.cur_mut().mcp.vault_pw_prompt = None;
-                        self.vaults.cur_mut().mcp.vault_pw_error = false;
-                        // The one Show on the MCP panel governs the master
-                        // password too (when the snippet embeds it); a reveal
-                        // left on would spell it out the moment the vault opens.
-                        self.vaults.cur_mut().mcp.token_visible = false;
-                        // Same reset as the soft lock: lead with biometrics.
-                        self.vaults.cur_mut().vault_ui.password_fallback = false;
-                        self.vaults.cur_mut().connections.clear();
-                        self.vaults.cur_mut().quick_connects.clear();
-                        self.vaults.cur_mut().keys.clear();
-                        self.vaults.cur_mut().snippets.clear();
-                        self.vaults.cur_mut().groups.clear();
-                        // The relay deploy's parked SSH session and its
-                        // rendered plan (the plan carries the token):
-                        // the lock severs every live connection, this
-                        // one included, and a plan for a host that is
-                        // no longer loaded has nothing to run against.
-                        // `reset_probe` also ABORTS a probe or run in
-                        // flight, so "severs" is true of a deploy too.
-                        self.vaults.cur_mut().sync.relay_deploy.reset_probe();
-                        // The same sweep the soft lock runs: the sync
-                        // passphrase edit (including the decrypted
-                        // stored value an open edit caches) must not
-                        // outlive the key behind the lock screen.
-                        self.sweep_sync_passphrase();
-                        self.sweep_cloud_sync();
-                        // What this lock severs is THIS vault's: its tabs,
-                        // its SFTP tabs. Another open vault's sessions go on
-                        // (each vault locks on its own).
-                        let in_view = self.sever_vault_sessions();
-                        let scope = self.lock_sweep_scope();
-                        // Its port forwards too: they are live sessions,
-                        // and the auto-start ones come back with the
-                        // unlock (the soft lock keeps them).
-                        let forwards = self.stop_vault_forwards();
-                        // The reopen stack goes with them (issue #186).
-                        // A manual lock is an explicit "I'm done" that
-                        // severs every session; leaving a chord that
-                        // dials one of them back afterwards would be the
-                        // same stale state this sweep exists to clear.
-                        // The SOFT lock deliberately keeps it, along with
-                        // the tabs and sessions it also keeps.
-                        self.vaults.cur_mut().closed_tabs.clear();
-                        // And so does the restore-on-launch snapshot,
-                        // for the same reason and by the same rule
-                        // (issue #206): the strip it names is the one
-                        // this lock just severed, and it is a row a
-                        // LOCKED vault can still be read for. The gate
-                        // below would write the emptied strip out on
-                        // the next message anyway; saying it here is
-                        // what makes it a decision rather than a
-                        // side effect.
-                        if self.vaults.cur().prefs.restore_tabs_on_launch {
-                            self.persist_setting("open_tabs", "[]");
-                            self.persist_setting("open_tabs_active", "");
-                            self.open_tabs_signature = 0;
-                        }
-                        // And what the launch still owed that strip
-                        // (issue #229): dials queued for chips this
-                        // lock is about to tear down, and a landing
-                        // nobody took.
-                        self.vaults.cur_mut().launch_dials.clear();
-                        self.vaults.cur_mut().launch_landing = None;
-                        self.vaults.cur_mut().launch_landing_deferred = None;
-                        // A batch connect still in progress goes the same
-                        // way: the next unlock must not resume dialling a
-                        // list the user picked before locking.
-                        self.vaults.cur_mut().batch_dials.clear();
-                        self.clear_terminal_tab_memory();
-                        if in_view {
-                            self.active_view = View::Dashboard;
-                        }
-                        // Mirror the soft-lock UI sweep: the manual lock
-                        // used to leave overlays, side panels, revealed
-                        // secrets and pending auth prompts armed behind
-                        // the lock screen (stale state a stray key or a
-                        // late async completion could act on, and typed
-                        // or revealed secrets have no business surviving
-                        // an explicit "I'm done").
-                        self.vaults.cur_mut().revealed_secrets.clear();
-                        // History content-search results hold decrypted
-                        // command lines / output excerpts; sweep like the
-                        // soft lock does.
-                        self.history_content_reset();
-                        // The app's own floats, pickers, SFTP dialogs,
-                        // monitor and dial prompts: only this vault's
-                        // ("Lock all" runs this once per vault from one
-                        // window).
-                        self.sweep_app_surface_for_lock(scope);
-                        self.vaults.cur_mut().panels.host_panel = false;
-                        self.vaults.cur_mut().host_panel_error = None;
-                        self.vaults.cur_mut().editor_form = crate::state::ConnectionForm::default();
-                        self.vaults.cur_mut().set_editor_note(None);
-                        self.vaults.cur_mut().custom_fields_ui = Default::default();
-                        self.sidebar_field_secret = None;
-                        self.sidebar_notes.clear();
-                        self.vaults.cur_mut().panels.key_generate_panel = false;
-                        self.vaults.cur_mut().keys_ui.generate_form = crate::state::KeyGenerateForm::default();
-                        self.vaults.cur_mut().panels.key_panel = false;
-                        self.vaults.cur_mut().keys_ui.import_form = crate::state::KeyImportForm::default();
-                        self.vaults.cur_mut().keys_ui.import_content = iced::widget::text_editor::Content::new();
-                        self.vaults.cur_mut().keys_ui.import_public_content = iced::widget::text_editor::Content::new();
-                        self.vaults.cur_mut().keys_ui.import_cert_content = iced::widget::text_editor::Content::new();
-                        self.vaults.cur_mut().cert_viewer = None;
-                        self.vaults.cur_mut().vault_ui.new_password.zeroize();
-                        self.vaults.cur_mut().vault_ui.confirm_password.zeroize();
-                        // Abort an in-flight KDF calibration (snapshot is
-                        // secret material; the apply must not land post-lock).
-                        self.vaults.cur_mut().vault_ui.pending_kdf_pw = None;
-                        // Same auto-focus as the soft lock: the unlock
-                        // field is the only thing to interact with.
-                        if in_view {
-                            return Task::batch([
-                                forwards,
-                                crate::widgets::focus_input(iced::widget::Id::new(
-                                    "vault-unlock-password",
-                                )),
-                            ]);
-                        }
-                        return forwards;
-                    } else {
-                        // No user password: re-open immediately
-                        if let Some(vault) = self.vaults.cur_mut().store.as_mut() {
-                            let _ = vault.open_without_password();
-                        }
-                    }
+                self.lock_after_conversion(false);
+                let ov = self.vaults.cur();
+                if !matches!(ov.vault_ui.state, VaultState::Unlocked | VaultState::Locked) {
+                    return Task::none();
                 }
+                if !ov.vault_ui.has_user_password {
+                    // No password to ask for: the vault would reopen at
+                    // once, so the lock says that instead of pretending.
+                    self.vaults.cur_mut().vault_ui.lock_confirm = false;
+                    return self.show_toast(crate::i18n::t("vault_lock_needs_password").to_string());
+                }
+                // Also on a vault the idle timer locked already: "Lock"
+                // then ends the sessions the soft lock kept.
+                return self.teardown_for_lock(false);
             }
             // The parent routed us here, so anything else is a
             // grouping mistake, not a runtime case.
@@ -365,21 +107,187 @@ impl Oryxis {
         Task::none()
     }
 
-    /// Drop every trace of the sync group passphrase this session holds:
-    /// the edit buffer, the decrypted stored value an open edit caches
-    /// for its match hint, the edit mode itself, and a round's armed
-    /// key. Shared by BOTH locks, because each is a door behind which a
-    /// secret must not sit in RAM. The armed key goes too: a locked
-    /// vault cannot store it anyway (`set_sync_sftp_passphrase` needs
-    /// the master key), so the round that comes back finds nothing to
-    /// commit. The stored value itself rides the encrypted setting.
-    fn sweep_sync_passphrase(&mut self) {
-        self.vaults.cur_mut().sync.passphrase_input.clear();
-        self.vaults.cur_mut().sync.passphrase_matches = None;
-        self.vaults.cur_mut().sync.passphrase_stored = None;
-        self.vaults.cur_mut().sync.passphrase_editing = false;
-        self.vaults.cur_mut().sync.passphrase_field_id = None;
-        self.vaults.cur_mut().sync.passphrase_sealed = None;
+    /// Take the acting vault from open (or softly locked) to locked. The
+    /// order is the point: everything that writes the vault runs first,
+    /// everything that could still ask something of it is stopped or
+    /// answered no, and only then does the key go.
+    ///
+    /// `keep_sessions` is the soft lock: terminals, SFTP tabs, tunnels
+    /// and forwards stay up behind the lock screen, where the message
+    /// gate (`lock_gate`) keeps them out of reach. Shared by both locks,
+    /// the idle timer and [`Self::destroy_vault`].
+    pub(crate) fn teardown_for_lock(&mut self, keep_sessions: bool) -> Task<Message> {
+        let (mut tasks, in_view) = self.close_vault_down(keep_sessions);
+        let ov = self.vaults.cur_mut();
+        if let Some(store) = ov.store.as_mut() {
+            // Closed even where the file is still plain: another program
+            // may be about to encrypt it.
+            store.release();
+        }
+        if ov.vault_ui.has_user_password {
+            crate::vault_slots::mark_vault_locked(ov.id, true);
+        }
+        // Land the keyboard in the unlock field, in the window that shows
+        // this vault's lock screen.
+        if in_view {
+            tasks.push(crate::widgets::focus_input(iced::widget::Id::new("vault-unlock-password")));
+        }
+        Task::batch(tasks)
+    }
+
+    /// [`Self::teardown_for_lock`] up to the key, which a conversion of the
+    /// file still needs. Answers what is left to run and whether the window
+    /// in the fields shows the vault.
+    pub(super) fn close_vault_down(&mut self, keep_sessions: bool) -> (Vec<Task<Message>>, bool) {
+        let vault = self.vaults.current_id();
+        let was_unlocked = self.vaults.cur().unlocked();
+        let mut tasks: Vec<Task<Message>> = Vec::new();
+
+        // 1. What is still owed to the vault, while its key is here.
+        if was_unlocked {
+            // A debouncing host-editor auto-save. Interrupted: a lock
+            // concluded nothing, so a half-typed Parent Group name must
+            // not become a vault group.
+            self.editor_flush_interrupted();
+            // A chat turn being written stops here and is saved as it
+            // stands; a tool it wanted to run is never run.
+            for idx in self.tabs_of_vault(vault) {
+                if let Some(handle) = self.tabs[idx].chat_task.take() {
+                    handle.abort();
+                }
+                self.tabs[idx].chat_loading = false;
+                self.flush_chat_history(idx);
+            }
+        }
+        if keep_sessions {
+            self.flush_session_logs();
+            let in_view = self.vaults.window_id() == vault;
+            self.persist_open_tabs_here(in_view);
+        } else {
+            self.end_vault_recordings();
+            // An explicit lock ends its sessions, so the next launch has
+            // no strip of theirs to bring back (issue #206).
+            if was_unlocked && self.vaults.cur().prefs.restore_tabs_on_launch {
+                self.persist_setting("open_tabs", "[]");
+                self.persist_setting("open_tabs_active", "");
+                self.open_tabs_signature = 0;
+            }
+        }
+
+        // 2. Everything holding a key or a handle of its own.
+        if let Some(tx) = self.vaults.cur_mut().sync.abort_tx.take() {
+            let _ = tx.send(());
+        }
+        self.stop_sync_engine();
+        self.sweep_cloud_sync();
+        // Also aborts a deploy in flight and closes its SSH session.
+        self.vaults.cur_mut().sync.relay_deploy.reset_probe();
+        // The ssh-agent goes dark (keys ungated); the listener stays up
+        // so a `git` sees an empty agent.
+        self.agent_on_lock();
+        // A sudo question from `oryxis-mcp` for this vault is refused:
+        // its answer could not be signed.
+        self.mcp_sudo_on_lock();
+        // The tray, the taskbar, the notices, the clipboard, and the plain
+        // files other programs were handed: sealed with the key while it
+        // is here, and found through lists that are wiped below.
+        crate::lock_outside::on_lock(self);
+
+        // 3. Work in progress and questions waiting for an answer.
+        self.stop_vault_work();
+        let scope = self.lock_sweep_scope();
+        self.sweep_app_surface_for_lock(scope);
+        let mut in_view = scope.in_view;
+        if !keep_sessions {
+            // Reads the rules, so before they are forgotten.
+            tasks.push(self.stop_vault_forwards());
+            in_view = self.sever_vault_sessions();
+            self.clear_terminal_tab_memory();
+            if in_view {
+                self.active_view = View::Dashboard;
+            }
+        }
+
+        // 4. What was read out of it.
+        self.vaults.cur_mut().wipe_for_lock(keep_sessions);
+        (tasks, in_view)
+    }
+
+    /// The indices of the terminal tabs of vault `vault`.
+    fn tabs_of_vault(&self, vault: uuid::Uuid) -> Vec<usize> {
+        let window = self.vaults.window_id();
+        (0..self.tabs.len()).filter(|&i| self.tabs[i].vault_or(window) == vault).collect()
+    }
+
+    /// Write the tail of every recording of the acting vault and stamp it
+    /// ended: its panes are about to go.
+    fn end_vault_recordings(&mut self) {
+        self.flush_session_logs_final();
+        let ended: Vec<uuid::Uuid> = self
+            .tabs_of_vault(self.vaults.current_id())
+            .into_iter()
+            .flat_map(|i| self.tabs[i].terms_mut().filter_map(|t| t.session_log_id.take()).collect::<Vec<_>>())
+            .collect();
+        for log_id in ended {
+            self.end_session_log_now(log_id);
+        }
+    }
+
+    /// Stop what runs on the acting vault's behalf and would go on typing,
+    /// opening or downloading behind the lock screen: snippet runs, a
+    /// startup snippet still due, the downloads of an Open / Edit (each
+    /// ends by starting an application), a trigger's question, dropped
+    /// files waiting for their burst to end. Also forgets the app-level
+    /// caches keyed by its records.
+    fn stop_vault_work(&mut self) {
+        let vault = self.vaults.current_id();
+        let window = self.vaults.window_id();
+        let panes: std::collections::HashSet<uuid::Uuid> = self
+            .tabs_of_vault(vault)
+            .into_iter()
+            .flat_map(|i| self.tabs[i].pane_grid.panes.values().map(|p| p.id).collect::<Vec<_>>())
+            .collect();
+        self.snippet_runs.retain(|r| !panes.contains(&r.pane_id));
+        self.startup_runs_due.retain(|(pane, ..)| !panes.contains(pane));
+        if self.trigger_confirm.as_ref().is_some_and(|c| panes.contains(&c.pane_id))
+            && let Some(card) = self.trigger_confirm.take()
+            && let Some(pane) = self.term_by_id_mut(card.pane_id)
+        {
+            // Not a refusal the user gave: the next match may ask again.
+            pane.triggers.entry(card.rule_id).or_default().asking = false;
+        }
+        if self.link_confirm.as_ref().is_some_and(|c| c.pane_id.is_some_and(|p| panes.contains(&p))) {
+            self.link_confirm = None;
+        }
+        let owners: std::collections::HashSet<uuid::Uuid> = self
+            .tabs_of_vault(vault)
+            .into_iter()
+            .map(|i| self.tabs[i]._id)
+            .chain(self.sftp_tabs.iter().filter(|t| t.vault.unwrap_or(window) == vault).map(|t| t.id))
+            .collect();
+        self.edit_fetches.retain(|f| match f.surface {
+            Some(crate::state::EditFetchSurface::SidebarFiles(pane)) => !panes.contains(&pane),
+            Some(crate::state::EditFetchSurface::Sftp(owner)) => !owners.contains(&owner),
+            None => window != vault,
+        });
+        if window == vault {
+            self.pending_terminal_drops.clear();
+            self.sftp.pending_drops.clear();
+            self.os_drop_hover = false;
+            self.drag_out_arm = None;
+            // A desktop is given the clipboard again after the unlock: it
+            // may have changed by then.
+            self.rdp_clip_synced = None;
+        }
+        let groups: std::collections::HashSet<uuid::Uuid> =
+            self.vaults.cur().groups.iter().map(|g| g.id).collect();
+        self.cloud_dynamic_group_state.retain(|id, _| !groups.contains(id));
+        self.sidebar_field_secret = None;
+        self.sidebar_notes.clear();
+        self.close_highlight_rule_editor();
+        self.history_content_reset();
+        // The login staged for mstsc is only read while it connects.
+        crate::remote_desktop::sweep_stale_credentials();
     }
 
     /// End every session of the vault the code acts on: its terminal tabs
@@ -578,6 +486,21 @@ impl Oryxis {
             self.close_modal(crate::state::Modal::SnippetVars);
             self.pending_paste_install = None;
             self.pending_paste_snippet = None;
+            // A dialog of the unlocked app must not outlive the lock: its
+            // action is one click from a vault whose owner walked away,
+            // and its text names what is in it. The rest hold typed
+            // names, terminal text or another vault's password.
+            self.error_dialog = None;
+            self.vault_dialog = None;
+            self.host_transfer = None;
+            self.save_output = None;
+            self.tab_rename = None;
+            self.clear_history_confirm = false;
+            self.local_shell_picker_open = false;
+            self.local_terminal_add_open = false;
+            self.plugin_install_modal = None;
+            self.icon_color_popover = None;
+            self.toast = None;
             self.modal_nav_reset();
         }
         if scope.in_view {
@@ -591,8 +514,8 @@ impl Oryxis {
             self.sftp.picker_open = false;
             self.sftp.new_entry = None;
             self.sftp.new_link = None;
+            self.sftp.rename = None;
             self.sftp.delete_confirm.clear();
-            self.sftp.overwrite_prompt = None;
             self.sftp.properties = None;
             self.sftp.edit_watches.clear();
             self.sftp_edit_reopen = None;
@@ -642,6 +565,14 @@ impl Oryxis {
             if self.pending_rdp_certificate.is_some() {
                 let _ = self.answer_rdp_certificate(false, false);
             }
+            // A command proxy waiting for its go-ahead runs a program on
+            // this PC: never behind the lock screen.
+            if self.pending_proxy_command.take().is_some()
+                && let Some(tx) = self.active_proxy_command_tx.take()
+            {
+                let _ = tx.try_send(false);
+            }
+            self.pending_legacy_algo = None;
             // A power request still asked goes with the lock, unsent.
             self.pending_desktop_power = None;
             self.pending_kbi_quick = None;

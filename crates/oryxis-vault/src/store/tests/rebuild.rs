@@ -9,8 +9,7 @@ use std::io::{Seek, SeekFrom, Write};
 /// the open has to run the backfill that walks the chunks, as it did
 /// for the reporter; the schema change needs the triggers gone first.
 fn vault_in_0_19_shape(path: &std::path::Path) {
-    let mut v = VaultStore::open(path).unwrap();
-    v.set_master_password("pw").unwrap();
+    let v = old_password_vault(path, "pw");
     for i in 0..3 {
         let conn = Connection::new(format!("host {i}"), format!("h{i}.example.com"));
         v.save_connection(&conn, Some("secret")).unwrap();
@@ -87,11 +86,11 @@ fn a_second_rebuild_of_the_same_file_is_refused() {
     lock_path.push(".rebuild-lock");
     let held = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock_path).unwrap();
     held.lock().unwrap();
-    let err = rebuild_vault(&path).unwrap_err();
+    let err = rebuild_vault(&path, None).unwrap_err();
     assert!(err.to_string().contains("rebuilding"), "{err}");
     assert!(path.exists());
     drop(held);
-    rebuild_vault(&path).expect("free again once the other one ended");
+    rebuild_vault(&path, None).expect("free again once the other one ended");
 }
 
 /// A chunk whose key is readable and whose content is not: its row sits
@@ -104,8 +103,7 @@ fn a_row_whose_overflow_page_is_damaged_is_walked_past() {
     let path = tmp.path().to_path_buf();
     std::mem::forget(tmp);
     {
-        let mut v = VaultStore::open(&path).unwrap();
-        v.set_master_password("pw").unwrap();
+        let v = old_password_vault(&path, "pw");
         let log = Uuid::new_v4();
         v.create_session_log(&log, &Uuid::new_v4(), "big").unwrap();
         for k in 0..12u32 {
@@ -130,7 +128,7 @@ fn a_row_whose_overflow_page_is_damaged_is_walked_past() {
     // part of its content.
     junk_pages(&path, page_size, &[overflow[overflow.len() / 2]]);
 
-    let report = rebuild_vault(&path).expect("the walk ends");
+    let report = rebuild_vault(&path, None).expect("the walk ends");
     let chunks = report.tables.iter().find(|t| t.name == "session_log_chunks").unwrap();
     assert_eq!(chunks.copied, 11, "{chunks:?}");
     assert!(chunks.unreadable_stretches >= 1, "{chunks:?}");
@@ -160,7 +158,7 @@ fn a_damaged_recordings_table_refuses_the_open_and_is_rebuilt_around_the_damage(
     assert!(err.to_string().contains("backfill"), "{err}");
     assert!(err.to_string().contains("malformed"), "{err}");
 
-    let report = rebuild_vault(&path).unwrap();
+    let report = rebuild_vault(&path, None).unwrap();
     assert!(report.damaged_path.exists(), "{}", report.damaged_path.display());
     assert!(report.damaged_path.to_string_lossy().contains(".damaged-"));
     let chunks = report.tables.iter().find(|t| t.name == "session_log_chunks").unwrap();
@@ -198,7 +196,7 @@ fn an_intact_vault_rebuilds_whole() {
     let path = tmp.path().to_path_buf();
     std::mem::forget(tmp);
     vault_in_0_19_shape(&path);
-    let report = rebuild_vault(&path).unwrap();
+    let report = rebuild_vault(&path, None).unwrap();
     assert!(report.damaged_tables().is_empty(), "{report:?}");
     let chunks = report.tables.iter().find(|t| t.name == "session_log_chunks").unwrap();
     assert_eq!(chunks.copied, 480);
@@ -229,7 +227,7 @@ fn damage_at_the_very_start_of_a_table_keeps_everything_after_it() {
     junk_pages(&path, page_size, &first.iter().map(|(p, _)| *p).collect::<Vec<_>>());
     let lost: u64 = first.iter().map(|(_, n)| n).sum();
 
-    let report = rebuild_vault(&path).unwrap();
+    let report = rebuild_vault(&path, None).unwrap();
     let chunks = report.tables.iter().find(|t| t.name == "session_log_chunks").unwrap();
     assert_eq!(chunks.copied, 480 - lost, "{chunks:?}");
     assert_eq!(chunks.unreadable_stretches, 1, "{chunks:?}");
@@ -242,8 +240,7 @@ fn hosts_in_a_folder_the_damage_took_are_kept_at_the_top_level() {
     let path = tmp.path().to_path_buf();
     std::mem::forget(tmp);
     {
-        let mut v = VaultStore::open(&path).unwrap();
-        v.set_master_password("pw").unwrap();
+        let v = old_password_vault(&path, "pw");
         let folder = Group::new("prod");
         v.save_group(&folder).unwrap();
         for i in 0..3 {
@@ -256,7 +253,7 @@ fn hosts_in_a_folder_the_damage_took_are_kept_at_the_top_level() {
     let (page_size, pages) = leaves(&path, "groups");
     junk_pages(&path, page_size, &pages.iter().map(|(p, _)| *p).collect::<Vec<_>>());
 
-    let report = rebuild_vault(&path).unwrap();
+    let report = rebuild_vault(&path, None).unwrap();
     let groups = report.tables.iter().find(|t| t.name == "groups").unwrap();
     assert_eq!(groups.copied, 0, "{groups:?}");
     let conns = report.tables.iter().find(|t| t.name == "connections").unwrap();
@@ -304,8 +301,7 @@ fn a_newer_builds_table_and_column_survive_the_rebuild() {
     let path = tmp.path().to_path_buf();
     std::mem::forget(tmp);
     {
-        let mut v = VaultStore::open(&path).unwrap();
-        v.set_master_password("pw").unwrap();
+        let v = old_password_vault(&path, "pw");
         v.save_connection(&Connection::new("h", "h.example.com"), None).unwrap();
         v.db.execute_batch(
             "CREATE TABLE future_things (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
@@ -316,7 +312,7 @@ fn a_newer_builds_table_and_column_survive_the_rebuild() {
         )
         .unwrap();
     }
-    let report = rebuild_vault(&path).unwrap();
+    let report = rebuild_vault(&path, None).unwrap();
     let newer = report.by_kind().into_iter().find(|k| k.kind == DataKind::Newer).unwrap();
     assert_eq!(newer.kept, 3, "{newer:?}");
     assert!(!newer.lost_anything(), "{newer:?}");
@@ -341,7 +337,7 @@ fn the_report_speaks_in_kinds() {
     std::mem::forget(tmp);
     vault_in_0_19_shape(&path);
     damage_chunk_pages(&path);
-    let report = rebuild_vault(&path).unwrap();
+    let report = rebuild_vault(&path, None).unwrap();
     let kinds = report.by_kind();
     let lost: Vec<_> = kinds.iter().filter(|k| k.lost_anything()).collect();
     assert_eq!(lost.len(), 1, "{lost:?}");

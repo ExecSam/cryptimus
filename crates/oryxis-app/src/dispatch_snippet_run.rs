@@ -389,7 +389,7 @@ impl Oryxis {
             None => dirs::document_dir()
                 .or_else(dirs::home_dir)
                 .unwrap_or_else(|| std::path::PathBuf::from("."))
-                .join("Oryxis"),
+                .join("Cryptimus"),
         }
     }
 

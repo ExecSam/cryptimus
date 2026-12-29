@@ -25,9 +25,9 @@ pub(crate) use crate::widgets::{
 
 /// A card of the grid: its 32 px icon, the 8 px above and below it, and
 /// the button's own 5. The two lines of text beside the icon are shorter.
-const CARD_H: f32 = 58.0;
+const CARD_H: f32 = 60.0;
 /// The "Groups" / "Hosts" section labels, padding included.
-const SECTION_HEADER_H: f32 = 30.0;
+const SECTION_HEADER_H: f32 = crate::widgets::SECTION_TITLE_H;
 
 /// Count the leaf panes in a saved session-group layout (for the card
 /// subtitle).
@@ -685,9 +685,7 @@ impl Oryxis {
 
     pub(super) fn dashboard_main_content(&self) -> Element<'_, Message> {
         if self.dashboard_is_empty() {
-            // Nothing navigable; keep the keyboard order in sync. The
-            // empty state builds no toolbar, so it resets that
-            // recording itself.
+            // No cards; keep the keyboard order in sync.
             self.keynav_clear_content();
             return self.dashboard_empty_state();
         }
@@ -753,12 +751,12 @@ impl Oryxis {
             - nav_width
             - panel_width
             - self.side_strip_reserve()
-            - 48.0)
+            - 2.0 * crate::widgets::PAGE_GUTTER)
             .max(0.0);
         // List and tree modes force a single column; otherwise the
         // grid reflows responsively to the available width.
         let cols = if self.vaults.cur().prefs.host_view_mode == crate::state::HostViewMode::Grid {
-            card_grid_columns(available, CARD_WIDTH, 12.0)
+            card_grid_columns(available, CARD_WIDTH, 10.0)
         } else {
             1
         };
@@ -776,17 +774,7 @@ impl Oryxis {
         // bottom) so the section labels sit at the same offset
         // relative to the search bar as they do in the Keychain.
         let section_header = |label_key: &'static str| -> Element<'_, Message> {
-            container(
-                container(
-                    text(t(label_key))
-                        .size(14)
-                        .color(OryxisColors::t().text_muted),
-                )
-                .width(Length::Fill)
-                .align_x(crate::widgets::dir_align_x()),
-            )
-            .padding(Padding { top: 4.0, right: 0.0, bottom: 8.0, left: 0.0 })
-            .boxed()
+            crate::widgets::section_title(t(label_key))
         };
 
         // Saved session groups that live in the current folder. The
@@ -822,7 +810,7 @@ impl Oryxis {
         // 12px gutters. Tree mode is dense on purpose - a hairline gap
         // keeps its indent guide lines reading as near-continuous.
         let gap = match self.vaults.cur().prefs.host_view_mode {
-            crate::state::HostViewMode::Grid => 12.0,
+            crate::state::HostViewMode::Grid => 10.0,
             crate::state::HostViewMode::List => 8.0,
             crate::state::HostViewMode::Tree => 2.0,
         };
@@ -962,6 +950,9 @@ impl Oryxis {
             // Legacy: groups, then session groups, then hosts, in one grid.
             group_cards.extend(session_group_cards);
             let groups = group_cards.len();
+            if groups + host_order.len() > 0 {
+                content_rows.push(section_header("hosts_section"));
+            }
             let mut group_cards: Vec<_> = group_cards.into_iter().map(Some).collect();
             let card = |i: usize| match group_cards.get_mut(i) {
                 Some(card) => match card.take() {
@@ -975,7 +966,7 @@ impl Oryxis {
                 cols,
                 CARD_H,
                 gap,
-                window(0.0),
+                window(SECTION_HEADER_H),
                 card,
             ));
         }
@@ -993,10 +984,12 @@ impl Oryxis {
         let grid = scrollable(
             column(content_rows)
                 .width(Length::Fill)
-                .padding(Padding { top: 0.0, right: 24.0, bottom: 24.0, left: 24.0 })
+                .padding(Padding { top: 0.0, right: crate::widgets::PAGE_GUTTER, bottom: 24.0, left: crate::widgets::PAGE_GUTTER })
                 .align_x(crate::widgets::dir_align_x()),
         )
         .id(iced::widget::Id::new("dashboard-grid-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .on_scroll(|scroll: scrollable::Scroll| {
             Message::Navigation(NavigationMessage::DashScrolled(
                 scroll.viewport.absolute_offset().y,
@@ -1210,7 +1203,7 @@ impl Oryxis {
             button::Style {
                 background: Some(Background::Color(bg)),
                 border: Border {
-                    radius: Radius::from(10.0),
+                    radius: Radius::from(12.0),
                     color: bc,
                     width: 1.0,
                 },

@@ -16,7 +16,7 @@ mode: Zen
 # resolve), so the attempt ends on a fast DNS failure instead of sitting
 # out the 15 s connect timeout. What this asserts is that the attempt
 # HAPPENS at all.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"

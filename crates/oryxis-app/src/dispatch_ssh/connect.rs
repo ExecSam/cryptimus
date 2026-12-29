@@ -361,6 +361,7 @@ impl Oryxis {
                     banner: None,
                     proxy_output: Vec::new(),
                     dial_task: None,
+            show_logs: false,
                 });
                 self.active_tab = Some(tab_idx);
                 self.remember_terminal_tab_focus(tab_idx);
@@ -1422,7 +1423,7 @@ impl Oryxis {
             .with_env_vars(env_vars)
             .with_encoding(conn.encoding.clone())
             .with_terminal_type(conn.terminal_type.clone());
-        tracing::info!(host = %conn.hostname, "reusing the live connection for a new session");
+        tracing::info!(host = %oryxis_core::redact::tag(&conn.hostname), "reusing the live connection for a new session");
         // Same stream shape the dial uses, minus the dial: Connected,
         // then the bytes, then Disconnected. Reusing the shape is what
         // keeps the pane wiring (logging, cwd tracking, the terminal

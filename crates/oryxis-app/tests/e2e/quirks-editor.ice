@@ -12,7 +12,7 @@ mode: Zen
 # (username / port / IP literal) makes the empty state quick-connect and
 # relabel the button to Connect (#97, 170654f0), so the editor never
 # opens.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"

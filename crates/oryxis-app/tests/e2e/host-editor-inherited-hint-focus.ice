@@ -11,24 +11,27 @@ click "Skip"
 click "Continue without password"
 settle 250
 # A folder whose hosts inherit a username.
+# "New group" lives in the New host chevron menu.
+click (317.00, 130.00)
+settle 250
 click "New group"
 settle 250
-click (940.00, 145.00)
+click #group-edit-name
 type "Prod"
 click "Defaults for hosts in this group"
 settle 250
-click (940.00, 465.00)
+click #group-default-username
 type "deploy"
 settle 250
 click "Save"
 settle 250
 click "Prod"
 settle 250
-click "HOST"
+click "New host"
 settle 250
 expect "Inherits deploy from Prod"
 # Username: the first keystroke takes the hint away.
-click (1040.00, 673.00)
+click #editor-username
 type "a"
 settle 250
 absent "Inherits deploy from Prod"

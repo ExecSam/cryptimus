@@ -413,7 +413,7 @@ impl Oryxis {
                             // gives per entry.
                             if !is_safe_remote_entry_name(&basename) {
                                 tracing::warn!(
-                                    "sftp download: skipping unsafe entry name {basename:?} in {remote_path}"
+                                    "sftp download: skipping unsafe entry name"
                                 );
                                 skipped.push(basename);
                                 continue;

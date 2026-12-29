@@ -7,7 +7,7 @@ mode: Zen
 # it back as `echo:<text>`, which the desktop offers and the app writes
 # to this machine's clipboard.
 # Run by the `rdp` CI job, not the E2E shards: it needs the server built.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"

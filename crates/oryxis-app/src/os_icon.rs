@@ -711,13 +711,9 @@ pub(crate) fn resolve_icon(os: Option<&str>, fallback_color: Color) -> (BrandIco
             brand_color(canonical).unwrap_or(fallback_color),
         );
     }
-    // Tux fallback, painted at the caller's fallback colour so
-    // disconnected hosts read in accent-colour and connected ones in
-    // the success-green chip.
-    (
-        BrandIcon::Svg(brand_handle("linux").expect("linux Tux SVG bundled")),
-        fallback_color,
-    )
+    // No detected system: the plain server glyph on the caller's
+    // fallback colour.
+    (BrandIcon::Svg(crate::ui_icons::Ico::Hosts.handle()), fallback_color)
 }
 
 /// The brand colour of a picked icon that is a brand mark (`ubuntu`,

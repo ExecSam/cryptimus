@@ -122,6 +122,7 @@ impl Oryxis {
             _ if !available => ("vault_status_missing", c.error),
             Some(VaultState::Unlocked) => ("vault_status_unlocked", c.success),
             Some(VaultState::Locked) => ("vault_status_locked", c.text_secondary),
+            Some(VaultState::Converting) => ("vault_status_converting", c.text_secondary),
             Some(VaultState::NeedSetup) => ("vault_status_not_set_up", c.text_secondary),
             // Any other state is the open vault's own transient screen.
             Some(_) => ("vault_status_locked", c.text_secondary),

@@ -73,7 +73,8 @@ impl Oryxis {
                     && modifiers.shift()
                 {
                     tracing::debug!(
-                        ?key,
+                        // With Alt it is AltGr+Shift, a typed character.
+                        key = if modifiers.alt() { key_class(key) } else { format!("{key:?}") },
                         view = ?self.cur_view(),
                         tab = ?self.cur_active_tab(),
                         pick_open = self.keynav.pick_open,
@@ -288,10 +289,13 @@ impl Oryxis {
                 // Shift+Tab walk the password fields like a browser form,
                 // instead of leaking a literal \t. Same focus-chain
                 // mechanism as the host editor above. Covers both the
-                // set-password and change-password forms.
+                // set-password and change-password forms, and the field
+                // of the removal.
                 if self.cur_view() == crate::state::View::Settings
                     && self.settings_section == crate::state::SettingsSection::Security
-                    && (self.vaults.cur().vault_ui.show_password_form || self.vaults.cur().vault_ui.change_password_open)
+                    && (self.vaults.cur().vault_ui.show_password_form
+                        || self.vaults.cur().vault_ui.change_password_open
+                        || self.vaults.cur().vault_ui.confirm_remove_password)
                     && let keyboard::Event::KeyPressed { key, modifiers, .. } = &event
                     && matches!(key, keyboard::Key::Named(keyboard::key::Named::Tab))
                 {
@@ -513,23 +517,24 @@ impl Oryxis {
                             self.vaults.cur().prefs.terminal_option_word_arrows,
                         );
                         // Key-event tracing (debug log, opt-in): what winit
-                        // delivered vs what the encoder wrote is exactly the
+                        // delivered vs how much the encoder wrote is the
                         // evidence a layout report (bepo AltGr+Space, German
-                        // AltGr, Option composition) needs. Restricted to
-                        // chord/named presses so plain typing, passwords
-                        // included, never lands in the log file.
+                        // AltGr, Option composition) starts from. Restricted
+                        // to chord/named presses, and the characters
+                        // themselves stay out: `@` or `#` is an AltGr chord
+                        // on half the keyboards, and a password has one.
                         if crate::logging::is_enabled()
                             && (modifiers.control()
                                 || modifiers.alt()
                                 || matches!(key, keyboard::Key::Named(_)))
                         {
                             tracing::debug!(
-                                ?key,
-                                ?modified_key,
+                                key = key_class(&key),
+                                modified_key = key_class(&modified_key),
                                 ?modifiers,
                                 ?location,
-                                text = ?text_opt,
-                                out = ?bytes,
+                                text = text_opt.as_ref().map_or(0, |t| t.chars().count()),
+                                out = bytes.as_ref().map_or(0, |b| b.len()),
                                 alt_sides = ?self.alt_sides,
                                 "key-encode"
                             );
@@ -544,5 +549,26 @@ impl Oryxis {
             m => return Err(m),
         }
         Ok(Task::none())
+    }
+}
+
+/// A key as the debug log may show it: by name when it has one (Enter, F5),
+/// never the character it types.
+fn key_class(key: &keyboard::Key) -> String {
+    match key {
+        keyboard::Key::Named(named) => format!("{named:?}"),
+        keyboard::Key::Character(_) => "character".to_string(),
+        keyboard::Key::Unidentified => "unidentified".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_log_never_names_a_typed_character() {
+        assert_eq!(key_class(&keyboard::Key::Character("@".into())), "character");
+        assert_eq!(key_class(&keyboard::Key::Named(keyboard::key::Named::Enter)), "Enter");
     }
 }

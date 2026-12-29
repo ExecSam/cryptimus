@@ -12,16 +12,11 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle 250
-# New-tab button and the host picker's close: neither carries text, so
-# both are coordinates (same as sftp-delete-key.ice).
-click (161.00, 20.00)
-settle 250
+# The fixed "SFTP" tab, then the local pane's Actions menu and its New
+# file entry.
 click "SFTP"
 settle 250
-click (785.00, 166.00)
-settle 250
-# The local pane's kebab menu, then its New file entry.
-click (573.00, 72.00)
+click "Actions"
 settle 250
 click "New file"
 settle 250
@@ -31,7 +26,7 @@ type "twice.txt"
 click "Create"
 settle 250
 expect "twice.txt"
-click (573.00, 72.00)
+click "Actions"
 settle 250
 click "New file"
 settle 250

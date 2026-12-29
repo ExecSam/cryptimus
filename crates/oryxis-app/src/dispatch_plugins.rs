@@ -30,7 +30,7 @@ const KNOWN_PLUGINS: &[(&str, &str)] = &[
     ("azure", "Microsoft Azure"),
     ("aliyun", "Alibaba Cloud"),
     ("tencent", "Tencent Cloud"),
-    ("mcp", "Oryxis MCP Server"),
+    ("mcp", "Cryptimus MCP Server"),
     // Distribution-only like MCP, but spawned by the app itself: the
     // History screen's "Export GIF" renders a recording through it
     // (see `crate::gif_export`). No JSON-RPC protocol, just a CLI.
@@ -187,6 +187,11 @@ impl Oryxis {
     /// auto-update of an already-installed MCP.
     pub(crate) fn spawn_plugin_unlock_tasks(&mut self) -> Vec<Task<Message>> {
         let mut tasks = Vec::new();
+        // The server this app was shipped with needs no download.
+        if self.vaults.cur().mcp.server_enabled {
+            crate::mcp_install::lay_bundled_launcher();
+        }
+
         // Offline mode: both fetches would answer `PluginError::Offline`
         // at once, the migration flipping its card to an error the
         // Plugins panel's own banner already explains. Nothing to spawn;

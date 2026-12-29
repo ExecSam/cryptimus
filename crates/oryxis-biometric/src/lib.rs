@@ -3,48 +3,34 @@
 //! # What this is (and is not)
 //!
 //! This is **local app unlock**, not SSH authentication and not a second
-//! encryption factor. The vault is, and stays, encrypted with the
-//! Argon2id key derived from the master password. Biometric unlock does
-//! one thing: it stores the master password in an OS-protected secret
-//! store and releases it only after a platform user-presence check, then
-//! feeds it into the ordinary [`VaultStore::unlock`](../oryxis_vault)
-//! path. A biometric-unlocked session is byte-for-byte equivalent to one
-//! the user typed the password into, which is deliberate: it keeps
-//! password-bearing sync working (the sync task re-opens the vault and
-//! needs the plaintext password), where releasing only the derived key
-//! would silently break it.
+//! encryption factor. The vault is, and stays, encrypted under the master
+//! password. Biometric unlock keeps that password in an OS-protected form
+//! and hands it back after a platform user-presence check, to be fed into
+//! the ordinary [`VaultStore::unlock`](../oryxis_vault) path. A
+//! biometric-unlocked session is equivalent to one the user typed the
+//! password into.
 //!
 //! # Security model
 //!
-//! The secret at rest is guarded by the platform, per user account:
+//! How strongly the secret is held differs per platform, and the app says
+//! so next to the switch:
 //!
-//! - **Windows** ([`WindowsHello`]): the master password lives in
-//!   Credential Manager (per-user, DPAPI-backed) and every read is gated
-//!   behind `UserConsentVerifier` (Windows Hello: face / fingerprint /
-//!   PIN).
+//! - **Windows** ([`WindowsHello`]): a per-vault Windows Hello key signs a
+//!   stored challenge, the signature is the key the password is encrypted
+//!   under, and only the challenge and the ciphertext are stored. Signing is
+//!   what raises the Hello prompt, so nothing (this app included) reads the
+//!   password without a gesture. The format is in `wrap.rs`.
 //! - **macOS** ([`TouchId`]): the master password lives in the login
-//!   Keychain (per user, guarded by the Keychain's own code-identity
-//!   ACL) and every read is gated behind a LocalAuthentication presence
-//!   check: Touch ID, a paired Apple Watch, or the login password.
+//!   Keychain, whose ACL makes macOS ask before another program reads it.
+//!   The Touch ID prompt is raised by the app ahead of the read; the item
+//!   is not bound to it (`macos.rs` says why it cannot be in an ad-hoc
+//!   signed build).
 //! - **Linux** ([`SecretServiceStore`]): the freedesktop Secret Service
-//!   (login keyring). Linux has no standard fingerprint API, so this is
-//!   "OS keystore gated by the unlocked login session", not real
-//!   biometry. The UI says so rather than implying a fingerprint.
+//!   (login keyring). No check of any kind while the login session is
+//!   unlocked: every program in it can read the secret.
 //!
-//! On Windows and macOS the prompt is raised by the app around the read;
-//! the stored item is not itself bound to it. Binding the two is a
-//! platform facility a freely distributable build cannot claim (on macOS
-//! it means a data-protection Keychain item, whose entitlement is
-//! restricted and therefore wants a paid developer identity), and what
-//! it would add cover against is code already running as this user, on a
-//! Mac already unlocked. Which is the same code that can read the master
-//! password out of the running app's memory.
-//!
-//! Because the running app already holds the master password in memory
-//! while unlocked (the sync path reads it), enrolling does not widen the
-//! in-memory exposure; it only adds an at-rest copy under OS protection.
-//! Trust therefore reduces to trusting the OS keystore for the logged-in
-//! user, the same assumption every OS password manager makes.
+//! None of this covers a session that is already open: while the vault is
+//! unlocked its password is in the app's memory.
 //!
 //! # Orchestration
 //!
@@ -58,6 +44,9 @@
 //! keystore present.
 
 mod provider;
+// Only Windows has a keystore that signs and does not store.
+#[cfg(any(windows, test))]
+mod wrap;
 
 #[cfg(test)]
 mod mock;
@@ -72,6 +61,7 @@ mod macos;
 mod windows;
 
 pub use provider::{BioError, BiometricProvider, UnavailableProvider};
+use zeroize::Zeroizing;
 
 /// Return the platform's default biometric provider. On an unsupported
 /// target this is [`UnavailableProvider`], whose `is_available()` is
@@ -134,10 +124,29 @@ impl BiometricVault {
         self.provider.is_available()
     }
 
+    /// Whether [`Self::enroll`] and [`Self::refresh`] raise an OS prompt
+    /// (Windows Hello). Then they block until it is answered, and belong
+    /// off the UI thread and behind something the user just asked for.
+    pub fn enroll_prompts(&self) -> bool {
+        self.provider.enroll_prompts()
+    }
+
+    /// Whether there is something to unlock with, looked up without a
+    /// prompt. `false` after an upgrade from a format that is no longer
+    /// read, which is when the app asks the user to enroll again.
+    pub fn is_enrolled(&self) -> bool {
+        self.provider.is_enrolled(&self.account)
+    }
+
+    /// Delete what an earlier, weaker format left for this account. Cheap,
+    /// silent and safe to call at every start.
+    pub fn purge_legacy(&self) -> Result<(), BioError> {
+        self.provider.purge_legacy(&self.account)
+    }
+
     /// Store `master_password` under OS protection so future launches can
-    /// release it after a presence check. Called right after a successful
-    /// password unlock, when the plaintext is already in hand. Overwrites
-    /// any previous enrollment for this account.
+    /// release it after a presence check. Overwrites any previous
+    /// enrollment for this account. See [`Self::enroll_prompts`].
     pub fn enroll(&self, master_password: &str) -> Result<(), BioError> {
         if !self.is_available() {
             return Err(BioError::Unavailable);
@@ -148,27 +157,31 @@ impl BiometricVault {
     /// Raise the platform presence prompt and, on success, return the
     /// enrolled master password for feeding into `VaultStore::unlock`.
     /// `prompt` is the localized reason line shown in the OS dialog.
-    /// Returns [`BioError::NotEnrolled`] when nothing is stored and
-    /// [`BioError::Denied`] when the user cancels or fails verification.
-    pub fn unlock_secret(&self, prompt: &str) -> Result<String, BioError> {
+    /// Returns [`BioError::NotEnrolled`] when nothing is stored,
+    /// [`BioError::Denied`] when the user cancels or fails verification, and
+    /// [`BioError::Invalidated`] when what is stored cannot open any more;
+    /// the last one also forgets it, since no retry can succeed.
+    pub fn unlock_secret(&self, prompt: &str) -> Result<Zeroizing<String>, BioError> {
         if !self.is_available() {
             return Err(BioError::Unavailable);
         }
-        self.provider.retrieve(&self.account, prompt)
+        let result = self.provider.retrieve(&self.account, prompt);
+        if matches!(result, Err(BioError::Invalidated)) {
+            let _ = self.provider.clear(&self.account);
+        }
+        result
     }
 
-    /// Re-enroll after the master password changed (rotation / change
-    /// password). Clearing first keeps stores that don't overwrite in
-    /// place from stranding the old secret. Must be called in the same
-    /// flow that rotates the password, or biometric unlock silently
-    /// breaks with a stale secret.
+    /// Store the new secret after the master password changed. Must be
+    /// called in the same flow that rotates the password, or biometric
+    /// unlock breaks with a stale secret. When it fails (the user cancels
+    /// the prompt it may raise), the old password is still stored: the
+    /// caller then calls [`Self::disable`].
     pub fn refresh(&self, new_master_password: &str) -> Result<(), BioError> {
         if !self.is_available() {
             return Err(BioError::Unavailable);
         }
-        // Best-effort clear: a missing prior entry is not an error here.
-        let _ = self.provider.clear(&self.account);
-        self.provider.enroll(&self.account, new_master_password)
+        self.provider.refresh(&self.account, new_master_password)
     }
 
     /// Forget the stored secret (opt-out, vault reset). Idempotent: a

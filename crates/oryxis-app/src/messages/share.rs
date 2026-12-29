@@ -8,6 +8,10 @@ pub enum ShareMessage {
     ExportToggleKeys,
     /// Toggle one category checkbox in the export dialog.
     ExportToggleCategory(oryxis_vault::ExportCategory),
+    /// Tick / untick one record in the export dialog.
+    ExportToggleItem(oryxis_vault::ExportCategory, uuid::Uuid),
+    /// Unfold / fold a category into its records.
+    ExportExpandCategory(oryxis_vault::ExportCategory),
     ExportConfirm,
     ExportCompleted(Result<String, String>),
     /// Export the host list as a secrets-free CSV, the round-trip mate
@@ -78,8 +82,15 @@ pub enum ShareMessage {
     /// Toggle one category checkbox in the import dialog (only the
     /// categories the file actually contains are interactive).
     ImportToggleCategory(oryxis_vault::ExportCategory),
+    /// Tick / untick one record in the import dialog.
+    ImportToggleItem(oryxis_vault::ExportCategory, uuid::Uuid),
+    ImportExpandCategory(oryxis_vault::ExportCategory),
     ImportConfirm,
     ImportCompleted(Result<String, String>),
+    /// A file was picked for a plaintext export (`Oryxis::save_export`):
+    /// write it. A message of its own, so a vault that locked behind the
+    /// dialog writes nothing.
+    WriteExport { path: std::path::PathBuf, body: super::Redacted, done: fn(Result<String, String>) -> super::Message },
     /// Destination chosen in the async Share save dialog; the handler
     /// encrypts the filtered export and writes it there.
     SharePathChosen(std::path::PathBuf),

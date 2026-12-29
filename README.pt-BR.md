@@ -149,7 +149,7 @@ Rust nativo com interface [iced](https://iced.rs) renderizada por GPU, num biná
 
 **[Cofre e privacidade](docs/FEATURES.md#vault--security)**
 
-- Um cofre criptografado (Argon2id + ChaCha20-Poly1305 campo a campo), desbloqueio biométrico e bloqueio automático.
+- Um cofre criptografado (Argon2id + ChaCha20-Poly1305, o arquivo inteiro), desbloqueio biométrico e bloqueio automático.
 - Vários cofres abertos ao mesmo tempo, para manter Trabalho e Pessoal separados.
 - Códigos TOTP para hosts com 2FA e senhas do cofre oferecidas nos prompts de `sudo`.
 - Modo Privacidade, uma proteção de colagem e um modo offline que corta toda requisição feita por conta própria do app.
@@ -188,7 +188,12 @@ uma [Discussão](https://github.com/wilsonglasser/oryxis/discussions).
 
 ## Segurança
 
-Tudo que é sensível é criptografado campo a campo em repouso
+**Um cofre são dois arquivos**: `vault.db` e o arquivo de chave
+`vault.db.key` ao lado dele (os demais cofres são `vaults/<id>.db` e
+`vaults/<id>.db.key`). Um não abre sem o outro: faça backup da pasta
+`.oryxis` inteira.
+
+Com uma senha mestra, o arquivo do cofre é criptografado por inteiro
 (Argon2id + ChaCha20-Poly1305), as chaves de host são fixadas via
 TOFU, os dados de sincronização têm criptografia de ponta a ponta, os
 plugins são verificados por assinatura Ed25519 antes de executar, e

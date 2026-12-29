@@ -9,7 +9,7 @@ mode: Zen
 #
 # The host points at a port nothing answers on: the tab and its connect
 # card are what prove the chord fired.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -17,9 +17,10 @@ click "Continue"
 settle 400
 find "Label"
 type "127.0.0.1"
-click (1028, 219)
+click #editor-label
 type "chordhost"
-click (1145, 582)
+# The port field, by its value.
+click "22"
 type ctrl+a
 type "1"
 settle 200

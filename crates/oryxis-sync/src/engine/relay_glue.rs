@@ -130,7 +130,7 @@ pub(super) async fn run_relay_inbound_session(
             };
             let SyncMessage::RelayAuth { client_signature } = auth_msg else {
                 tracing::warn!(
-                    "relay session: expected RelayAuth from {sender_id}, got {auth_msg:?}"
+                    "relay session: expected RelayAuth from {sender_id}, got another message"
                 );
                 return;
             };

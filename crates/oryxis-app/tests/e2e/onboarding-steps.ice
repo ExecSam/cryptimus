@@ -9,7 +9,7 @@ mode: Zen
 # up. Accepting it records the intent and the hub opens right after
 # the vault is created, which is the whole point of the step and what
 # the tail of this test pins.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Next"
 click "Next"
 click "Next"

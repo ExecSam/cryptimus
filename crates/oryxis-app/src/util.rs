@@ -45,7 +45,8 @@ pub(crate) fn sanitize_file_stem(label: &str) -> String {
 }
 
 /// Display label + unique local temp path for an edit-in-place download
-/// (SFTP "Edit" / "Open with"). The label is the remote basename,
+/// (SFTP "Edit" / "Open with"), in this process's private folder
+/// (`edit_copies`). The label is the remote basename,
 /// verbatim. The temp file name swaps out characters that are path
 /// separators or reserved on any supported OS: a remote Unix file name
 /// may legally contain `\`, `:` or `"`, which on Windows would split the
@@ -60,6 +61,18 @@ pub(crate) fn edit_temp_file(remote_path: &str) -> (String, std::path::PathBuf) 
         .find(|s| !s.is_empty())
         .unwrap_or(remote_path)
         .to_string();
+    let temp_path = crate::edit_copies::place(&edit_file_name(&label));
+    (label, temp_path)
+}
+
+/// The file name of an edit copy called `label`: unique, and never a name
+/// Windows reserves.
+pub(crate) fn edit_file_name(label: &str) -> String {
+    format!("oryxis-{}-{}", uuid::Uuid::new_v4(), safe_file_name(label))
+}
+
+/// `label` as a file name on any platform, capped in length.
+pub(crate) fn safe_file_name(label: &str) -> String {
     let mut safe: String = label
         .chars()
         .map(|c| match c {
@@ -88,8 +101,7 @@ pub(crate) fn edit_temp_file(remote_path: &str) -> (String, std::path::PathBuf) 
     if safe.is_empty() {
         safe.push('_');
     }
-    let temp_path = std::env::temp_dir().join(format!("oryxis-{}-{}", uuid::Uuid::new_v4(), safe));
-    (label, temp_path)
+    safe
 }
 
 /// Parse a comma-separated tag field: trim, drop empties, dedup
@@ -788,7 +800,7 @@ pub(crate) fn close_os_notification(tag: &str) {
 /// call sites.
 #[cfg(target_os = "macos")]
 pub(crate) fn show_os_notification(summary: &str, body: &str, _click: Option<&NoticeClick>) -> NoticeShown {
-    let shown = notify_rust::Notification::new().summary(summary).body(body).appname("Oryxis").show().is_ok();
+    let shown = notify_rust::Notification::new().summary(summary).body(body).appname("Cryptimus").show().is_ok();
     if shown { NoticeShown::Shown } else { NoticeShown::Refused }
 }
 
@@ -796,13 +808,13 @@ pub(crate) fn show_os_notification(summary: &str, body: &str, _click: Option<&No
 #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
 pub(crate) fn show_os_notification(summary: &str, body: &str, click: Option<&NoticeClick>) -> NoticeShown {
     let mut notice = notify_rust::Notification::new();
-    notice.summary(summary).body(body).appname("Oryxis");
+    notice.summary(summary).body(body).appname("Cryptimus");
     let Some(click) = click else {
         return if notice.show().is_ok() { NoticeShown::Shown } else { NoticeShown::Refused };
     };
     // "default" is the click on the notice's body.
     notice
-        .action("default", "Oryxis")
+        .action("default", "Cryptimus")
         .timeout(notify_rust::Timeout::Milliseconds(u32::try_from(click.wait.as_millis()).unwrap_or(u32::MAX)));
     let Ok(handle) = notice.show() else {
         return NoticeShown::Refused;
@@ -882,6 +894,29 @@ pub(crate) fn show_os_notification(summary: &str, body: &str, click: Option<&Not
         return NoticeShown::Shown;
     }
     NoticeShown::Waiting(rx)
+}
+
+/// Take the notifications of this app out of the Action Center: the vault
+/// locked, and what they said while it was open names hosts. On a thread of
+/// its own, a WinRT call. A no-op off Windows, where the desktop's history
+/// is not ours to reach.
+pub(crate) fn clear_os_notifications() {
+    #[cfg(target_os = "windows")]
+    if !cfg!(test) && !crate::app::harness_active() {
+        std::thread::spawn(|| {
+            let id = toast_app_id();
+            // The fallback identity is not ours to empty.
+            if id == tauri_winrt_notification::Toast::POWERSHELL_APP_ID {
+                return;
+            }
+            let id = windows::core::HSTRING::from(id);
+            let cleared = windows::UI::Notifications::ToastNotificationManager::History()
+                .and_then(|history| history.ClearWithId(&id));
+            if let Err(e) = cleared {
+                tracing::debug!("notification history not cleared: {e}");
+            }
+        });
+    }
 }
 
 /// The AppUserModelID toasts are filed under.
@@ -967,7 +1002,7 @@ fn register_toast_aumid() -> bool {
     // The display name is what fixes the "Windows PowerShell" label; the
     // icon is best-effort on top (a missing one only costs the banner
     // its logo, never the toast).
-    let ok = set("DisplayName", "Oryxis");
+    let ok = set("DisplayName", "Cryptimus");
     if let Some(icon) = toast_icon_path() {
         set("IconUri", &icon.to_string_lossy());
     }
@@ -1938,11 +1973,16 @@ mod tests {
         assert_eq!(label, "we\"ird\\name:file.txt");
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.ends_with("we_ird_name_file.txt"), "{name}");
-        // A backslash in the name must never escape the temp dir.
-        assert_eq!(path.parent().unwrap(), std::env::temp_dir());
+        // A backslash in the name must never escape the private folder:
+        // `<edit>/<pid>/<n>/<file>`.
+        let pid = std::process::id().to_string();
+        let own = |path: &std::path::Path| {
+            path.parent().and_then(|n| n.parent()).is_some_and(|p| p.ends_with(std::path::Path::new("edit").join(&pid)))
+        };
+        assert!(own(&path), "{}", path.display());
 
         let (_, path) = edit_temp_file("/tmp/../../x");
-        assert_eq!(path.parent().unwrap(), std::env::temp_dir());
+        assert!(own(&path), "{}", path.display());
     }
 
     #[test]

@@ -14,7 +14,7 @@ mode: Zen
 #
 # Local shells, so the flow needs no network and no host. A live PTY
 # never lets the emulator quiesce, hence the raised timeout.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -29,8 +29,8 @@ settle 500
 
 # Grab the FIRST chip. The second one is active, so the content area
 # below is showing it, and it is the destination.
-press (209, 20)
-move (229, 26)
+press (275, 26)
+move (295, 32)
 move (600, 300)
 # Right third of the pane, clear of the grid's own outer band: this is a
 # per-pane anchor, so the preview is the right HALF of that pane.
@@ -48,7 +48,7 @@ settle 600
 
 # One chip left, and it is a group: the close X now has to ask, which is
 # only true when the tab really owns both sessions.
-click (164, 20)
+click (242, 26)
 settle 300
 expect "Close this group?"
 expect "Close group"

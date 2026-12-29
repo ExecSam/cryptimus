@@ -11,14 +11,11 @@
 //!   key CTAs, so a vault with nothing in it had no way to reach the
 //!   identity form at all (issue #148 follow-up).
 
-use iced::Widget as _;
-use iced::widget::{button, container, text};
-use iced::{Background, Border, Color, Element, Length, Padding};
+use iced::Color;
 
 use crate::app::{CloudMessage, KeysMessage, ShareMessage, TabsMessage, Message, Oryxis};
 use crate::os_icon::BrandIcon;
 use crate::theme::OryxisColors;
-use crate::widgets::dir_row;
 
 /// One entry of an add catalog: how it looks, what it says, what it
 /// fires. `label` borrows from `Oryxis` so cloud entries can carry the
@@ -177,69 +174,4 @@ impl Oryxis {
             },
         ]
     }
-}
-
-/// One catalog entry as a secondary button: outlined, muted,
-/// deliberately quieter than the filled primary CTA above it. Shared by
-/// the dashboard and keychain empty states so their action stacks are
-/// pixel-identical; `width` is the block width the caller centers on.
-pub(crate) fn secondary_action_button(action: AddAction<'_>, width: f32) -> Element<'_, Message> {
-    let AddAction { icon, label, msg, color } = action;
-    button(
-        container(
-            dir_row(vec![
-                icon.view(14.0, color),
-                iced::widget::Space::new().width(8).boxed(),
-                text(label).size(13).color(OryxisColors::t().text_secondary).boxed(),
-            ])
-            .align_y(iced::Alignment::Center),
-        )
-        .width(width)
-        .center_x(width),
-    )
-    .on_press(msg)
-    .width(width)
-    .padding(Padding { top: 10.0, right: 12.0, bottom: 10.0, left: 12.0 })
-    .style(|_, status| {
-        let bg = match status {
-            iced::widget::button::Status::Hovered => OryxisColors::t().bg_hover,
-            iced::widget::button::Status::Pressed => OryxisColors::t().bg_selected,
-            _ => Color::TRANSPARENT,
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            border: Border {
-                radius: iced::border::Radius::from(8.0),
-                color: OryxisColors::t().border,
-                width: 1.0,
-            },
-            ..Default::default()
-        }
-    })
-    .boxed()
-}
-
-/// A hairline rule with the "or" label centered in it, separating an
-/// empty state's primary create path from its secondary ones.
-pub(crate) fn or_divider<'a>(width: f32) -> Element<'a, Message> {
-    let rule = || {
-        container(iced::widget::Space::new().width(Length::Fill).height(1))
-            .width(Length::Fill)
-            .style(|_| container::Style {
-                background: Some(Background::Color(OryxisColors::t().border)),
-                ..Default::default()
-            })
-    };
-    // Symmetric, so it needs no direction awareness.
-    container(
-        iced::widget::row![
-            rule(),
-            container(text(crate::i18n::t("or_separator")).size(12).color(OryxisColors::t().text_muted))
-                .padding(Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 10.0 }),
-            rule(),
-        ]
-        .align_y(iced::Alignment::Center),
-    )
-    .width(width)
-    .boxed()
 }

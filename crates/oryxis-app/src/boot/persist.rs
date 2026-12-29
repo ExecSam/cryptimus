@@ -51,9 +51,7 @@ impl Oryxis {
     /// Gracefully drain the plugin subprocesses (flush logs / close SDK
     /// clients on stdin EOF) so they aren't hard-killed with the app.
     /// Providers drain in parallel and the whole thing is time-bounded,
-    /// so a wedged plugin can't hold the app open. The caller chains its
-    /// own exit verb onto the returned task (`window::close` for the
-    /// close and update doors, `iced::exit()` for the tray's Quit).
+    /// so a wedged plugin can't hold the app open.
     ///
     /// Three doors of the four; the renderer relaunch is the exception
     /// and cannot be fixed by calling this. It leaves through
@@ -62,11 +60,12 @@ impl Oryxis {
     /// that is about to spawn the replacement process. The subprocesses
     /// still see their stdin close when the parent goes, which is the
     /// same EOF this asks for, minus the wait.
-    pub(crate) fn drain_plugins_before_exit(&self) -> Task<Message> {
+    fn drain_plugins_before_exit(&self) -> Task<Message> {
         // Every real exit comes through here (not a hide to the tray): this
         // instance stops saying it listens for sudo approvals, so a server
         // asking now hears that no Oryxis runs instead of waiting.
         crate::subscription::stop_listening();
+        crate::lock_outside::on_exit(self);
         let providers: Vec<std::sync::Arc<crate::plugins::PluginProvider>> =
             self.plugin_providers.values().cloned().collect();
         Task::perform(
@@ -84,6 +83,16 @@ impl Oryxis {
         )
     }
 
+    /// End the app, the way every door but the renderer relaunch does it:
+    /// write what is owed, leave nothing readable, let the plugins go.
+    /// `iced::exit`, not a window close: the app is a daemon, which
+    /// outlives its windows, so closing the main one would leave a process
+    /// with nothing on screen.
+    pub(crate) fn exit_app(&mut self) -> Task<Message> {
+        self.persist_before_exit();
+        self.drain_plugins_before_exit().then(|_| iced::exit())
+    }
+
     /// Best-effort persist a key/value pair to the vault. Logs failures
     /// instead of bubbling them up so a flaky disk doesn't take the
     /// whole settings panel down, the worst case is the user has to
@@ -92,7 +101,25 @@ impl Oryxis {
     /// A device key (`oryxis_vault::device`) needs no vault: with none
     /// open (the open-failed screen) it still reaches the device store,
     /// so a language picked there is the one the next start shows.
+    ///
+    /// The other keys belong to the vault: while it is locked they are
+    /// dropped, on purpose. Everything a lock still owes the vault is
+    /// written before the key goes (`teardown_for_lock`), the strip is
+    /// written again after the unlock, and nothing else on the lock
+    /// screen is the vault's to remember.
     pub(crate) fn persist_setting(&self, key: &str, value: &str) {
+        if self.vaults.cur().vault_ui.state == crate::state::VaultState::Locked {
+            if !oryxis_vault::device::is_device_key(key) {
+                tracing::debug!("vault locked, setting {key} not written");
+                return;
+            }
+            if let Some(device) = oryxis_vault::device::installed() {
+                if let Err(e) = device.set(key, value) {
+                    tracing::warn!("failed to persist setting {key}: {e}");
+                }
+                return;
+            }
+        }
         let result = match &self.vaults.cur().store {
             Some(vault) => vault.set_setting(key, value).map_err(|e| e.to_string()),
             None => match oryxis_vault::device::installed() {
@@ -232,7 +259,7 @@ impl Oryxis {
     /// own tabs into its own `open_tabs` row, under its own preference.
     /// `in_front`: the vault is the one of the window in the fields, so
     /// the chip in front is one of its own.
-    fn persist_open_tabs_here(&self, in_front: bool) {
+    pub(crate) fn persist_open_tabs_here(&self, in_front: bool) {
         if !self.vaults.cur().prefs.restore_tabs_on_launch {
             return;
         }

@@ -9,18 +9,24 @@ pub enum VaultMessage {
     VaultSetup,
     VaultSkipPassword,
     VaultDestroyConfirm,
+    /// What the user types to prove they mean the destruction.
+    VaultDestroyInputChanged(String),
     VaultDestroy,
     /// Settings toggle: opt in / out of biometric (OS-keystore) unlock.
-    /// Enrolling stores the current master password; disabling forgets it.
+    /// Turning it on asks for the password (`ConfirmEnableBiometric`);
+    /// turning it off forgets the stored one.
     ToggleBiometricUnlock,
     /// Lock-screen button: raise the OS presence prompt and, on success,
     /// unlock with the released master password. The retrieval runs off
     /// the UI thread (it blocks on the OS prompt) and returns via
     /// `BiometricUnlockResult`.
     BiometricUnlockRequested,
-    /// Result of the off-thread biometric retrieval: `Ok(master_password)`
-    /// to feed into the normal unlock, or `Err(message)` to surface.
-    BiometricUnlockResult(Result<String, String>),
+    /// Result of the off-thread biometric retrieval: the master password to
+    /// unlock with, or why there is none.
+    BiometricUnlockResult(Result<super::Redacted, oryxis_biometric::BioError>),
+    /// The off-thread enrollment ended. `refresh` is the one a password
+    /// change makes for an unlock that was already on.
+    BiometricEnrolled { refresh: bool, result: Result<(), oryxis_biometric::BioError> },
     /// Lock-screen link on the biometric-first layout: reveal the typed
     /// master-password form (biometrics stay one click away).
     VaultShowPasswordFallback,
@@ -69,6 +75,17 @@ pub enum VaultMessage {
     /// E1: Argon2id calibration finished off-thread; apply the pending
     /// set / change-password operation with the tuned parameters.
     VaultKdfCalibrated(crate::state::VaultPwOp, oryxis_vault::KdfParams),
+    /// The worker converting the vault's file is done; its answer waits in
+    /// `OpenVault::converting`.
+    VaultConverted,
+    /// The open-failed screen's "Try again", once the user put a missing
+    /// file back.
+    RetryVaultOpen,
+    /// The password typed to turn on biometric unlock in Settings.
+    ConfirmEnableBiometric,
+    /// Delete the unencrypted copies an old rebuild left beside the vault.
+    DeletePlainCopies,
+    PlainCopiesDeleted(Result<usize, String>),
     /// Another process wrote the vault file (the MCP server pinning a
     /// host key, creating or editing a host) and bumped the change
     /// marker; `writer` names it. The in-memory entity lists are

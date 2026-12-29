@@ -54,26 +54,9 @@ pub enum McpMessage {
     /// Put the active MCP token on the clipboard. Logs nothing, the
     /// toast tells the user it was copied.
     CopyMcpToken,
-    /// Open the master-password confirm row in the MCP setup panel
-    /// (consent gate for embedding `ORYXIS_VAULT_PASSWORD` in the
-    /// client config).
-    McpVaultPwPromptOpen,
-    /// Close the confirm row, discarding whatever was typed.
-    McpVaultPwPromptCancel,
-    /// Keystrokes into the master-password confirm input.
-    McpVaultPwInput(String),
-    /// Verify the typed master password; on success persist the
-    /// consent flag so the snippet / Copy / Install embed the vault
-    /// password from then on.
-    McpVaultPwConfirm,
-    /// Withdraw the consent: the snippet / Copy / Install stop
-    /// embedding the vault password; the config(s) on disk are scrubbed
-    /// in place in the background.
-    McpVaultPwRemove,
-    /// Outcome of that background scrub: `Ok(())` when every config that
-    /// carried the password was rewritten without it, `Err(msg)` on a
-    /// rewrite failure.
-    McpVaultPwStripResult(Result<(), String>),
+    /// The vault password an older version embedded in the clients' config
+    /// files was taken out of them, or could not be.
+    McpVaultPwStripped(Result<(), String>),
     /// The consent folder changed (`oryxis_vault::mcp_consent`): a
     /// request was posted, or a claim came or went. Claims what this
     /// instance can ask and drops the dialogs whose request was withdrawn.

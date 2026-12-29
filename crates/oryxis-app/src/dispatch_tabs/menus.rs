@@ -20,7 +20,6 @@ impl Oryxis {
                 self.vaults.cur_mut().keys_ui.context_menu = None;
                 self.vaults.cur_mut().identity_context_menu = None;
                 self.vaults.cur_mut().port_forward_context_menu = None;
-                self.vaults.cur_mut().panels.keychain_add_menu = false;
             }
             TabsMessage::ShowCardMenu(idx) => {
                 // The index is resolved to the host ID HERE, against

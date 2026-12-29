@@ -44,6 +44,20 @@ pub(crate) struct RoundKey {
     candidate: bool,
 }
 
+/// Shorter than a passphrase that starts a group may be.
+pub(crate) fn weak_passphrase(value: &str) -> bool {
+    value.chars().count() < crate::dispatch_vault::MIN_PASSWORD_CHARS
+}
+
+impl RoundKey {
+    /// Whether it may seal the first snapshot of a group. A short one that
+    /// was typed may only join: the snapshot lies on somebody else's disk,
+    /// for anyone who gets it to guess at.
+    pub(crate) fn may_start_group(&self) -> bool {
+        !self.candidate || !weak_passphrase(&self.value)
+    }
+}
+
 impl Oryxis {
     /// One edit of the shared snapshot-transport group passphrase (SFTP /
     /// folder / Git / WebDAV all derive their key from the same stored
@@ -160,6 +174,7 @@ impl Oryxis {
             let _ = vault.set_sync_sftp_passphrase(&sealed);
         }
         self.vaults.cur_mut().sync.passphrase_known = !sealed.is_empty();
+        self.vaults.cur_mut().sync.passphrase_weak = weak_passphrase(&sealed);
         // The hint compares against the cache, so the cache follows the
         // commit: what was just written is what the field is now judged
         // against.
@@ -219,11 +234,10 @@ impl Oryxis {
                 // Turning on a target another vault already syncs with is
                 // refused here, before anything runs (`sync_targets`).
                 if !self.vaults.cur().sync.enabled
-                    && let Some(other) = self.sync_target_taken_by()
+                    && let Some(text) = self.sync_target_refusal()
                 {
                     // Said where the toggle is (Features & Plugins, the
                     // onboarding) as well as in the Sync section.
-                    let text = Self::sync_target_taken_text(&other);
                     self.vaults.cur_mut().sync.status = Some(text.clone());
                     return self.show_toast(text);
                 }
@@ -552,8 +566,8 @@ impl Oryxis {
             SyncMessage::UnpairDevice(peer_id) => {
                 if let Some(vault) = &self.vaults.cur().store {
                     let _ = vault.delete_sync_peer(&peer_id);
-                    self.vaults.cur_mut().sync.peers = vault.list_sync_peers().unwrap_or_default();
                 }
+                self.vaults.cur_mut().reload_sync_peers();
             }
             SyncMessage::Now => {
                 // SFTP transport: a manual round goes through the
@@ -616,6 +630,13 @@ impl Oryxis {
                     return Task::none();
                 };
                 match rx.try_recv() {
+                    // The vault locked while its engine was starting: the
+                    // engine holds an unlocked handle of its own, so it
+                    // stops here (dropping it does) and the unlock starts
+                    // another.
+                    Ok(Ok(_)) if !self.vaults.cur().unlocked() => {
+                        tracing::info!("sync engine dropped: the vault locked while it started");
+                    }
                     Ok(Ok((runtime, event_rx))) => {
                         self.vaults.cur_mut().sync.runtime = Some(runtime);
                         self.vaults.cur_mut().sync.engine_running = true;
@@ -986,9 +1007,7 @@ impl Oryxis {
                 }
                 // Per-peer outcomes already arrived as SyncEngineEvent;
                 // refresh the peer list so last_synced_at is current.
-                if let Some(vault) = &self.vaults.cur().store {
-                    self.vaults.cur_mut().sync.peers = vault.list_sync_peers().unwrap_or_default();
-                }
+                self.vaults.cur_mut().reload_sync_peers();
             }
             SyncMessage::EngineEvent(event) => {
                 use oryxis_sync::SyncEvent;
@@ -1029,10 +1048,7 @@ impl Oryxis {
                             crate::state::SyncPairingState::Idle;
                         self.vaults.cur_mut().sync.pairing.code = None;
                         self.vaults.cur_mut().sync.pairing.link = None;
-                        if let Some(vault) = &self.vaults.cur().store {
-                            self.vaults.cur_mut().sync.peers =
-                                vault.list_sync_peers().unwrap_or_default();
-                        }
+                        self.vaults.cur_mut().reload_sync_peers();
                     }
                     SyncEvent::PairingFailed { reason } => {
                         self.vaults.cur_mut().sync.status = Some(format!(
@@ -1063,10 +1079,7 @@ impl Oryxis {
                             "{} (+{pushed} / -{pulled})",
                             crate::i18n::t("sync_status_done"),
                         ));
-                        if let Some(vault) = &self.vaults.cur().store {
-                            self.vaults.cur_mut().sync.peers =
-                                vault.list_sync_peers().unwrap_or_default();
-                        }
+                        self.vaults.cur_mut().reload_sync_peers();
                         // The engine wrote the pulled records through its
                         // own vault handle: the in-memory lists are re-read
                         // the way an external write is (entities, pins,

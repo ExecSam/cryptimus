@@ -108,6 +108,7 @@ impl Oryxis {
             banner: None,
             proxy_output: Vec::new(),
             dial_task: None,
+            show_logs: false,
         });
         self.active_tab = Some(tab_idx);
         self.remember_terminal_tab_focus(tab_idx);

@@ -162,7 +162,7 @@ pub(super) fn sweep_stale() {
         if comment == MARKER
             && let Err(e) = remove(&target)
         {
-            tracing::warn!("stale remote-desktop credential {target}: {e}");
+            tracing::warn!("stale remote-desktop credential {}: {e}", oryxis_core::redact::tag(&target));
         }
     }
 }

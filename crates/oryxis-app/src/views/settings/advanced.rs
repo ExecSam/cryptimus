@@ -31,6 +31,8 @@ impl Oryxis {
             ),
             Space::new().height(4),
             text(t(debug_desc)).size(11).color(OryxisColors::t().text_muted),
+            Space::new().height(4),
+            crate::widgets::plain_file_note(),
             Space::new().height(12),
             settings_row(t("debug_log_file"), log_path),
             Space::new().height(8),
@@ -77,7 +79,7 @@ impl Oryxis {
         });
         // Key-derivation parameters (E1). Read-only: shows the vault's
         // tuned Argon2id profile, or that it uses the crate defaults.
-        let kdf_line = match self.vaults.cur().store.as_ref().and_then(|v| v.kdf_params()) {
+        let kdf_line = match self.vaults.cur().kdf {
             Some(p) => t("kdf_params_label")
                 .replacen("{mib}", &(p.m_kib / 1024).to_string(), 1)
                 .replacen("{t}", &p.t.to_string(), 1),
@@ -128,6 +130,8 @@ impl Oryxis {
         // Stable id so the keyboard router can keep the selected row
         // in view.
         .id(iced::widget::Id::new("settings-advanced-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .on_scroll(|s| Message::Settings(SettingsMessage::SectionScrolled(s.viewport.relative_offset().y)))
         .height(Length::Fill)
         .boxed()

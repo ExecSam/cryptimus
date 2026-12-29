@@ -81,10 +81,11 @@ impl Oryxis {
             dir_row(vec![
                 crate::views::terminal::icon_tooltip(back_btn.boxed(), t("back")),
                 Space::new().width(8).boxed(),
-                iced_fonts::lucide::folder().size(18).color(OryxisColors::t().accent).boxed(),
+                crate::ui_icons::Ico::Folder.view(16.0, OryxisColors::t().accent),
                 Space::new().width(6).boxed(),
                 text(label)
-                    .size(20)
+                    .size(15)
+                    .font(crate::theme::system_ui_bold())
                     .wrapping(iced::widget::text::Wrapping::None)
                     .color(OryxisColors::t().text_primary)
                     .boxed(),
@@ -97,101 +98,25 @@ impl Oryxis {
             Space::new().boxed()
         };
 
-        // "+ Host [▾]" split button, primary half opens the manual
-        // SSH editor (unchanged), the chevron half opens the add menu
-        // overlay: import a `.oryxis` file (vault or shared host) plus
-        // cloud discovery per configured profile. Launching from the
-        // Hosts view keeps every "add a host" path in one place (the
-        // user naturally goes here to add hosts). Layout mirrors the
-        // keychain "+ ADD ▼" split exactly so both toolbars stay
-        // visually consistent. The chevron is always emitted so import
-        // stays reachable even before any cloud profile exists.
-        let rtl = crate::i18n::is_rtl_layout();
-        // Pre-compute the rounded-corner radii so the leading half
-        // rounds the leading edge and the chevron rounds the trailing
-        // edge, flipped under RTL.
-        let label_radius = if rtl {
-            Radius { top_left: 0.0, bottom_left: 0.0, top_right: 6.0, bottom_right: 6.0 }
-        } else {
-            Radius { top_left: 6.0, bottom_left: 6.0, top_right: 0.0, bottom_right: 0.0 }
-        };
-        let chevron_radius = if rtl {
-            Radius { top_left: 6.0, bottom_left: 6.0, top_right: 0.0, bottom_right: 0.0 }
-        } else {
-            Radius { top_left: 0.0, bottom_left: 0.0, top_right: 6.0, bottom_right: 6.0 }
-        };
-
-        let primary_btn = button(
-            container(
-                dir_row(vec![
-                    text("+").size(13).font(iced::Font {
-                        weight: iced::font::Weight::Bold,
-                        ..iced::Font::new(crate::theme::ui_family())
-                    }).color(OryxisColors::t().button_text).boxed(),
-                    Space::new().width(4).boxed(),
-                    text(t("host_btn")).size(11).font(iced::Font {
-                        weight: iced::font::Weight::Bold,
-                        ..iced::Font::new(crate::theme::ui_family())
-                    }).color(OryxisColors::t().button_text).boxed(),
-                ]).align_y(iced::Alignment::Center),
-            )
-            .center_y(Length::Fixed(24.0))
-            .center_x(Length::Fixed(72.0)),
-        )
-        .on_press(Message::Editor(EditorMessage::ShowNewConnection))
-        .style(move |_, status| {
-            let bg = match status {
-                BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-                _ => OryxisColors::t().button_bg,
-            };
-            button::Style {
-                background: Some(Background::Color(bg)),
-                border: Border { radius: label_radius, ..Default::default() },
-                ..Default::default()
-            }
-        });
-
-        // 1px divider between the two halves, same alpha-tinted black
-        // the keychain split uses.
-        let separator = container(Space::new().width(1).height(16))
-            .style(|_| container::Style {
-                background: Some(Background::Color(Color { a: 0.3, ..Color::BLACK })),
-                ..Default::default()
-            });
-        let chevron_btn = button(
-            container(
-                iced_fonts::lucide::chevron_down::<iced::Theme>()
-                    .size(12)
-                    .color(OryxisColors::t().button_text),
-            )
-            .center_y(Length::Fixed(24.0))
-            .padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 4.0 }),
-        )
-        .on_press(Message::Cloud(CloudMessage::ShowCloudProviderPicker))
-        .style(move |_, status| {
-            let bg = match status {
-                BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-                _ => OryxisColors::t().button_bg,
-            };
-            button::Style {
-                background: Some(Background::Color(bg)),
-                border: Border { radius: chevron_radius, ..Default::default() },
-                ..Default::default()
-            }
-        });
-        // Keyboard-navigation focus rings on each split half; the
-        // recording (visual order) happens at row assembly below.
+        // "+ New host", with the add menu (group, import, cloud) behind
+        // its chevron.
+        let primary_btn = crate::widgets::header_add_split(
+            t("new_host_btn"),
+            Message::Editor(EditorMessage::ShowNewConnection),
+        );
+        let chevron_btn =
+            crate::widgets::header_chevron(Message::Cloud(CloudMessage::ShowCloudProviderPicker));
         let primary_el = self
-            .keynav_toolbar_ring(crate::keynav::ToolbarItem::Primary, primary_btn.boxed());
+            .keynav_toolbar_ring(crate::keynav::ToolbarItem::Primary, primary_btn);
         let chevron_el = self.keynav_toolbar_ring(
             crate::keynav::ToolbarItem::PrimaryChevron,
-            chevron_btn.boxed(),
+            chevron_btn,
         );
         // Report the split group's on-screen rect so the chevron's
         // dropdown anchors to the real button (2 px below, trailing
         // edges aligned) in every layout, vertical rail included.
         let action_group: Element<'_, Message> = crate::widgets::bounds_reporter(
-            dir_row(vec![primary_el, separator.boxed(), chevron_el])
+            dir_row(vec![primary_el, Space::new().width(2).boxed(), chevron_el])
                 .align_y(iced::Alignment::Center).boxed(),
             self.toolbar_split_btn_bounds.clone(),
         );
@@ -252,47 +177,10 @@ impl Oryxis {
                     });
                 match linked_profile {
                     Some(pid) => {
-                        let fg = OryxisColors::t().button_text;
-                        let discover: Element<'_, Message> = button(
-                            container(
-                                dir_row(vec![
-                                    iced_fonts::lucide::download()
-                                        .size(13)
-                                        .color(fg)
-                                        .boxed(),
-                                    Space::new().width(4).boxed(),
-                                    text(t("cloud_discover"))
-                                        .size(11)
-                                        .font(iced::Font {
-                                            weight: iced::font::Weight::Bold,
-                                            ..iced::Font::new(crate::theme::ui_family())
-                                        })
-                                        .color(fg)
-                                        .boxed(),
-                                ])
-                                .align_y(iced::Alignment::Center),
-                            )
-                            .center_y(Length::Fixed(24.0))
-                            .padding(Padding {
-                                top: 0.0,
-                                right: 14.0,
-                                bottom: 0.0,
-                                left: 14.0,
-                            }),
-                        )
-                        .on_press(Message::Cloud(CloudMessage::ShowCloudDiscover(pid)))
-                        .style(|_, status| {
-                            let bg = match status {
-                                BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-                                _ => OryxisColors::t().button_bg,
-                            };
-                            button::Style {
-                                background: Some(Background::Color(bg)),
-                                border: Border { radius: Radius::from(6.0), ..Default::default() },
-                                ..Default::default()
-                            }
-                        })
-                        .boxed();
+                        let discover = crate::widgets::header_add(
+                            t("cloud_discover"),
+                            Message::Cloud(CloudMessage::ShowCloudDiscover(pid)),
+                        );
                         let item = crate::keynav::ToolbarItem::CloudDiscover(pid);
                         (self.keynav_toolbar_ring(item, discover), vec![item])
                     }
@@ -365,10 +253,10 @@ impl Oryxis {
             - nav_width
             - self.side_strip_reserve()
             - panel_width
-            - 48.0)
+            - 2.0 * crate::widgets::PAGE_GUTTER)
             .max(0.0);
         let responsive_cols =
-            crate::widgets::card_grid_columns(available, crate::app::CARD_WIDTH, 12.0);
+            crate::widgets::card_grid_columns(available, crate::app::CARD_WIDTH, 10.0);
         // Narrow windows used to hide the toggle (grid == list at one
         // column), but the TREE mode is meaningful at any width - and
         // hiding the button would strand a user who cycled into tree
@@ -413,52 +301,20 @@ impl Oryxis {
             Space::new().boxed()
         };
 
-        // ── Responsive collapse ──
-        // #1: search yields before the folder name. #2: but the search
-        // keeps a usable min-width, so once it hits that the breadcrumb
-        // clips instead; only when the min won't fit at all does the search
-        // fold to a floating-field icon. #3: when the whole button cluster
-        // can't fit alongside the icon, every action folds into a single
-        // `…` overflow menu (so the toolbar shows just the search + `…`).
-        const SEARCH_MIN: f32 = 180.0;
-        const ICON: f32 = 44.0;
-        const GAP_SC: f32 = 10.0; // search ↔ cluster
-        const GAP_BS: f32 = 12.0; // breadcrumb ↔ search
-        const BC_FLOOR: f32 = 50.0;
+        // Two rows: the folder and the search field, then the actions with
+        // the view glyphs on the trailing edge. Each row folds on its own.
         let in_group = self.cur_nav().active_group.is_some();
-        let leading_w = self.toolbar_leading_width();
-        let cluster_w = self.toolbar_cluster_width();
-        let toolbar_w = self.toolbar_content_width();
         let (search_collapsed, buttons_overflow) = self.toolbar_tiers();
         let overflow_open = matches!(
             self.cur_overlay().map(|o| &o.content),
             Some(crate::state::OverlayContent::ToolbarOverflow)
         );
-
-        // Breadcrumb width. The inline trailing is the full cluster, or
-        // just the 44px `…` once the buttons have folded. While the search
-        // is a field, cap the breadcrumb so the Fill search keeps at least
-        // SEARCH_MIN (the name clips before the search shrinks past
-        // usable). Once the search is an icon, the breadcrumb takes
-        // whatever the icon + `…` leave.
-        let trailing_w = if buttons_overflow { ICON } else { cluster_w };
         let left_el: Element<'_, Message> = if in_group {
-            let (cap, clip_to_cap) = if search_collapsed {
-                let c = (toolbar_w - ICON - GAP_SC - GAP_BS - trailing_w).max(0.0);
-                (c, true)
-            } else {
-                let zone = toolbar_w - trailing_w - GAP_SC - GAP_BS;
-                let c = (zone - SEARCH_MIN).max(BC_FLOOR);
-                (c, leading_w > c)
-            };
-            if clip_to_cap {
-                container(toolbar_left)
-                    .width(Length::Fixed(cap))
-                    .clip(true)
-                    .boxed()
-            } else {
-                container(toolbar_left).clip(true).boxed()
-            }
+            // A long name clips rather than pushing the search off.
+            container(toolbar_left)
+                .width(Length::Shrink.max((self.toolbar_content_width() - 220.0).max(50.0)))
+                .clip(true)
+                .boxed()
         } else {
             toolbar_left
         };
@@ -473,6 +329,9 @@ impl Oryxis {
         if buttons_overflow {
             self.keynav_toolbar_record(crate::keynav::ToolbarItem::Overflow);
         } else {
+            for it in &resolved_items {
+                self.keynav_toolbar_record(*it);
+            }
             if show_view_toggle {
                 self.keynav_toolbar_record(crate::keynav::ToolbarItem::ViewToggle);
             }
@@ -483,25 +342,23 @@ impl Oryxis {
             if show_multi_select {
                 self.keynav_toolbar_record(crate::keynav::ToolbarItem::MultiSelect);
             }
-            for it in &resolved_items {
-                self.keynav_toolbar_record(*it);
-            }
         }
 
-        let mut row_items: Vec<Element<'_, Message>> = vec![left_el];
+        let mut top: Vec<Element<'_, Message>> = vec![left_el];
         if in_group {
-            row_items.push(Space::new().width(12).boxed());
+            top.push(Space::new().width(12).boxed());
         }
         let search_slot = self.vault_search_slot(search_collapsed);
-        row_items.push(if search_collapsed {
+        top.push(if search_collapsed {
             self.keynav_toolbar_ring(crate::keynav::ToolbarItem::SearchIcon, search_slot)
         } else {
             search_slot
         });
-        row_items.push(Space::new().width(10).boxed());
+
+        let mut row_items: Vec<Element<'_, Message>> = Vec::new();
         if buttons_overflow {
-            // Every action folds into the one `…` menu; the split/sort
-            // triggers are off screen, so blank their anchor cells.
+            // Zero the trigger cells this toolbar would have reported
+            // (sort, tag filter, split button): they aren't rendered.
             self.keynav_toolbar_zero_trigger_bounds();
             row_items.push(self.keynav_toolbar_ring(
                 crate::keynav::ToolbarItem::Overflow,
@@ -511,24 +368,37 @@ impl Oryxis {
                 ),
             ));
         } else {
+            row_items.push(resolved_action);
+            row_items.push(Space::new().width(12).boxed());
+            row_items.push(crate::widgets::header_link(
+                crate::ui_icons::Ico::Terminal,
+                t("terminal_btn"),
+                Message::Settings(crate::app::SettingsMessage::OpenLocalShell),
+            ));
+            row_items.push(Space::new().width(8).boxed());
+            row_items.push(crate::widgets::header_link(
+                crate::ui_icons::Ico::Serial,
+                t("serial"),
+                Message::Editor(EditorMessage::ShowNewSerialConnection),
+            ));
+            row_items.push(Space::new().width(Length::Fill).boxed());
             row_items.push(view_toggle);
             row_items.push(tag_filter_btn);
             row_items.push(sort_btn);
-            // The multi-select square carries the 6px gap between it and
-            // the sort trigger; `sort_btn` has none of its own, and the
-            // 8px Space below is what stands before the primary action.
             row_items.push(multi_select_toggle);
-            row_items.push(Space::new().width(8).boxed());
-            row_items.push(resolved_action);
         }
 
-        // Let the row size to its natural height (button chrome included)
-        // so the action button keeps its true visual size.
-        let toolbar = container(dir_row(row_items).align_y(iced::Alignment::Center))
-            // Top padding matches the 24px side padding so the page's inner
-            // spacing is uniform on the X and Y axes.
-            .padding(Padding { top: 16.0, right: 24.0, bottom: 16.0, left: 24.0 })
-            .width(Length::Fill);
+        let toolbar = container(iced::widget::column![
+            container(dir_row(top).align_y(iced::Alignment::Center))
+                .center_y(Length::Fixed(36.0))
+                .padding(Padding { top: 0.0, right: 7.0, bottom: 0.0, left: 8.0 }),
+            Space::new().height(19),
+            container(dir_row(row_items).align_y(iced::Alignment::Center))
+                .padding(Padding { top: 0.0, right: 13.0, bottom: 0.0, left: 12.0 }),
+        ])
+        .padding(Padding { top: 8.0, right: 0.0, bottom: 8.0, left: 0.0 })
+        .width(Length::Fill)
+        .style(crate::widgets::header_band);
         toolbar.boxed()
     }
 }

@@ -268,6 +268,8 @@ impl Oryxis {
         let list: Element<'static, Message> = match layout.rows_viewport {
             Some(h) => iced::widget::scrollable(list)
                 .id(iced::widget::Id::new(SCROLL_ID))
+                .direction(crate::widgets::thin_scroll())
+                .style(crate::widgets::thin_scroll_style)
                 .width(Length::Fill)
                 .height(Length::Fixed(h))
                 .on_scroll(|scroll| {

@@ -105,7 +105,7 @@ pub async fn fetch_manifest(provider_id: &str) -> Result<PluginManifest, PluginE
 
 fn manifest_client() -> Result<reqwest::Client, PluginError> {
     reqwest::Client::builder()
-        .user_agent(concat!("Oryxis/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Cryptimus/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(15))
         .https_only(true)
         .build()
@@ -498,7 +498,7 @@ async fn download_bytes(
     progress: &mut impl FnMut(u64, u64),
 ) -> Result<Vec<u8>, PluginError> {
     let client = reqwest::Client::builder()
-        .user_agent(concat!("Oryxis/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Cryptimus/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(600))
         .https_only(true)
         .build()

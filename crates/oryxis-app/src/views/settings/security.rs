@@ -117,6 +117,8 @@ impl Oryxis {
         let cancel_btn = crate::widgets::cancel_button(Message::Vault(VaultMessage::CancelChangeVaultPassword));
         panel_section(column![
             text(t("change_password_title")).size(13).color(OryxisColors::t().text_primary),
+            Space::new().height(6),
+            text(self.no_recovery_text()).size(11).color(OryxisColors::t().warning),
             Space::new().height(10),
             current,
             Space::new().height(8),
@@ -151,11 +153,11 @@ impl Oryxis {
             let importance = vault_callout(
                 iced_fonts::lucide::shield()
                     .size(20)
-                    .color(OryxisColors::t().accent)
+                    .color(OryxisColors::t().warning)
                     .boxed(),
-                t("vault_importance_title"),
+                t("vault_not_protected_title"),
                 t("vault_importance_desc"),
-                OryxisColors::t().accent,
+                OryxisColors::t().warning,
             );
 
             if !self.vaults.cur().vault_ui.show_password_form {
@@ -200,8 +202,7 @@ impl Oryxis {
             };
             // Offer the biometric convenience layer at password-creation
             // time (the market-standard moment: 1Password / Bitwarden ask
-            // right after the master password is set), pre-checked when
-            // the platform supports it.
+            // right after the master password is set).
             let bio_opt: Element<'_, Message> = if self.biometric_available {
                 column![
                     Space::new().height(8),
@@ -211,6 +212,10 @@ impl Oryxis {
                         Message::Vault(VaultMessage::ToggleSetupBiometric),
                     ))
                     .width(300),
+                    text(crate::biometric::bio_setup_note())
+                        .size(11)
+                        .color(OryxisColors::t().text_secondary)
+                        .width(300),
                 ].boxed()
             } else {
                 Space::new().boxed()
@@ -226,6 +231,8 @@ impl Oryxis {
                 Space::new().height(12),
                 text(t("vault_set_password_desc"))
                     .size(11).color(OryxisColors::t().text_muted),
+                Space::new().height(6),
+                text(self.no_recovery_text()).size(11).color(OryxisColors::t().warning),
                 Space::new().height(8),
                 input,
                 Space::new().height(8),
@@ -270,9 +277,28 @@ impl Oryxis {
                     6.0,
                     crate::widgets::cancel_button(Message::Vault(VaultMessage::CancelRemoveVaultPassword)),
                 );
+                // The current password again: an unlocked window left alone
+                // must not be enough to take the lock off.
+                let current = container(crate::widgets::password_input_with_eye(
+                    t("current_master_password_placeholder"),
+                    &self.vaults.cur().vault_ui.current_password,
+                    |v| Message::Vault(VaultMessage::VaultCurrentPasswordChanged(v.into())),
+                    Some(Message::Vault(VaultMessage::ConfirmRemoveVaultPassword)),
+                    self.vaults
+                        .cur()
+                        .revealed_secrets
+                        .contains(&crate::state::SecretField::VaultCurrentPassword),
+                    Message::Settings(SettingsMessage::ToggleSecretVisibility(
+                        crate::state::SecretField::VaultCurrentPassword,
+                    )),
+                    10.0,
+                ))
+                .width(300);
                 column![
                     Space::new().height(8),
                     warn_callout,
+                    Space::new().height(10),
+                    current,
                     Space::new().height(10),
                     dir_row(vec![
                         remove_btn,
@@ -285,20 +311,60 @@ impl Oryxis {
                 // Steady protected state: a highlighted success callout
                 // rather than a faint one-liner, so the reassurance reads
                 // as a deliberate status.
-                let protected = vault_callout(
-                    iced_fonts::lucide::shield_check()
-                        .size(20)
-                        .color(OryxisColors::t().success)
-                        .boxed(),
-                    t("vault_protected_title"),
-                    t("vault_protected_note"),
-                    OryxisColors::t().success,
-                );
-                column![Space::new().height(8), protected, error].boxed()
+                let protected = if self.vaults.cur().vault_ui.not_sealed.is_some() {
+                    vault_callout(
+                        iced_fonts::lucide::triangle_alert()
+                            .size(20)
+                            .color(OryxisColors::t().warning)
+                            .boxed(),
+                        t("vault_not_sealed_title"),
+                        t("vault_not_sealed_note"),
+                        OryxisColors::t().warning,
+                    )
+                } else {
+                    vault_callout(
+                        iced_fonts::lucide::shield_check()
+                            .size(20)
+                            .color(OryxisColors::t().success)
+                            .boxed(),
+                        t("vault_protected_title"),
+                        t("vault_protected_note"),
+                        OryxisColors::t().success,
+                    )
+                };
+                column![Space::new().height(8), protected, self.security_plain_copies(), error].boxed()
             }
         };
 
         (panel_section(column![password_toggle]), password_section)
+    }
+
+    /// The unencrypted copies an earlier repair left beside the vault, with
+    /// the button that deletes them.
+    fn security_plain_copies(&self) -> Element<'_, Message> {
+        let copies = &self.vaults.cur().plain_copies;
+        if copies.is_empty() {
+            return Space::new().boxed();
+        }
+        let list = copies.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n");
+        let delete = Message::Vault(VaultMessage::DeletePlainCopies);
+        column![
+            Space::new().height(12),
+            text(t("vault_plain_copies_title")).size(13).color(OryxisColors::t().warning),
+            Space::new().height(4),
+            text(t("vault_plain_copies_body")).size(11).color(OryxisColors::t().text_secondary),
+            Space::new().height(4),
+            text(list).size(11).selectable(true).color(OryxisColors::t().text_primary),
+            Space::new().height(8),
+            self.settings_nav_slot(
+                crate::keynav::RowAction::activate(delete.clone()),
+                6.0,
+                styled_button(t("vault_plain_copies_delete"), delete, OryxisColors::t().error),
+            ),
+        ]
+        .width(Length::Fill)
+        .align_x(dir_align_x())
+        .boxed()
     }
 
     /// Biometric (OS-keystore) unlock card: lives inside the
@@ -323,9 +389,10 @@ impl Oryxis {
                             Message::Vault(VaultMessage::ToggleBiometricUnlock),
                         ),
                         Space::new().height(4),
-                        text(t("biometric_unlock_desc"))
+                        text(crate::biometric::bio_setting_desc())
                             .size(11)
                             .color(OryxisColors::t().text_secondary),
+                        self.biometric_ask_form(),
                     ]
                     .width(Length::Fill)
                     .align_x(dir_align_x())
@@ -348,6 +415,44 @@ impl Oryxis {
         } else {
             Space::new().boxed()
         }
+    }
+
+    /// The password biometric unlock is to hand out, asked again when it is
+    /// turned on: the app does not keep it.
+    fn biometric_ask_form(&self) -> Element<'_, Message> {
+        let ui = &self.vaults.cur().vault_ui;
+        if !ui.biometric_ask {
+            return Space::new().boxed();
+        }
+        let confirm = Message::Vault(VaultMessage::ConfirmEnableBiometric);
+        let field = container(crate::widgets::password_input_with_eye(
+            t("current_master_password_placeholder"),
+            &ui.current_password,
+            |v| Message::Vault(VaultMessage::VaultCurrentPasswordChanged(v.into())),
+            Some(confirm.clone()),
+            self.vaults.cur().revealed_secrets.contains(&crate::state::SecretField::VaultCurrentPassword),
+            Message::Settings(SettingsMessage::ToggleSecretVisibility(
+                crate::state::SecretField::VaultCurrentPassword,
+            )),
+            10.0,
+        ))
+        .width(300);
+        let error: Element<'_, Message> = match &ui.password_error {
+            Some(e) => text(e.clone()).size(12).color(OryxisColors::t().error).boxed(),
+            None => Space::new().boxed(),
+        };
+        column![
+            Space::new().height(10),
+            field,
+            Space::new().height(8),
+            self.settings_nav_slot(
+                crate::keynav::RowAction::activate(confirm.clone()),
+                6.0,
+                styled_button(t("biometric_ask_confirm"), confirm, OryxisColors::t().accent),
+            ),
+            error,
+        ]
+        .boxed()
     }
 
     /// Lock / auto-lock card pair: the Lock Vault + Update password
@@ -510,6 +615,9 @@ impl Oryxis {
                 .color(OryxisColors::t().text_primary),
             Space::new().height(4),
             text(t("setting_auto_lock_desc"))
+                .size(11).color(OryxisColors::t().text_muted),
+            Space::new().height(4),
+            text(t("auto_lock_default_note"))
                 .size(11).color(OryxisColors::t().text_muted),
             Space::new().height(8),
             auto_lock_field,
@@ -940,6 +1048,8 @@ impl Oryxis {
             dir_row(vec![export_btn, Space::new().width(8).boxed(), export_csv_btn]),
             Space::new().height(8),
             dir_row(vec![import_btn, Space::new().width(8).boxed(), import_csv_btn, Space::new().width(8).boxed(), import_sftp_btn]),
+            Space::new().height(8),
+            text(t("csv_not_encrypted_note")).size(11).color(OryxisColors::t().text_muted),
         ];
 
         // Show export dialog inline
@@ -977,26 +1087,10 @@ impl Oryxis {
                 .width(300)
                 .boxed(),
             );
-            // One checkbox per category, all checked by default.
-            let mut categories: iced::widget::Column<iced::Element<'_, Message>> =
-                column![text(crate::i18n::t("export_select_what"))
-                    .size(12)
-                    .color(OryxisColors::t().text_muted)]
-                .spacing(6);
-            for cat in oryxis_vault::ExportCategory::ALL {
-                // Enter/Space flips the checkbox from the keyboard,
-                // same message the mouse toggle produces.
-                categories = categories.push(self.settings_nav_slot(
-                    crate::keynav::RowAction::activate(Message::Share(ShareMessage::ExportToggleCategory(cat))),
-                    4.0,
-                    checkbox(self.vaults.cur().export_selection.get(cat))
-                        .label(crate::i18n::t(category_label_key(cat)))
-                        .on_toggle(move |_| Message::Share(ShareMessage::ExportToggleCategory(cat)))
-                        .size(16)
-                        .text_size(13)
-                        .boxed(),
-                ));
-            }
+            let categories = match &self.vaults.cur().export_summary {
+                Some(summary) => self.transfer_checklist(false, summary),
+                None => Space::new().boxed(),
+            };
             // Private-key material is a sub-option of the Keys
             // category, only meaningful when Keys is being exported.
             let keys_toggle: Element<'_, Message> = if self.vaults.cur().export_selection.keys {
@@ -1040,7 +1134,7 @@ impl Oryxis {
                 .push(Space::new().height(12).boxed())
                 .push(pw_input)
                 .push(Space::new().height(10).boxed())
-                .push(categories.boxed())
+                .push(categories)
                 .push(Space::new().height(8).boxed())
                 .push(keys_toggle)
                 .push(Space::new().height(8).boxed())
@@ -1095,40 +1189,8 @@ impl Oryxis {
                 .push(Space::new().height(4).boxed())
                 .push(pw_input);
             if let Some(summary) = &self.vaults.cur().vault_import.summary {
-                // Phase 2: the file is decrypted, show what it
-                // holds. Present categories are interactive
-                // checkboxes (with counts); absent ones are
-                // greyed so the user sees the full shape.
-                let mut categories: iced::widget::Column<iced::Element<'_, Message>> =
-                    column![text(crate::i18n::t("import_select_what"))
-                        .size(12)
-                        .color(OryxisColors::t().text_muted)]
-                    .spacing(6);
-                for cat in oryxis_vault::ExportCategory::ALL {
-                    let count = summary.count(cat);
-                    let label = crate::i18n::t(category_label_key(cat));
-                    if count > 0 {
-                        // Enter/Space flips the checkbox from the
-                        // keyboard, same message the mouse toggle
-                        // produces. Absent categories stay read-only.
-                        categories = categories.push(self.settings_nav_slot(
-                            crate::keynav::RowAction::activate(Message::Share(ShareMessage::ImportToggleCategory(cat))),
-                            4.0,
-                            checkbox(self.vaults.cur().vault_import.selection.get(cat))
-                                .label(format!("{label} ({count})"))
-                                .on_toggle(move |_| Message::Share(ShareMessage::ImportToggleCategory(cat)))
-                                .size(16)
-                                .text_size(13)
-                                .boxed(),
-                        ));
-                    } else {
-                        categories = categories.push(
-                            text(format!("{label} ({})", crate::i18n::t("import_not_in_file")))
-                                .size(13)
-                                .color(OryxisColors::t().text_muted).boxed(),
-                        );
-                    }
-                }
+                // Phase 2: the file is decrypted, show what it holds.
+                let categories = self.transfer_checklist(true, summary);
                 // The Cancel button is built per phase (not shared
                 // above) so the recording order follows the on-screen
                 // order: checkboxes first, then Confirm, then Cancel.
@@ -1171,7 +1233,7 @@ impl Oryxis {
                 }
                 export_import_section = export_import_section
                     .push(Space::new().height(10).boxed())
-                    .push(categories.boxed())
+                    .push(categories)
                     .push(Space::new().height(10).boxed())
                     .push(destination.boxed())
                     .push(Space::new().height(8).boxed())
@@ -1474,6 +1536,8 @@ impl Oryxis {
         // Stable id so the keyboard router can keep the selected row
         // in view.
         .id(iced::widget::Id::new("settings-security-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .on_scroll(|s| Message::Settings(SettingsMessage::SectionScrolled(s.viewport.relative_offset().y)))
         .height(Length::Fill)
         .boxed()

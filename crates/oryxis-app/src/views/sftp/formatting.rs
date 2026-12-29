@@ -54,59 +54,9 @@ pub(crate) fn format_kind(name: &str, is_dir: bool, is_symlink: bool) -> String 
         return t("sftp_type_folder").to_string();
     }
     match name.rsplit_once('.') {
-        Some((stem, ext)) if !ext.is_empty() && !stem.is_empty() => {
-            mime_for_ext(&ext.to_ascii_lowercase()).to_string()
-        }
-        _ => "application/octet-stream".to_string(),
+        Some((stem, ext)) if !ext.is_empty() && !stem.is_empty() => ext.to_ascii_lowercase(),
+        _ => t("sftp_type_file").to_string(),
     }
-}
-
-/// MIME type for a (lowercased) file extension. The comprehensive
-/// [`crate::mime_types`] table (embedded from mime-db) covers the long tail;
-/// `dev_mime_override` wins first for source-code / dev extensions that
-/// mime-db gets wrong (e.g. `.rs`, `.ts`) or doesn't list (`.go`, `.vue`).
-/// Anything unknown falls back to `application/octet-stream`.
-pub(crate) fn mime_for_ext(ext: &str) -> &'static str {
-    dev_mime_override(ext)
-        .or_else(|| crate::mime_types::lookup(ext))
-        .unwrap_or("application/octet-stream")
-}
-
-/// Source-code / dev extensions where mime-db is wrong or missing. Returns
-/// `None` for everything else so the embedded mime-db table answers.
-pub(crate) fn dev_mime_override(ext: &str) -> Option<&'static str> {
-    Some(match ext {
-        "rs" => "text/x-rust",
-        "go" => "text/x-go",
-        "py" | "pyw" | "pyi" => "text/x-python",
-        "rb" => "text/x-ruby",
-        // mime-db maps .ts to MPEG transport stream; in a code tree it's
-        // overwhelmingly TypeScript.
-        "ts" | "tsx" | "mts" | "cts" => "application/typescript",
-        "jsx" => "text/jsx",
-        "mjs" | "cjs" => "text/javascript",
-        "kt" | "kts" => "text/x-kotlin",
-        "swift" => "text/x-swift",
-        "cs" => "text/x-csharp",
-        "cpp" | "cc" | "cxx" | "hpp" | "hxx" => "text/x-c++",
-        "vue" => "text/x-vue",
-        "svelte" => "text/x-svelte",
-        "astro" => "text/x-astro",
-        "dockerfile" => "text/x-dockerfile",
-        "env" => "text/plain",
-        "ex" | "exs" => "text/x-elixir",
-        "erl" => "text/x-erlang",
-        "hs" => "text/x-haskell",
-        "clj" | "cljs" | "cljc" => "text/x-clojure",
-        "scala" | "sc" => "text/x-scala",
-        "dart" => "application/dart",
-        "zig" => "text/x-zig",
-        "nim" => "text/x-nim",
-        "proto" => "text/x-protobuf",
-        "tf" | "tfvars" => "text/x-terraform",
-        "gradle" => "text/x-gradle",
-        _ => return None,
-    })
 }
 
 /// Rough px width of `s` at the given font size, used only to decide whether
@@ -116,6 +66,9 @@ pub(crate) fn dev_mime_override(ext: &str) -> Option<&'static str> {
 pub(crate) fn approx_text_width(s: &str, size: f32) -> f32 {
     s.chars().count() as f32 * size * 0.55
 }
+
+/// "12/8/2026, 3:32 PM", as Termius writes it.
+const MODIFIED_FMT: &str = "%-m/%-d/%Y, %-I:%M %p";
 
 pub(crate) fn format_modified_local(modified: Option<std::time::SystemTime>) -> String {
     let Some(t) = modified else { return String::new() };
@@ -143,7 +96,7 @@ pub(crate) fn format_modified_local(modified: Option<std::time::SystemTime>) -> 
         }
     };
     secs.and_then(|s| chrono::DateTime::<chrono::Utc>::from_timestamp(s, nanos))
-        .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+        .map(|dt| dt.with_timezone(&chrono::Local).format(MODIFIED_FMT).to_string())
         .unwrap_or_else(|| "-".to_string())
 }
 
@@ -152,14 +105,14 @@ pub(crate) fn format_modified_remote(mtime: Option<u32>) -> String {
     match chrono::DateTime::<chrono::Utc>::from_timestamp(secs as i64, 0) {
         Some(dt) => dt
             .with_timezone(&chrono::Local)
-            .format("%Y-%m-%d %H:%M")
+            .format(MODIFIED_FMT)
             .to_string(),
         None => String::new(),
     }
 }
 
 pub(crate) fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    const UNITS: [&str; 5] = ["Bytes", "KB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
     let mut idx = 0;
     while value >= 1024.0 && idx < UNITS.len() - 1 {
@@ -169,7 +122,7 @@ pub(crate) fn format_size(bytes: u64) -> String {
     if idx == 0 {
         format!("{} {}", bytes, UNITS[0])
     } else {
-        format!("{:.1} {}", value, UNITS[idx])
+        format!("{:.2} {}", value, UNITS[idx])
     }
 }
 
@@ -191,10 +144,10 @@ mod tests {
         }
         // A sane modern date still formats.
         let recent = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-        assert!(format_modified_local(Some(recent)).starts_with("2023-11-1"));
+        assert!(format_modified_local(Some(recent)).starts_with("11/1"));
         // Pre-epoch is a real date, not garbage: 1901 formats too.
         if let Some(t) = UNIX_EPOCH.checked_sub(Duration::from_secs(2_147_483_648)) {
-            assert!(format_modified_local(Some(t)).starts_with("1901-"));
+            assert!(format_modified_local(Some(t)).contains("/1901, "));
         }
         assert_eq!(format_modified_local(None), "");
     }

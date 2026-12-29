@@ -21,34 +21,10 @@ impl Oryxis {
         // primary action. Only requests the wipe; the actual
         // ClearAllKnownHosts runs from the confirm dialog.
         let clear_all_btn: Element<'_, Message> = if has_entries {
-            button(
-                container(
-                    text(t("re_verify_all").to_uppercase())
-                        .size(11)
-                        .font(iced::Font {
-                            weight: iced::font::Weight::Bold,
-                            ..iced::Font::new(crate::theme::ui_family())
-                        })
-                        .color(OryxisColors::t().button_text),
-                )
-                .center_y(Length::Fixed(24.0))
-                .padding(Padding { top: 0.0, right: 14.0, bottom: 0.0, left: 14.0 }),
+            crate::widgets::header_plain(
+                t("re_verify_all"),
+                Message::KnownHost(KnownHostMessage::RequestClearAllKnownHosts),
             )
-            .on_press(Message::KnownHost(KnownHostMessage::RequestClearAllKnownHosts))
-            .style(|_, status| {
-                let base = OryxisColors::t().error;
-                let bg = match status {
-                    BtnStatus::Hovered => Color { a: 0.85, ..base },
-                    BtnStatus::Pressed => Color { a: 0.70, ..base },
-                    _ => base,
-                };
-                button::Style {
-                    background: Some(Background::Color(bg)),
-                    border: Border { radius: Radius::from(6.0), ..Default::default() },
-                    ..Default::default()
-                }
-            })
-            .boxed()
         } else {
             Space::new().boxed()
         };
@@ -59,39 +35,27 @@ impl Oryxis {
         // keyboard router (push order == visual order here; the empty
         // state has no actions, so nothing is recorded there).
         self.keynav_toolbar_reset();
-        let mut toolbar_items: Vec<Element<'_, Message>> = vec![
-            // Title dropped (the nav shows the active section).
-            Space::new().boxed(),
-            Space::new().width(Length::Fill).boxed(),
-        ];
+        let mut toolbar_items: Vec<Element<'_, Message>> = Vec::new();
+        if has_entries {
+            toolbar_items
+                .push(self.keynav_toolbar_slot(crate::keynav::ToolbarItem::Primary, clear_all_btn));
+        }
+        toolbar_items.push(Space::new().width(Length::Fill).boxed());
         if self.privacy_global_active() {
-            // Rendered on the empty path too (the toolbar survives the
-            // empty state here), so it is always recorded.
             toolbar_items.push(self.keynav_toolbar_slot(
                 crate::keynav::ToolbarItem::PrivacyReveal,
                 crate::widgets::privacy_reveal_btn(self.vaults.cur().privacy.revealed),
             ));
-            toolbar_items.push(Space::new().width(8).boxed());
         }
-        toolbar_items.push(if has_entries {
-            self.keynav_toolbar_slot(crate::keynav::ToolbarItem::Primary, clear_all_btn)
-        } else {
-            clear_all_btn
-        });
-        let toolbar = container(
-            dir_row(toolbar_items).align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 16.0, right: 24.0, bottom: 16.0, left: 24.0 })
-        .width(Length::Fill);
+        // The band keeps its height with no button in it.
+        toolbar_items.push(Space::new().height(30).boxed());
+        let toolbar = crate::widgets::page_header(toolbar_items);
 
         if self.vaults.cur().known_hosts.is_empty() {
             // Nothing navigable in the empty state.
             self.keynav_clear_content();
             let empty = crate::widgets::empty_state(
-                iced_fonts::lucide::shield_check()
-                    .size(32)
-                    .color(OryxisColors::t().text_muted)
-                    .boxed(),
+                crate::ui_icons::Ico::Fingerprint.view(28.0, OryxisColors::t().text_primary),
                 t("no_known_hosts_yet").to_string(),
                 t("known_hosts_empty_desc").to_string(),
                 None,
@@ -102,15 +66,19 @@ impl Oryxis {
                 .boxed();
         }
 
-        let mut rows: Vec<Element<'_, Message>> = Vec::new();
-        // Keyboard-navigation order: one row per entry (no filter on
+        let mut cards: Vec<Element<'_, Message>> = Vec::new();
+        // Keyboard-navigation order: every entry (no filter on
         // this view). Enter triggers the row's only action, the
         // confirm-gated Remove.
-        self.keynav_set_content_rows(
-            (0..self.vaults.cur().known_hosts.len())
-                .map(|i| vec![crate::keynav::NavItem::KnownHost(i)])
-                .collect(),
-        );
+        let available = (self.cur_window_size().width
+            - self.vault_rail_width()
+            - self.side_strip_reserve()
+            - 2.0 * crate::widgets::PAGE_GUTTER)
+            .max(0.0);
+        let cols = crate::widgets::card_grid_columns(available, crate::app::CARD_WIDTH, 10.0);
+        let order: Vec<_> =
+            (0..self.vaults.cur().known_hosts.len()).map(crate::keynav::NavItem::KnownHost).collect();
+        self.keynav_set_content_rows(order.chunks(cols).map(<[_]>::to_vec).collect());
 
         for (idx, kh) in self.vaults.cur().known_hosts.iter().enumerate() {
             let kb_selected = self.kn().selected_in(crate::keynav::FocusZone::Content)
@@ -127,32 +95,26 @@ impl Oryxis {
                 .format("%Y-%m-%d %H:%M")
                 .to_string();
 
-            // Bordered destructive style, matching the Logs per-row
-            // "Delete" button. Opens the confirm dialog first.
-            let del_btn = button(
-                container(
-                    text(t("remove"))
-                        .size(11)
-                        .color(OryxisColors::t().error),
+            // The card's one action, behind the confirm dialog.
+            let del_btn = crate::views::terminal::icon_tooltip(
+                button(
+                    container(
+                        iced_fonts::lucide::trash().size(14).color(OryxisColors::t().text_secondary),
+                    )
+                    .center_x(Length::Fixed(26.0))
+                    .center_y(Length::Fixed(26.0)),
                 )
-                .padding(Padding { top: 4.0, right: 10.0, bottom: 4.0, left: 10.0 }),
-            )
-            .on_press(Message::KnownHost(KnownHostMessage::RequestDeleteKnownHost(idx)))
-            .style(|_, status| {
-                let bg = match status {
-                    BtnStatus::Hovered => Color { a: 0.15, ..OryxisColors::t().error },
-                    _ => Color::TRANSPARENT,
-                };
-                button::Style {
-                    background: Some(Background::Color(bg)),
-                    border: Border {
-                        radius: Radius::from(6.0),
-                        color: OryxisColors::t().error,
-                        width: 1.0,
-                    },
+                .padding(0)
+                .on_press(Message::KnownHost(KnownHostMessage::RequestDeleteKnownHost(idx)))
+                .style(|_, status| button::Style {
+                    background: matches!(status, BtnStatus::Hovered | BtnStatus::Pressed)
+                        .then(|| Background::Color(OryxisColors::t().bg_selected)),
+                    border: Border { radius: Radius::from(8.0), ..Default::default() },
                     ..Default::default()
-                }
-            });
+                })
+                .boxed(),
+                t("remove"),
+            );
 
             // Privacy Mode masks the hostname:port; the eye toggle in the
             // toolbar reveals. Known hosts aren't tied to a saved connection,
@@ -166,44 +128,74 @@ impl Oryxis {
 
             let entry = container(
                 dir_row(vec![
-                    iced_fonts::lucide::shield_check().size(14).color(OryxisColors::t().success).boxed(),
-                    Space::new().width(12).boxed(),
+                    crate::widgets::host_icon(
+                        crate::widgets::resolve_host_icon_style(
+                            None,
+                            &self.vaults.cur().prefs.default_host_icon,
+                        ),
+                        crate::theme::tile_bg(),
+                        &kh.hostname,
+                        Some(crate::ui_icons::Ico::Fingerprint.view(20.0, Color::WHITE)),
+                        40.0,
+                    ),
+                    Space::new().width(10).boxed(),
                     column![
-                        text(host_title).size(13).color(OryxisColors::t().text_primary),
+                        text(host_title)
+                            .size(14)
+                            .font(crate::theme::system_ui_medium())
+                            .color(OryxisColors::t().text_primary)
+                            .wrapping(iced::widget::text::Wrapping::None),
                         Space::new().height(2),
-                        text(format!("{} · {}", kh.key_type, fp_short)).size(10).color(OryxisColors::t().text_muted).font(iced::Font::MONOSPACE),
-                        Space::new().height(2),
-                        text(format!("{} {}", t("last_seen"), seen)).size(10).color(OryxisColors::t().text_muted),
+                        text(kh.key_type.clone())
+                            .size(11)
+                            .color(OryxisColors::t().text_secondary)
+                            .wrapping(iced::widget::text::Wrapping::None),
                     ]
                     .width(Length::Fill)
                     .align_x(crate::widgets::dir_align_x())
+                    .clip(true)
                     .boxed(),
-                    Space::new().width(12).boxed(),
-                    del_btn.boxed(),
+                    Space::new().width(8).boxed(),
+                    del_btn,
                 ]).align_y(iced::Alignment::Center),
             )
-            .padding(Padding { top: 10.0, right: 16.0, bottom: 10.0, left: 16.0 })
+            .padding(Padding { top: 10.0, right: 12.0, bottom: 10.0, left: 12.0 })
             .width(Length::Fill)
             .style(|_| container::Style {
                 background: Some(Background::Color(OryxisColors::t().bg_surface)),
-                border: Border { radius: Radius::from(8.0), ..Default::default() },
+                border: Border { radius: Radius::from(12.0), ..Default::default() },
                 ..Default::default()
             });
-
-            rows.push(crate::widgets::select_ring_opt(
+            // The fingerprint and the last visit read on hover.
+            let entry = crate::views::terminal::icon_tooltip_owned(
                 entry.boxed(),
-                8.0,
+                format!("{fp_short}\n{} {seen}", t("last_seen")),
+            );
+
+            cards.push(crate::widgets::select_ring_opt(
+                entry,
+                12.0,
                 kb_selected.then(|| OryxisColors::t().accent),
             ));
-            rows.push(Space::new().height(6).boxed());
         }
 
         let list = scrollable(
-            column(rows).padding(Padding { top: 0.0, right: 24.0, bottom: 24.0, left: 24.0 }),
+            column![
+                crate::widgets::section_title(t("known_hosts")),
+                crate::widgets::distribute_card_grid(cards, cols, 10.0, 10.0),
+            ]
+            .padding(Padding {
+                top: 0.0,
+                right: crate::widgets::PAGE_GUTTER,
+                bottom: 24.0,
+                left: crate::widgets::PAGE_GUTTER,
+            }),
         )
         // Stable id so the keyboard router can keep the selected row
         // scrolled into view.
         .id(iced::widget::Id::new("known-hosts-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .height(Length::Fill);
 
         column![toolbar, list]

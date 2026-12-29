@@ -13,11 +13,11 @@ use super::*;
 /// Windows, Segoe UI's `+` renders much chunkier than the codicon
 /// `−` / `□` / `✕` glyphs right next to it, breaking visual rhythm.
 pub(crate) fn new_tab_btn<'a>(inline: bool) -> Element<'a, Message> {
-    let hover_color = OryxisColors::t().text_secondary;
-    let height = if inline { BAR_HEIGHT - 8.0 } else { BAR_HEIGHT };
-    let radius = if inline { 6.0 } else { 0.0 };
+    let hover_color = chrome_look().icon;
+    let height = if inline { TAB_ROW_HEIGHT } else { BAR_HEIGHT };
+    let radius = if inline { 8.0 } else { 0.0 };
     let btn = button(
-        container(iced_fonts::lucide::plus().size(15).color(hover_color))
+        container(iced_fonts::lucide::plus().size(17).color(hover_color))
             .center(Length::Fixed(height))
             .height(Length::Fixed(height)),
     )
@@ -68,7 +68,7 @@ pub(crate) fn drag_spacer<'a>() -> Element<'a, Message> {
 /// how many tabs are open, so the user has a discoverable escape hatch
 /// from a packed tab strip.
 pub(crate) fn tab_jump_btn<'a>() -> Element<'a, Message> {
-    let hover_color = OryxisColors::t().text_secondary;
+    let hover_color = chrome_look().icon;
     button(
         container(
             text("\u{22EF}") // horizontal ellipsis ⋯
@@ -107,7 +107,7 @@ pub(crate) fn sidebar_btn<'a>(
     cell_w: f32,
     cell_h: f32,
 ) -> Element<'a, Message> {
-    let hover_color = OryxisColors::t().text_secondary;
+    let hover_color = chrome_look().icon;
     let (glyph, tip) = match side {
         crate::state::SidebarSide::Left => {
             (iced_fonts::lucide::panel_left(), crate::i18n::t("sidebar_toggle_left"))
@@ -144,21 +144,19 @@ pub(crate) fn sidebar_btn<'a>(
 /// menu is open the button paints with the accent hover state so the
 /// click affordance reads as "active control" instead of a stray glyph.
 pub(crate) fn burger_menu_btn<'a>(is_open: bool) -> Element<'a, Message> {
-    let hover_color = OryxisColors::t().text_secondary;
+    let hover_color = chrome_look().icon;
     let resting_bg = if is_open {
         Color { a: 0.2, ..hover_color }
     } else {
         Color::TRANSPARENT
     };
-    // Symmetric padding around the glyph (no fixed-width `center`,
-    // which left an empty right gap that read as a margin), so the
-    // burger is all padding and no margin.
+    // All padding, no margin: the whole corner is the hit target.
     button(
         container(
-            iced_fonts::lucide::menu().size(15).color(hover_color),
+            iced_fonts::lucide::menu().size(18).color(hover_color),
         )
         .center_y(Length::Fixed(BAR_HEIGHT))
-        .padding(Padding { top: 0.0, right: 11.0, bottom: 0.0, left: 11.0 }),
+        .padding(Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 15.0 }),
     )
     .on_press(Message::Tabs(TabsMessage::ToggleBurgerMenu))
     .padding(0)
@@ -180,7 +178,7 @@ pub(crate) fn burger_menu_btn<'a>(is_open: bool) -> Element<'a, Message> {
 /// Minimize / maximize / close glyph button for the window chrome.
 /// Fills the full cell height (no padding) so hover backgrounds reach
 /// the very top and bottom edges, same behaviour as Windows / VS Code.
-/// The bars use the standard 46 x BAR_HEIGHT cell; the side strip's
+/// The bars use the standard BAR_HEIGHT cell; the side strip's
 /// header (hidden top bar) passes a compact cell.
 pub(crate) fn window_btn<'a>(
     icon: iced::widget::Text<'a>,
@@ -190,7 +188,7 @@ pub(crate) fn window_btn<'a>(
     cell_h: f32,
 ) -> Element<'a, Message> {
     button(
-        container(icon.size(15).color(OryxisColors::t().text_secondary))
+        container(icon.size(14).color(chrome_look().icon))
             .center(Length::Fixed(cell_w))
             .height(Length::Fixed(cell_h)),
     )
@@ -209,4 +207,16 @@ pub(crate) fn window_btn<'a>(
         }
     })
     .boxed()
+}
+
+/// The rule between the fixed area pills and the open tabs.
+pub(crate) fn pill_divider<'a>() -> Element<'a, Message> {
+    let look = chrome_look();
+    let color = crate::theme::mix(look.bg, look.icon, 0.35);
+    container(Space::new().width(1).height(TAB_HEIGHT))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            ..Default::default()
+        })
+        .boxed()
 }

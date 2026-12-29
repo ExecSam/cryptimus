@@ -10,7 +10,7 @@ impl Oryxis {
         // Channel-aware build string: nightly builds append the
         // channel + short commit so a nightly user sees exactly what
         // they're running, not just the base version number.
-        let version_str = format!("Oryxis {}", crate::update::build_label());
+        let version_str = format!("Cryptimus {}", crate::update::build_label());
         // Logo beside the name + tagline, like the lock screen.
         let about_header = dir_row(vec![
             iced::widget::svg(self.logo_handle.clone())
@@ -55,13 +55,13 @@ impl Oryxis {
             },
             self.settings_nav_slot(
                 crate::keynav::RowAction::activate(Message::OpenUrl(
-                    "https://oryxis.app/".to_string(),
+                    "https://github.com/ExecSam/cryptimus".to_string(),
                 )),
                 8.0,
                 crate::widgets::settings_row_link(
-                    crate::i18n::t("website"),
-                    "oryxis.app".into(),
-                    "https://oryxis.app/".into(),
+                    crate::i18n::t("github"),
+                    "github.com/ExecSam/cryptimus".into(),
+                    "https://github.com/ExecSam/cryptimus".into(),
                 ),
             ),
             Space::new().height(6),
@@ -71,8 +71,8 @@ impl Oryxis {
                 )),
                 8.0,
                 crate::widgets::settings_row_link(
-                    crate::i18n::t("github"),
-                    "github.com/wilsonglasser/oryxis".into(),
+                    crate::i18n::t("based_on"),
+                    "Oryxis, by Wilson Glasser".into(),
                     "https://github.com/wilsonglasser/oryxis".into(),
                 ),
             ),
@@ -173,6 +173,8 @@ impl Oryxis {
         // Stable id so the keyboard router can keep the selected row
         // in view.
         .id(iced::widget::Id::new("settings-about-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .on_scroll(|s| Message::Settings(SettingsMessage::SectionScrolled(s.viewport.relative_offset().y)))
         .height(Length::Fill)
         .boxed()

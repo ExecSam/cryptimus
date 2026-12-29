@@ -348,7 +348,8 @@ impl Oryxis {
         // Theme: swatch-preview cards (live repaint on pick). The
         // "follow app theme" card is the None sentinel.
         let mut theme_col = iced::widget::Column::<iced::Element<'_, _>>::new().spacing(8).width(Length::Fill);
-        for card in self.sidebar_theme_cards(conn.terminal_theme.as_deref(), |v| Message::Editor(EditorMessage::HostConfigThemeChanged(v))) {
+        let theme = conn.terminal_theme.as_deref().map(|t| self.terminal_theme_name_now(t));
+        for card in self.sidebar_theme_cards(theme.as_deref(), |v| Message::Editor(EditorMessage::HostConfigThemeChanged(v))) {
             theme_col = theme_col.push(card);
         }
 

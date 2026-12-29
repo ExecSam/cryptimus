@@ -83,6 +83,16 @@ impl Oryxis {
             }
             MultiVaultMessage::HostTransferSubmit => self.submit_host_transfer(),
             MultiVaultMessage::HostTransferDone(Ok(report)) => self.finish_host_transfer(report),
+            MultiVaultMessage::HostTransferRefused(target) => {
+                // Counted on the vault itself: its lock screen waits too.
+                if self.vaults.all().any(|v| v.id == target) {
+                    let previous = self.vaults.act_on(target);
+                    self.vaults.cur_mut().vault_ui.unlock_missed(std::time::Instant::now());
+                    self.vaults.act_back(previous);
+                }
+                let error = crate::i18n::t("host_transfer_wrong_password").to_string();
+                self.handle_host_transfer(MultiVaultMessage::HostTransferDone(Err(error)))
+            }
             MultiVaultMessage::HostTransferDone(Err(error)) => {
                 if let Some(form) = self.host_transfer.as_mut() {
                     form.busy = false;
@@ -225,6 +235,12 @@ impl Oryxis {
         if matches!(access, TargetAccess::Worker { password: true }) && form.password.is_empty() {
             return crate::widgets::focus_input(iced::widget::Id::new(HOST_TRANSFER_PASSWORD_INPUT));
         }
+        // The lock screen's pause after wrong passwords, for a vault that is
+        // locked here: this dialog asks for the same one.
+        let locked = self.vaults.all().find(|v| v.id == target).map(|v| &v.vault_ui);
+        if let Some(wait) = locked.and_then(|ui| ui.unlock_wait(std::time::Instant::now())) {
+            return fail(self, crate::dispatch_vault::unlock_wait_text(wait));
+        }
         let payload = match self.vaults.cur().store.as_ref().map(|s| oryxis_vault::transfer_payload(s, &hosts)) {
             Some(Ok(payload)) => payload,
             Some(Err(e)) => return fail(self, e.to_string()),
@@ -272,10 +288,20 @@ impl Oryxis {
                     async move {
                         tokio::task::spawn_blocking(move || write_on_worker(&path, secret, payload))
                             .await
-                            .unwrap_or_else(|e| Err(e.to_string()))
+                            .unwrap_or_else(|e| Err(oryxis_vault::VaultError::Io(std::io::Error::other(e))))
                     },
                     move |result| {
-                        Message::MultiVault(MultiVaultMessage::HostTransferDone(result.map(|()| report.clone())))
+                        Message::MultiVault(match result {
+                            Ok(()) => MultiVaultMessage::HostTransferDone(Ok(report.clone())),
+                            Err(oryxis_vault::VaultError::InvalidPassword) => {
+                                MultiVaultMessage::HostTransferRefused(target)
+                            }
+                            // No password was ever set there.
+                            Err(oryxis_vault::VaultError::Locked) => MultiVaultMessage::HostTransferDone(Err(
+                                crate::i18n::t("host_transfer_not_set_up").to_string(),
+                            )),
+                            Err(e) => MultiVaultMessage::HostTransferDone(Err(e.to_string())),
+                        })
                     },
                 )
             }
@@ -340,19 +366,13 @@ fn write_on_worker(
     path: &std::path::Path,
     password: Option<zeroize::Zeroizing<String>>,
     payload: oryxis_vault::TransferPayload,
-) -> Result<(), String> {
-    let mut store = oryxis_vault::VaultStore::open(path).map_err(|e| e.to_string())?;
-    if !store.has_master_password().map_err(|e| e.to_string())? {
-        return Err(crate::i18n::t("host_transfer_not_set_up").to_string());
-    }
+) -> Result<(), oryxis_vault::VaultError> {
+    let mut store = oryxis_vault::VaultStore::open(path)?;
     match password {
-        Some(password) => store.unlock(&password).map_err(|e| match e {
-            oryxis_vault::VaultError::InvalidPassword => crate::i18n::t("host_transfer_wrong_password").to_string(),
-            e => e.to_string(),
-        })?,
-        None => store.open_without_password().map_err(|e| e.to_string())?,
+        Some(password) => store.unlock(&password)?,
+        None => store.open_without_password()?,
     }
-    oryxis_vault::apply_transfer(&store, payload).map_err(|e| e.to_string())?;
+    oryxis_vault::apply_transfer(&store, payload)?;
     store.lock();
     if let Err(e) = oryxis_vault::change_notice::announce("oryxis") {
         tracing::warn!("host transfer: change notice not written: {e}");

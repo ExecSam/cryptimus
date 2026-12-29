@@ -311,12 +311,7 @@ impl Oryxis {
                         .size(12)
                         .style(crate::widgets::rounded_input_style);
                     let row = dir_row(vec![
-                        crate::views::sftp::file_icon(
-                            &entry.name,
-                            entry.is_dir,
-                            entry.is_symlink,
-                        )
-                        .boxed(),
+                        crate::views::sftp::file_icon(entry.is_dir, entry.is_symlink),
                         Space::new().width(8).boxed(),
                         field.boxed(),
                     ])
@@ -549,7 +544,7 @@ impl Oryxis {
         // folder `key_activate` IS the navigate message, which is what
         // makes this one clone instead of a new parameter.
         let icon: Element<'a, Message> =
-            crate::views::sftp::file_icon(name, is_dir, is_symlink).boxed();
+            crate::views::sftp::file_icon(is_dir, is_symlink);
         let icon_cell: Element<'a, Message> = if is_dir {
             MouseArea::new(icon)
                 .on_press(key_activate.clone())

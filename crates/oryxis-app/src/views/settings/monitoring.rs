@@ -97,6 +97,8 @@ impl Oryxis {
                 .padding(Padding { top: 24.0, right: 24.0, bottom: 24.0, left: 24.0 }),
         )
         .id(iced::widget::Id::new("settings-monitoring-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .on_scroll(|s| Message::Settings(SettingsMessage::SectionScrolled(s.viewport.relative_offset().y)))
         .height(Length::Fill)
         .boxed()

@@ -2,7 +2,7 @@
 //! saying which AI clients already have Oryxis with the button that
 //! opens the "Connect a client" dialog, and that dialog (the client
 //! list with logos, installed first, and the selected client's setup by
-//! hand: token, snippet, path, vault password).
+//! hand: token, snippet, path).
 
 use super::*;
 use iced::widget::column;
@@ -186,7 +186,7 @@ enum ClientState {
 
 /// One client on the "Connect a client" list: logo, name and where its
 /// config lives, then its state and action. An installed client says so
-/// and offers Reinstall (a new token or vault password needs a rewrite);
+/// and offers Reinstall (a new token needs a rewrite);
 /// a detected one gets Install (it writes into the client's own file);
 /// the rest say "Not found" and offer Copy. Clicking the row itself
 /// opens the client's setup under the list.
@@ -429,6 +429,8 @@ pub(super) fn mcp_connect_modal(app: &Oryxis) -> Element<'_, Message> {
     let detail: Element<'_, Message> = if mcp.show_info {
         scrollable(container(mcp_info_panel(app)).padding(Padding { top: 0.0, right: 12.0, bottom: 0.0, left: 0.0 }))
             .id(iced::widget::Id::new("mcp-connect-detail-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .height(Length::FillPortion(6))
             .boxed()
     } else {
@@ -450,6 +452,8 @@ pub(super) fn mcp_connect_modal(app: &Oryxis) -> Element<'_, Message> {
         container(
             scrollable(client_list(app))
                 .id(iced::widget::Id::new("mcp-connect-list-scroll"))
+                .direction(crate::widgets::thin_scroll())
+                .style(crate::widgets::thin_scroll_style)
                 .height(Length::Fill),
         )
         .height(Length::FillPortion(5))
@@ -486,7 +490,7 @@ fn code_block<'a>(content: &str) -> Element<'a, Message> {
 }
 
 /// The selected client's setup by hand, under the dialog's client
-/// list: token, snippet, config path, vault password, and Install /
+/// list: token, snippet, config path, and Install /
 /// Copy / Close.
 /// Takes the app so every interactive control can record a settings
 /// keynav slot, which also means construction below strictly follows
@@ -499,15 +503,13 @@ fn mcp_info_panel(app: &crate::app::Oryxis) -> Element<'_, Message> {
     let target_wsl = app.vaults.cur().mcp.target_wsl;
     let client = app.vaults.cur().mcp.client;
     let client_detected = app.vaults.cur().mcp.detected.contains(&client);
-    let vault_pw = app.mcp_vault_pw();
 
     // `target_wsl` switches the snippet (and the Copy / Install button
     // targets, handled in dispatch) between the native client and a
     // Claude Code / Cursor running inside WSL. The toggle that flips it
     // is Windows-only, so on other platforms this stays false.
     // The snippet obeys the SAME visibility the token row does: it
-    // spells out the token and, when embedded, the vault password, so
-    // revealing one and hiding the other would be a mask in name only.
+    // spells out the token, so revealing one and hiding the other would be a mask in name only.
     // Copy / Install rebuild the JSON from state and always carry the
     // real values.
     let json_text = mcp_config_snippet_display(client, &app.mcp_secrets(), target_wsl, token_visible);
@@ -588,10 +590,8 @@ fn mcp_info_panel(app: &crate::app::Oryxis) -> Element<'_, Message> {
     });
 
     // Token row: shows the active MCP token (masked by default), with
-    // show/hide, copy, and regenerate affordances. Show/Hide governs
-    // every secret on the panel, this row and the snippet below, which
-    // is where the token and the opt-in vault password are spelled out
-    // again.
+    // show/hide, copy, and regenerate affordances. Show/Hide governs this
+    // row and the snippet below, where the token is spelled out again.
     let token_display: String = if token.is_empty() {
         crate::i18n::t("mcp_token_unset").to_string()
     } else if token_visible {
@@ -676,11 +676,7 @@ fn mcp_info_panel(app: &crate::app::Oryxis) -> Element<'_, Message> {
         })
         .boxed(),
     ];
-    // The reveal is offered whenever the panel holds a secret at all: a
-    // vault whose auth token is unset can still carry an embedded master
-    // password in the snippet, and a masked value with no way back would
-    // be worse than showing it.
-    if !token.is_empty() || vault_pw.is_some() {
+    if !token.is_empty() {
         token_items.push(Space::new().width(8).boxed());
         token_items.push(app.modal_nav_slot(
             crate::keynav::RowAction::activate(Message::Mcp(McpMessage::ToggleMcpTokenVisibility)),
@@ -752,9 +748,8 @@ fn mcp_info_panel(app: &crate::app::Oryxis) -> Element<'_, Message> {
     }
 
     // The install verdict arrives on its own, so it fills a slot that
-    // is always there: pushed only once it landed, it shifted the vault
-    // password block below and dropped the focus of its typed
-    // confirmation.
+    // is always there: pushed only once it landed, it would shift what
+    // follows it.
     let mut install_slot = iced::widget::Column::<iced::Element<'_, _>>::new();
     if let Some(Err(e)) = install_status {
         install_slot = install_slot
@@ -767,156 +762,18 @@ fn mcp_info_panel(app: &crate::app::Oryxis) -> Element<'_, Message> {
     }
     info_col = info_col.push(install_slot.boxed());
 
-    // ── Vault password (ORYXIS_VAULT_PASSWORD) ──
-    // A password-protected vault makes the MCP server exit at startup
-    // unless the client passes the master password, which MCP clients
-    // report as a failed connection (issue #72). Surface that here and
-    // offer to embed the password after an explicit typed confirmation;
-    // without a master password the static note still explains the
-    // variable for users who add one later.
-    info_col = info_col.push(Space::new().height(8).boxed());
-    if !app.vaults.cur().vault_ui.has_user_password {
-        info_col = info_col.push(
-            text(crate::i18n::t("mcp_info_vault_password_note").replacen("{var}", &app.mcp_secrets().names.password, 1))
-                .size(11)
-                .color(OryxisColors::t().text_muted).boxed(),
-        );
-    } else if app.vaults.cur().mcp.include_vault_password {
+    // A protected vault needs its password in the server's environment,
+    // which only the user can put there: the app writes it nowhere. And
+    // only this app's own server reads an encrypted file at all.
+    if app.vaults.cur().vault_ui.has_user_password {
+        let note = if crate::mcp_install::opens_encrypted_vaults() {
+            t("mcp_vault_pw_note").replacen("{var}", &app.mcp_secrets().names.password, 1)
+        } else {
+            t("mcp_cannot_open_encrypted").to_string()
+        };
         info_col = info_col
-            .push(
-                crate::widgets::dir_row(vec![
-                    text(crate::i18n::t("mcp_vault_pw_included"))
-                        .size(11)
-                        .color(OryxisColors::t().success)
-                        .boxed(),
-                    Space::new().width(8).boxed(),
-                    app.modal_nav_slot(
-                        crate::keynav::RowAction::activate(Message::Mcp(McpMessage::McpVaultPwRemove)),
-                        6.0,
-                        false,
-                        token_action_btn(
-                            crate::i18n::t("remove"),
-                            OryxisColors::t().warning,
-                            Message::Mcp(McpMessage::McpVaultPwRemove),
-                        ),
-                    ),
-                ])
-                .align_y(iced::Alignment::Center).boxed(),
-            )
-            .push(Space::new().height(4).boxed())
-            .push(
-                text(crate::i18n::t("mcp_vault_pw_plaintext_warning"))
-                    .size(10)
-                    .color(OryxisColors::t().warning).boxed(),
-            );
-    } else if let Some(typed) = &app.vaults.cur().mcp.vault_pw_prompt {
-        // Typed confirmation: embedding only happens after the user
-        // proves they know the master password, so an unattended
-        // unlocked app can't be used to exfiltrate it into a file.
-        let input_id = iced::widget::Id::new("mcp-vault-pw");
-        let pw_input = app.modal_nav_slot(
-            crate::keynav::RowAction::input(input_id.clone()),
-            6.0,
-            false,
-            iced::widget::text_input(crate::i18n::t("mcp_vault_pw_placeholder"), typed)
-                .id(input_id)
-                .secure(true)
-                .on_input(|v| Message::Mcp(McpMessage::McpVaultPwInput(v)))
-                .on_submit(Message::Mcp(McpMessage::McpVaultPwConfirm))
-                .padding(8)
-                .size(12)
-                .width(240)
-                .style(crate::widgets::rounded_input_style)
-                .boxed(),
-        );
-        info_col = info_col
-            .push(
-                text(crate::i18n::t("mcp_vault_pw_confirm_prompt"))
-                    .size(11)
-                    .color(OryxisColors::t().text_secondary).boxed(),
-            )
-            .push(Space::new().height(6).boxed())
-            .push(
-                crate::widgets::dir_row(vec![
-                    pw_input,
-                    Space::new().width(6).boxed(),
-                    app.modal_nav_slot(
-                        crate::keynav::RowAction::activate(Message::Mcp(McpMessage::McpVaultPwConfirm)),
-                        6.0,
-                        false,
-                        token_action_btn(
-                            crate::i18n::t("mcp_vault_pw_confirm"),
-                            OryxisColors::t().success,
-                            Message::Mcp(McpMessage::McpVaultPwConfirm),
-                        ),
-                    ),
-                    Space::new().width(6).boxed(),
-                    app.modal_nav_slot(
-                        crate::keynav::RowAction::activate(Message::Mcp(McpMessage::McpVaultPwPromptCancel)),
-                        6.0,
-                        false,
-                        token_action_btn(
-                            crate::i18n::t("cancel"),
-                            OryxisColors::t().text_secondary,
-                            Message::Mcp(McpMessage::McpVaultPwPromptCancel),
-                        ),
-                    ),
-                ])
-                .align_y(iced::Alignment::Center).boxed(),
-            );
-        if app.vaults.cur().mcp.vault_pw_error {
-            info_col = info_col.push(Space::new().height(4).boxed()).push(
-                text(crate::i18n::t("mcp_vault_pw_wrong"))
-                    .size(11)
-                    .color(OryxisColors::t().error).boxed(),
-            );
-        }
-        info_col = info_col.push(Space::new().height(4).boxed()).push(
-            text(crate::i18n::t("mcp_vault_pw_plaintext_warning"))
-                .size(10)
-                .color(OryxisColors::t().text_muted).boxed(),
-        );
-    } else {
-        info_col = info_col
-            .push(
-                text(crate::i18n::t("mcp_vault_pw_note").replacen("{var}", &app.mcp_secrets().names.password, 1))
-                    .size(11)
-                    .color(OryxisColors::t().warning).boxed(),
-            )
-            .push(Space::new().height(6).boxed())
-            .push(app.modal_nav_slot(
-                crate::keynav::RowAction::activate(Message::Mcp(McpMessage::McpVaultPwPromptOpen)),
-                6.0,
-                false,
-                token_action_btn(
-                    crate::i18n::t("mcp_vault_pw_include"),
-                    OryxisColors::t().accent,
-                    Message::Mcp(McpMessage::McpVaultPwPromptOpen),
-                ),
-            ));
-        // Outcome of the last Remove: confirm the scrub, or surface a
-        // failure so the user is never told the credential is gone while
-        // it lingers on disk.
-        match &app.vaults.cur().mcp.vault_pw_strip_status {
-            Some(Ok(())) => {
-                info_col = info_col.push(Space::new().height(6).boxed()).push(
-                    text(crate::i18n::t("mcp_vault_pw_removed"))
-                        .size(10)
-                        .color(OryxisColors::t().text_muted).boxed(),
-                );
-            }
-            Some(Err(e)) => {
-                info_col = info_col.push(Space::new().height(6).boxed()).push(
-                    text(format!(
-                        "{} {e}",
-                        crate::i18n::t("mcp_vault_pw_remove_failed")
-                    ))
-                    .size(10)
-                    .color(OryxisColors::t().error).boxed(),
-                );
-            }
-            None => {}
-        }
+            .push(Space::new().height(8).boxed())
+            .push(text(note).size(11).color(OryxisColors::t().warning).boxed());
     }
 
     info_col = info_col

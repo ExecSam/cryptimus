@@ -25,7 +25,7 @@ impl Oryxis {
     // a labelled button is (content + 20). These are the *real* rendered
     // widths, used so the collapse tiers fire at the right window size
     // (estimating low made the search collapse while space was still free).
-    const TB_ICON: f32 = 44.0; // square icon button (sort, view toggle, search/overflow icon)
+    const TB_ICON: f32 = crate::widgets::HEADER_GLYPH_W; // square icon button (sort, view toggle, search/overflow icon)
     const TB_SEARCH_MIN: f32 = 180.0; // smallest inline search worth keeping
     const TB_GAP_SC: f32 = 10.0; // gap between the search slot and the cluster
     const TB_GAP_BS: f32 = 12.0; // gap between breadcrumb and search (Hosts only)
@@ -49,12 +49,12 @@ impl Oryxis {
                     - nav_width
                     - self.side_strip_reserve()
                     - panel
-                    - 48.0)
+                    - 2.0 * crate::widgets::PAGE_GUTTER)
                     .max(0.0);
                 let cols = crate::widgets::card_grid_columns(
                     available,
                     crate::app::CARD_WIDTH,
-                    12.0,
+                    10.0,
                 );
                 let toggle = if cols > 1 { Self::TB_ICON + 6.0 } else { 0.0 };
                 // Multi-select mode toggle (issue #230): an icon square
@@ -72,19 +72,13 @@ impl Oryxis {
                 } else {
                     0.0
                 };
-                // Action button: none inside a dynamic group, "Discover"
-                // inside a cloud-linked folder, else the "+ Host" split.
-                let action = match self.cur_nav().active_group {
-                    Some(_) if self.active_group_is_dynamic() => 0.0,
-                    Some(_) => 115.0,
-                    None => 113.0,
-                };
-                // Listed in the order the row renders them: the icon
-                // squares, then the primary action past its 8px gap.
-                toggle + tag_filter + Self::TB_ICON + multi_select + 8.0 + action
+                // Main action (none inside a dynamic group), then the
+                // Terminal and Serial links.
+                let action = if self.active_group_is_dynamic() { 0.0 } else { 134.0 };
+                action + 12.0 + 105.0 + 8.0 + 90.0 + 20.0
+                    + toggle + tag_filter + Self::TB_ICON + multi_select
             }
-            // sort(44) + gap(8) + the "+ Add" split(~113).
-            View::Keys => Self::TB_ICON + 8.0 + 113.0,
+            View::Keys => Self::TB_ICON + 6.0 + 134.0 + 10.0 + 114.0,
             // [tag filter(44+6)] + sort(44) + gap(8) + "+ Snippet"(~92).
             View::Snippets => {
                 let tag_filter = if !self.distinct_snippet_tags().is_empty()
@@ -94,15 +88,15 @@ impl Oryxis {
                 } else {
                     0.0
                 };
-                tag_filter + Self::TB_ICON + 8.0 + 92.0
+                tag_filter + Self::TB_ICON + 6.0 + 120.0
             }
-            View::Cloud => 95.0,            // "+ Account"
-            View::PortForwarding => 92.0,   // "+ Port Forward"
+            View::Cloud => 130.0,
+            View::PortForwarding => 145.0,
             View::Proxies => {
                 if self.vaults.cur().proxy_identity_form.visible {
                     0.0
                 } else {
-                    113.0 // "+ Add" split
+                    110.0
                 }
             }
             // range label + prev/next pager(48 each) + "Clear all"(~98).
@@ -165,6 +159,24 @@ impl Oryxis {
     /// threshold sits above the collapse one because `cluster_w > TB_ICON`,
     /// so a collapsed search always implies overflowed buttons.
     pub(crate) fn toolbar_tiers(&self) -> (bool, bool) {
+        match self.cur_view() {
+            // Hosts puts the search on a row of its own, so the field and
+            // the buttons fold independently.
+            View::Dashboard => {
+                let w = self.toolbar_content_width();
+                let lead = self.toolbar_leading_width().min(Self::TB_BC_FLOOR);
+                return (
+                    w < lead + Self::TB_GAP_BS + Self::TB_SEARCH_MIN,
+                    w < self.toolbar_cluster_width(),
+                );
+            }
+            // The one-row headers carry the search as a glyph.
+            View::Keys | View::Snippets | View::PortForwarding | View::Cloud | View::Proxies => {
+                let w = self.toolbar_content_width();
+                return (true, w < self.toolbar_cluster_width() + Self::TB_ICON + 6.0);
+            }
+            _ => {}
+        }
         let leading_w = self.toolbar_leading_width();
         let cluster_w = self.toolbar_cluster_width();
         let in_group = leading_w > 0.0;
@@ -215,6 +227,44 @@ impl Oryxis {
             .boxed();
         }
         self.vault_search_field()
+    }
+
+    /// The leading half of a page header: the page's main action, or the
+    /// "â‹¯" that carries the whole cluster where it no longer fits.
+    pub(crate) fn page_header_lead<'a>(
+        &'a self,
+        overflow: bool,
+        primary: Element<'a, Message>,
+    ) -> Vec<Element<'a, Message>> {
+        if !overflow {
+            return vec![self.keynav_toolbar_slot(crate::keynav::ToolbarItem::Primary, primary)];
+        }
+        self.keynav_toolbar_zero_trigger_bounds();
+        vec![self.keynav_toolbar_slot(
+            crate::keynav::ToolbarItem::Overflow,
+            crate::widgets::bounds_reporter(
+                crate::widgets::toolbar_overflow_icon(matches!(
+                    self.cur_overlay().map(|o| &o.content),
+                    Some(crate::state::OverlayContent::ToolbarOverflow)
+                )),
+                self.toolbar_overflow_btn_bounds.clone(),
+            ),
+        )]
+    }
+
+    /// The header's search (a glyph that opens the field) with the slack
+    /// before it, so everything after it sits on the trailing edge.
+    pub(crate) fn page_header_search<'a>(
+        &'a self,
+        items: &mut Vec<Element<'a, Message>>,
+        collapsed: bool,
+    ) {
+        let slot = self.vault_search_slot(collapsed);
+        items.push(if collapsed && !self.active_view_search_empty() {
+            self.keynav_toolbar_slot(crate::keynav::ToolbarItem::SearchIcon, slot)
+        } else {
+            slot
+        });
     }
 
     pub(crate) fn vault_search_field(&self) -> Element<'_, Message> {
@@ -295,8 +345,11 @@ impl Oryxis {
         // the field. Enter itself is consumed by the keyboard router
         // (`keynav_activate`), which already owns plain Enter in the vault
         // area; wiring `.on_submit` here too would double-dispatch.
-        let quick_hint = self.cur_view() == View::Dashboard
-            && self.dashboard_quick_connect_target(&self.cur_nav().host_search).is_some();
+        let dashboard = self.cur_view() == View::Dashboard;
+        // The line typed so far dials somewhere: "Connect" goes live.
+        let quick = dashboard
+            .then(|| self.dashboard_quick_connect_target(&self.cur_nav().host_search))
+            .flatten();
         // History only: the "search in session content" toggle floats
         // inside the field's trailing edge, so it travels with the
         // search box (including into the collapsed-search overlay).
@@ -310,22 +363,22 @@ impl Oryxis {
             .id(iced::widget::Id::new(id))
             .on_input(on_input)
             .padding(Padding {
-                top: 9.0,
+                top: if dashboard { 9.0 } else { 8.0 },
                 // Leave room for the floating hint / toggle chip so the
                 // typed value never slides under it.
-                right: if quick_hint {
-                    120.0
+                right: if dashboard {
+                    100.0
                 } else if content_chip && !rtl {
                     40.0
                 } else {
                     12.0
                 },
-                bottom: 9.0,
+                bottom: if dashboard { 9.0 } else { 8.0 },
                 left: if content_chip && rtl { 40.0 } else { 12.0 },
             })
-            .size(13)
+            .size(14)
             .width(Length::Fill)
-            .style(crate::widgets::rounded_input_style)
+            .style(header_search_style)
             .align_x(dir_align_x());
         // The input is ALWAYS wrapped in the Stack, even without the hint
         // chip: returning a bare `TextInput` here and a `Stack` once the
@@ -334,31 +387,62 @@ impl Oryxis {
         // drops the input's focus mid-typing (reported on `rpi@1`, the
         // first keystroke where `user@host` parses).
         let mut stack = iced::widget::Stack::<iced::Element<'_, _>>::new().push(field.boxed()).width(Length::Fill);
-        if quick_hint {
-            // Same floating-chip pattern as the picker's hotkey affordance:
-            // a Stack overlay, so the chip takes no clicks and focus-on-click
-            // keeps working on the input below it.
-            let chip = iced::widget::container(
-                iced::widget::text(crate::i18n::t("quick_connect_hint"))
-                    .size(11)
-                    .color(OryxisColors::t().accent),
-            )
-            .padding(Padding { top: 2.0, right: 6.0, bottom: 2.0, left: 6.0 })
-            .style(|_| iced::widget::container::Style {
-                background: Some(iced::Background::Color(OryxisColors::t().bg_hover)),
-                border: iced::Border {
-                    radius: iced::border::Radius::from(4.0),
-                    ..Default::default()
-                },
-                ..Default::default()
+        if dashboard {
+            let live = quick.is_some();
+            let msg = quick.map(|conn| {
+                Message::Ssh(crate::app::SshMessage::QuickConnect(Box::new(
+                    crate::state::QuickConnectEntry::bare(conn),
+                )))
             });
-            let chip_overlay = iced::widget::container(chip)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(iced::alignment::Horizontal::Right)
-                .align_y(iced::alignment::Vertical::Center)
-                .padding(Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 0.0 });
-            stack = stack.push(chip_overlay.boxed());
+            let connect = button(
+                container(
+                    text(crate::i18n::t("connect"))
+                        .size(14)
+                        .line_height(1.0)
+                        .font(crate::theme::system_ui_bold())
+                        .color(if live {
+                            OryxisColors::t().button_text
+                        } else {
+                            crate::theme::faint_text()
+                        }),
+                )
+                .center_y(Length::Fixed(24.0))
+                .padding(Padding { top: 0.0, right: 12.0, bottom: 0.0, left: 12.0 }),
+            )
+            .padding(0)
+            .on_press_maybe(msg)
+            .style(move |_, status| {
+                let c = OryxisColors::t();
+                button::Style {
+                    background: Some(Background::Color(match status {
+                        _ if !live => c.bg_hover,
+                        iced::widget::button::Status::Hovered => c.button_bg_hover,
+                        _ => c.button_bg,
+                    })),
+                    border: Border { radius: Radius::from(6.0), ..Default::default() },
+                    ..Default::default()
+                }
+            });
+            let (align, pad) = if rtl {
+                (
+                    iced::alignment::Horizontal::Left,
+                    Padding { top: 0.0, right: 0.0, bottom: 0.0, left: 6.0 },
+                )
+            } else {
+                (
+                    iced::alignment::Horizontal::Right,
+                    Padding { top: 0.0, right: 6.0, bottom: 0.0, left: 0.0 },
+                )
+            };
+            stack = stack.push(
+                container(connect)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_x(align)
+                    .align_y(iced::alignment::Vertical::Center)
+                    .padding(pad)
+                    .boxed(),
+            );
         }
         if content_chip {
             // Toggle chip: accent-filled while on (like the tag-filter
@@ -641,17 +725,20 @@ impl Oryxis {
         let mut defs: Vec<SubnavPill> = vec![
             ("hosts", View::Dashboard),
             ("keychain", View::Keys),
-            ("snippets", View::Snippets),
             ("port_forwards", View::PortForwarding),
+            ("snippets", View::Snippets),
+            ("known_hosts", View::KnownHosts),
+            ("logs", View::History),
         ];
-        if self.logs_surface_visible() {
-            defs.push(("logs", View::History));
+        // Cloud Accounts and Proxies take a slot once there is one saved
+        // (or while open); the burger menu always lists both.
+        let vault = self.vaults.cur();
+        if !vault.cloud_profiles.is_empty() || self.cur_view() == View::Cloud {
+            defs.push(("cloud_accounts", View::Cloud));
         }
-        // Cloud Accounts / Proxies / Known Hosts were Settings sections
-        // in v0.7; they're now first-class vault surfaces.
-        defs.push(("cloud_accounts", View::Cloud));
-        defs.push(("proxies", View::Proxies));
-        defs.push(("known_hosts", View::KnownHosts));
+        if !vault.proxy_identities.is_empty() || self.cur_view() == View::Proxies {
+            defs.push(("proxies", View::Proxies));
+        }
         // Multi-host monitor dashboard (issue #95), a pill by owner
         // call; hidden with the master monitoring toggle like every
         // other trace of the feature (optional-features rule).
@@ -715,5 +802,25 @@ impl Oryxis {
             inline.push(active);
         }
         (inline, overflow)
+    }
+}
+
+/// The header's search field: a flat fill lighter than the band, lit only
+/// by its focus ring.
+fn header_search_style(
+    theme: &iced::Theme,
+    status: iced::widget::text_input::Status,
+) -> iced::widget::text_input::Style {
+    let c = OryxisColors::t();
+    let focused = matches!(status, iced::widget::text_input::Status::Focused { .. });
+    iced::widget::text_input::Style {
+        background: Background::Color(c.bg_selected),
+        border: Border {
+            radius: Radius::from(8.0),
+            width: 1.0,
+            color: if focused { c.border_focus } else { Color::TRANSPARENT },
+        },
+        placeholder: c.text_secondary,
+        ..crate::widgets::rounded_input_style(theme, status)
     }
 }

@@ -282,7 +282,7 @@ pub(crate) fn walk_remote_for_download<'a>(
             // batch stops and says which name, rather than landing a
             // folder with a file silently missing from it.
             if !is_safe_remote_entry_name(&entry.name) {
-                tracing::warn!("sftp download: unsafe entry name {:?} in {src}", entry.name);
+                tracing::warn!("sftp download: unsafe entry name");
                 return Err(format!(
                     "{} ({})",
                     crate::i18n::t("sftp_unsafe_entry_name"),
@@ -330,7 +330,7 @@ pub(crate) fn walk_remote_for_relay<'a>(
         let entries = client.list_dir(src).await.map_err(|e| e.to_string())?;
         for entry in entries {
             if !is_safe_remote_entry_name(&entry.name) {
-                tracing::warn!("sftp relay: skipping unsafe entry name {:?} in {src}", entry.name);
+                tracing::warn!("sftp relay: skipping unsafe entry name");
                 continue;
             }
             let child_src = if src == "/" {

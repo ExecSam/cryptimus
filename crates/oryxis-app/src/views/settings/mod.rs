@@ -39,6 +39,7 @@ mod security;
 mod monitoring;
 mod sftp;
 mod shortcuts;
+mod transfer_list;
 mod sync;
 mod sync_cloud;
 mod sync_setup;
@@ -257,6 +258,8 @@ impl Oryxis {
                     // Stable id so the keyboard router can keep the
                     // selected section in view on short windows.
                     .id(iced::widget::Id::new("settings-sidebar-scroll"))
+                    .direction(crate::widgets::thin_scroll())
+                    .style(crate::widgets::thin_scroll_style)
                     .height(Length::Fill),
             )
             .width(NAV_RAIL_WIDTH_EXPANDED)

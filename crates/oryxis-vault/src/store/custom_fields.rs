@@ -214,7 +214,7 @@ impl VaultStore {
                 params![secret_row(conn_id, field_id)],
                 |row| row.get(0),
             )
-            .ok();
+            .optional()?;
         sealed.map(|s| self.decrypt_field(&s)).transpose()
     }
 
@@ -244,7 +244,7 @@ impl VaultStore {
                 params![conn_id.to_string()],
                 |row| row.get(0),
             )
-            .map_err(|_| VaultError::NotFound(format!("Connection {conn_id}")))?;
+            .map_err(VaultError::not_found_or(|| format!("Connection {conn_id}")))?;
         let listed: Vec<CustomFieldValue> =
             listed.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         self.db.execute(

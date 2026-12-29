@@ -1,4 +1,4 @@
-; Per-user installer — installs to %LOCALAPPDATA%\Programs\Oryxis for
+; Per-user installer — installs to %LOCALAPPDATA%\Programs\Cryptimus for
 ; the current user only. Runs without UAC (RequestExecutionLevel user)
 ; so the auto-updater can apply updates silently. Registry entries go
 ; under HKCU; the system variant (installer.nsi) writes HKLM.
@@ -18,18 +18,18 @@
     !define BINPATH "..\target\release"
 !endif
 
-Name "Oryxis"
+Name "Cryptimus"
 OutFile "..\oryxis-user-setup-${ARCH}.exe"
-InstallDir "$LOCALAPPDATA\Programs\Oryxis"
-InstallDirRegKey HKCU "Software\Oryxis" "InstallDir"
+InstallDir "$LOCALAPPDATA\Programs\Cryptimus"
+InstallDirRegKey HKCU "Software\Cryptimus" "InstallDir"
 RequestExecutionLevel user
 
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey "ProductName" "Oryxis"
+VIAddVersionKey "ProductName" "Cryptimus"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "CompanyName" "Wilson Glasser"
-VIAddVersionKey "FileDescription" "Oryxis SSH client installer (per-user)"
+VIAddVersionKey "CompanyName" "ExecSam"
+VIAddVersionKey "FileDescription" "Cryptimus SSH client installer (per-user)"
 VIAddVersionKey "LegalCopyright" "AGPL-3.0-or-later"
 
 !define MUI_ICON "..\resources\logo.ico"
@@ -45,7 +45,7 @@ VIAddVersionKey "LegalCopyright" "AGPL-3.0-or-later"
 ; This variant runs without elevation (RequestExecutionLevel user), so
 ; launching oryxis.exe directly already gives the right token.
 !define MUI_FINISHPAGE_RUN "$INSTDIR\oryxis.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "Launch Oryxis"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Cryptimus"
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -53,13 +53,13 @@ VIAddVersionKey "LegalCopyright" "AGPL-3.0-or-later"
 
 !insertmacro MUI_LANGUAGE "English"
 
-; Kill any running Oryxis app + MCP instances so Windows file locks
+; Kill any running Cryptimus app + MCP instances so Windows file locks
 ; don't block the upgrade. AI clients (Claude Desktop / Code) keep
-; oryxis-mcp.exe alive as a child process across Oryxis app sessions,
+; oryxis-mcp.exe alive as a child process across Cryptimus app sessions,
 ; so the auto-updater would otherwise fail to overwrite the MCP
 ; binary even after the main app exits. taskkill ships with Windows;
 ; no extra plugin needed. Missing-process exit codes are ignored.
-!macro KillRunningOryxis
+!macro KillRunningCryptimus
     nsExec::Exec '"taskkill" /F /T /IM oryxis-mcp.exe'
     Pop $0
     nsExec::Exec '"taskkill" /F /T /IM oryxis.exe'
@@ -75,17 +75,17 @@ VIAddVersionKey "LegalCopyright" "AGPL-3.0-or-later"
 ; want both. Suggest manual uninstall, never silently remove the system
 ; copy — that would need elevation we explicitly don't have.
 Function .onInit
-    !insertmacro KillRunningOryxis
-    IfFileExists "$PROGRAMFILES64\Oryxis\uninstall.exe" 0 done
+    !insertmacro KillRunningCryptimus
+    IfFileExists "$PROGRAMFILES64\Cryptimus\uninstall.exe" 0 done
         MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION \
-            "Oryxis is already installed for all users at $PROGRAMFILES64\Oryxis.$\r$\n$\r$\nInstalling the per-user version side-by-side is supported but not recommended. Uninstall the system version first via Settings > Apps, then run this installer again.$\r$\n$\r$\nClick OK to continue anyway, or Cancel to abort." \
+            "Cryptimus is already installed for all users at $PROGRAMFILES64\Cryptimus.$\r$\n$\r$\nInstalling the per-user version side-by-side is supported but not recommended. Uninstall the system version first via Settings > Apps, then run this installer again.$\r$\n$\r$\nClick OK to continue anyway, or Cancel to abort." \
             IDOK done
         Abort
     done:
 FunctionEnd
 
 Function un.onInit
-    !insertmacro KillRunningOryxis
+    !insertmacro KillRunningCryptimus
 FunctionEnd
 
 Section "Install"
@@ -99,12 +99,14 @@ Section "Install"
     File "${BINPATH}\oryxis.exe"
     File "..\resources\logo.ico"
     File "..\README.md"
+    File "..\LICENSE"
+    File "..\NOTICE"
 
-    CreateDirectory "$SMPROGRAMS\Oryxis"
-    CreateShortCut "$SMPROGRAMS\Oryxis\Oryxis.lnk" "$INSTDIR\oryxis.exe" "" "$INSTDIR\logo.ico"
-    CreateShortCut "$SMPROGRAMS\Oryxis\Uninstall.lnk" "$INSTDIR\uninstall.exe"
+    CreateDirectory "$SMPROGRAMS\Cryptimus"
+    CreateShortCut "$SMPROGRAMS\Cryptimus\Cryptimus.lnk" "$INSTDIR\oryxis.exe" "" "$INSTDIR\logo.ico"
+    CreateShortCut "$SMPROGRAMS\Cryptimus\Uninstall.lnk" "$INSTDIR\uninstall.exe"
 
-    CreateShortCut "$DESKTOP\Oryxis.lnk" "$INSTDIR\oryxis.exe" "" "$INSTDIR\logo.ico"
+    CreateShortCut "$DESKTOP\Cryptimus.lnk" "$INSTDIR\oryxis.exe" "" "$INSTDIR\logo.ico"
 
     ; AppUserModelID on .lnk: see installer.nsi for the same TODO.
     ; The runtime fallback ships the JumpList anyway, just one
@@ -122,18 +124,18 @@ Section "Install"
     ; surfaced in Settings > Apps under "Installed for the current
     ; user only", same as VSCode's user installer. DisplayVersion
     ; matters for winget too, even on per-user installs.
-    WriteRegStr HKCU "Software\Oryxis" "InstallDir" "$INSTDIR"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Oryxis" "DisplayName" "Oryxis (User)"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Oryxis" "UninstallString" "$INSTDIR\uninstall.exe"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Oryxis" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Oryxis" "DisplayIcon" "$INSTDIR\logo.ico"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Oryxis" "Publisher" "Wilson Glasser"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Oryxis" "DisplayVersion" "${VERSION}"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Oryxis" "InstallLocation" "$INSTDIR"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Oryxis" "URLInfoAbout" "https://oryxis.app/"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Oryxis" "HelpLink" "https://github.com/wilsonglasser/oryxis"
-    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Oryxis" "NoModify" 1
-    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Oryxis" "NoRepair" 1
+    WriteRegStr HKCU "Software\Cryptimus" "InstallDir" "$INSTDIR"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cryptimus" "DisplayName" "Cryptimus (User)"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cryptimus" "UninstallString" "$INSTDIR\uninstall.exe"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cryptimus" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cryptimus" "DisplayIcon" "$INSTDIR\logo.ico"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cryptimus" "Publisher" "ExecSam"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cryptimus" "DisplayVersion" "${VERSION}"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cryptimus" "InstallLocation" "$INSTDIR"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cryptimus" "URLInfoAbout" "https://github.com/ExecSam/cryptimus"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cryptimus" "HelpLink" "https://github.com/ExecSam/cryptimus"
+    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cryptimus" "NoModify" 1
+    WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cryptimus" "NoRepair" 1
 
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\oryxis.exe" "" "$INSTDIR\oryxis.exe"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\oryxis.exe" "Path" "$INSTDIR"
@@ -141,7 +143,7 @@ Section "Install"
     ; oryxis:// URL scheme (deep links: sync pairing, theme install).
     ; Per-user classes shadow HKLM's, so this install wins the scheme
     ; for this user even next to a system install.
-    WriteRegStr HKCU "Software\Classes\oryxis" "" "URL:Oryxis deep link"
+    WriteRegStr HKCU "Software\Classes\oryxis" "" "URL:Cryptimus deep link"
     WriteRegStr HKCU "Software\Classes\oryxis" "URL Protocol" ""
     WriteRegStr HKCU "Software\Classes\oryxis\DefaultIcon" "" '"$INSTDIR\oryxis.exe",0'
     WriteRegStr HKCU "Software\Classes\oryxis\shell\open\command" "" '"$INSTDIR\oryxis.exe" "%1"'
@@ -166,20 +168,22 @@ Section "Uninstall"
     Delete "$INSTDIR\oryxis-mcp.exe"
     Delete "$INSTDIR\logo.ico"
     Delete "$INSTDIR\README.md"
+    Delete "$INSTDIR\LICENSE"
+    Delete "$INSTDIR\NOTICE"
     Delete "$INSTDIR\uninstall.exe"
     RMDir "$INSTDIR"
 
-    Delete "$SMPROGRAMS\Oryxis\Oryxis.lnk"
-    Delete "$SMPROGRAMS\Oryxis\Uninstall.lnk"
-    RMDir "$SMPROGRAMS\Oryxis"
-    Delete "$DESKTOP\Oryxis.lnk"
+    Delete "$SMPROGRAMS\Cryptimus\Cryptimus.lnk"
+    Delete "$SMPROGRAMS\Cryptimus\Uninstall.lnk"
+    RMDir "$SMPROGRAMS\Cryptimus"
+    Delete "$DESKTOP\Cryptimus.lnk"
 
-    DeleteRegKey HKCU "Software\Oryxis"
-    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Oryxis"
+    DeleteRegKey HKCU "Software\Cryptimus"
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cryptimus"
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\oryxis.exe"
     DeleteRegKey HKCU "Software\Classes\oryxis"
     DeleteRegKey HKCU "Software\Classes\ssh"
     ; Toast identity the app self-registers at runtime (util.rs::
     ; register_toast_aumid).
-    DeleteRegKey HKCU "Software\Classes\AppUserModelId\io.oryxis.Oryxis"
+    DeleteRegKey HKCU "Software\Classes\AppUserModelId\io.cryptimus.Cryptimus"
 SectionEnd

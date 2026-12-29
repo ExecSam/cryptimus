@@ -6,23 +6,25 @@ mode: Zen
 # (the two live in different settings sections) and says so in a toast.
 # This walks the case from the field, a Windows Terminal scheme shared in
 # discussion #68 pasted into Settings > Interface, which used to dead-end
-# on "Not an Oryxis UI theme file".
-expect "Welcome to Oryxis"
+# on a "not a UI theme file" error.
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
 
-# Settings (gear) -> Interface -> the App theme row, which sits below the
+# Settings (burger menu) -> Interface -> the App theme row, which sits below the
 # fold. The wheel is what reaches it: the sidebar search finds the row
 # (2 matches) but neither typing nor Enter scrolls it into view under the
 # emulator, so a search-driven walk fails here instead of in the app.
-click (1175, 64)
-settle
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 click "Interface"
 settle
 scroll (0, -1400) (700, 400)
 settle
-click "Oryxis Dark"
+click "Cryptimus"
 settle
 click "Import"
 settle

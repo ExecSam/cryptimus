@@ -38,11 +38,11 @@ pub(crate) const NATIVE_FRAME: bool = cfg!(target_os = "macos");
 pub(crate) const TRAFFIC_LIGHT_INSET: f32 = 78.0;
 
 /// Height of AppKit's title bar under the compact toolbar style
-/// (`unified_titlebar_compact`, `main.rs`), the same as our bar's
-/// `BAR_HEIGHT`. With the content running underneath it, its vertical
+/// (`unified_titlebar_compact`, `main.rs`); ours (`BAR_HEIGHT`)
+/// is 10 px taller. With the content running underneath it, its vertical
 /// centre is where the traffic lights sit: 20 pt down, read off the
-/// screenshots of PR #267 (a plain title bar is 28 pt and left them about
-/// 6 pt above the centre of ours).
+/// screenshots of PR #267 (a plain title bar is 28 pt and left them higher
+/// still).
 pub(crate) const MACOS_TITLE_BAR_HEIGHT: f32 = 40.0;
 
 /// The traffic-light corner of a bar: an empty drag area, since the
@@ -116,10 +116,9 @@ impl crate::app::Oryxis {
 /// Chrome bar height, must match the main view's `BAR_HEIGHT` so the lock
 /// screen's chrome doesn't visually pop when transitioning to the main app
 /// after unlocking.
-const CHROME_HEIGHT: f32 = 40.0;
+const CHROME_HEIGHT: f32 = 50.0;
 
-/// Top bar with drag region + window controls. Renders at a fixed 28 px height
-/// in the sidebar background tone so it blends with the tab bar on the main
+/// Top bar with drag region + window controls. Drawn in the title bar tone so it blends with the tab bar on the main
 /// screen. Uses VS Code's codicon glyphs to match the native Windows chrome
 /// look the user expects (and stays identical cross-platform).
 pub(crate) fn window_chrome_bar<'a>() -> Element<'a, Message> {
@@ -143,6 +142,7 @@ pub(crate) fn window_chrome_bar<'a>() -> Element<'a, Message> {
             chrome_btn(cd::chrome_minimize(), Message::Tabs(TabsMessage::WindowMinimize), OryxisColors::t().text_secondary),
             chrome_btn(cd::chrome_maximize(), Message::Tabs(TabsMessage::WindowMaximizeToggle), OryxisColors::t().text_secondary),
             chrome_btn(cd::chrome_close(), Message::Tabs(TabsMessage::WindowClose), OryxisColors::t().error),
+            Space::new().width(crate::views::tab_bar::CHROME_TRAILING).boxed(),
         ]
     };
     let controls: Element<'_, Message> = crate::widgets::dir_row(buttons)
@@ -155,7 +155,7 @@ pub(crate) fn window_chrome_bar<'a>() -> Element<'a, Message> {
     )
     .width(Length::Fill)
     .style(|_| container::Style {
-        background: Some(Background::Color(OryxisColors::t().bg_sidebar)),
+        background: Some(Background::Color(crate::theme::titlebar_bg())),
         ..Default::default()
     })
     .boxed()
@@ -167,8 +167,8 @@ fn chrome_btn<'a>(
     hover_color: Color,
 ) -> Element<'a, Message> {
     button(
-        container(icon.size(15).color(OryxisColors::t().text_secondary))
-            .center(Length::Fixed(46.0))
+        container(icon.size(14).color(crate::views::tab_bar::chrome_look().icon))
+            .center(Length::Fixed(crate::views::tab_bar::CHROME_BUTTON_WIDTH))
             .height(Length::Fixed(CHROME_HEIGHT)),
     )
     // Same fix as the main tab bar, `button` defaults to 5 px padding on

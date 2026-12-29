@@ -41,7 +41,7 @@ members = [
 # a workspace membership would put that stack right back into every
 # `cargo check --workspace` and the shared Cargo.lock. It has its own
 # lockfile and is built by manifest path in release-gif.yml.
-exclude = ["crates/oryxis-gif", "crates/oryxis-rdp/test-server"]
+exclude = ["crates/oryxis-gif", "crates/oryxis-rdp/test-server", "vendor"]
 
 
 [workspace.package]
@@ -126,7 +126,10 @@ wincode = { version = "0.6", features = ["derive", "uuid-serde-compat"] }
 hex = "0.4"
 
 # Storage
-rusqlite = { version = "0.41.1", features = ["bundled"] }
+# `bundled` is the patched `vendor/libsqlite3-sys` (`[patch.crates-io]`
+# below), so the two move together: read its README before a bump. `hooks`
+# carries the authorizer a locked vault refuses every statement with.
+rusqlite = { version = "0.41.1", features = ["bundled", "hooks"] }
 
 # Async
 tokio = { version = "1", features = ["full"] }
@@ -213,6 +216,10 @@ debug = "line-tables-only"
 # to move it is a patch. Our fork is upstream main plus windows-sys 0.61
 # (upstream is on 0.52, the oldest line left in the Windows build).
 [patch.crates-io]
+# SQLite with page encryption (SQLite3 Multiple Ciphers), what seals a
+# password-protected vault. Pinned to the SQLite release rusqlite expects;
+# see vendor/libsqlite3-sys/README.md.
+libsqlite3-sys = { path = "vendor/libsqlite3-sys" }
 serialport = { git = "https://github.com/wilsonglasser/serialport-rs" }
 # Upstream's own 30.x branch, no fork: it carries a crash fix for older
 # Vulkan drivers (gfx-rs/wgpu#10985) that 30.0.2 on crates.io lacks. Drop

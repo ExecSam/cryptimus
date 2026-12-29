@@ -16,9 +16,9 @@ click "Type IP or Hostname"
 type "web01"
 click "Continue"
 settle 250
-click "My Server"
+click "Label"
 type "web01"
-click "Production, Staging..."
+click "Parent Group"
 type "Prod"
 settle 250
 click "Save"

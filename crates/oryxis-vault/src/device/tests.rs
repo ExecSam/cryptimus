@@ -567,12 +567,12 @@ fn a_launch_naming_a_host_opens_the_vault_that_holds_it() {
     let work = store.create_entry("Work").unwrap();
     std::fs::create_dir_all(dir.path().join(VAULTS_DIR)).unwrap();
     let mut work_db = VaultStore::open(store.resolve(&work)).unwrap();
-    work_db.set_master_password("pw").unwrap();
+    work_db.create_without_password().unwrap();
     work_db.save_connection(&host, None).unwrap();
     work_db.lock();
     drop(work_db);
     store.set_last_vault(FIRST_VAULT_ID).unwrap();
-    assert!(file_holds_connection(&store.resolve(&work), host.id), "read while locked");
+    assert_eq!(file_holds_connection(&store.resolve(&work), host.id), Some(true), "read while locked");
     assert_eq!(store.boot_vault_for(Some(host.id)).id, work.id);
     // No host named, or one nobody holds: the usual start.
     assert_eq!(store.boot_vault_for(None).id, FIRST_VAULT_ID);
@@ -588,11 +588,11 @@ fn a_launch_naming_a_host_opens_the_vault_that_holds_it() {
 fn the_host_probe_writes_nothing_and_misses_a_missing_file() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing.db");
-    assert!(!file_holds_connection(&missing, uuid::Uuid::new_v4()));
+    assert_eq!(file_holds_connection(&missing, uuid::Uuid::new_v4()), Some(false));
     assert!(!missing.exists(), "the probe never creates the file");
     let junk = dir.path().join("junk.db");
     std::fs::write(&junk, b"not a database at all").unwrap();
-    assert!(!file_holds_connection(&junk, uuid::Uuid::new_v4()));
+    assert_eq!(file_holds_connection(&junk, uuid::Uuid::new_v4()), None, "unknown, not no");
     assert_eq!(std::fs::read(&junk).unwrap(), b"not a database at all");
 }
 
@@ -601,17 +601,17 @@ fn another_vaults_sync_target_reads_while_locked_and_never_a_sealed_row() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("work.db");
     let mut vault = VaultStore::open(&path).unwrap();
-    vault.set_master_password("pw").unwrap();
+    vault.create_without_password().unwrap();
     vault.set_setting("sync_folder_path", "/mnt/share/oryxis").unwrap();
     vault.set_setting("sync_webdav_password", "secret").unwrap();
     let host = oryxis_core::models::Connection::new("nas", "nas.lan");
     vault.save_connection(&host, None).unwrap();
     vault.lock();
     drop(vault);
-    let rows = read_plain_settings(&path, &["sync_folder_path", "sync_webdav_password", "sync_enabled"]);
-    assert_eq!(rows, vec![("sync_folder_path".to_string(), "/mnt/share/oryxis".to_string())]);
+    let rows = read_plain_settings(&path, |k| ["sync_folder_path", "sync_webdav_password", "sync_enabled"].contains(&k));
+    assert_eq!(rows, Some(vec![("sync_folder_path".to_string(), "/mnt/share/oryxis".to_string())]));
     assert_eq!(read_host_address(&path, host.id), Some(("nas.lan".to_string(), 22)));
-    assert!(read_plain_settings(&dir.path().join("missing.db"), &["sync_folder_path"]).is_empty());
+    assert_eq!(read_plain_settings(&dir.path().join("missing.db"), |_| true), Some(Vec::new()));
     assert!(!dir.path().join("missing.db").exists());
 }
 
@@ -635,7 +635,7 @@ fn a_locked_vaults_kubernetes_accounts_read_without_its_password() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("work.db");
     let mut vault = VaultStore::open(&path).unwrap();
-    vault.set_master_password("pw").unwrap();
+    vault.create_without_password().unwrap();
     let mut k8s = oryxis_core::models::CloudProfile::new("cluster", "k8s");
     k8s.config = r#"{"kubeconfig":"/home/u/.oryxis/kubeconfig/a.yaml"}"#.into();
     vault.save_cloud_profile(&k8s, None).unwrap();

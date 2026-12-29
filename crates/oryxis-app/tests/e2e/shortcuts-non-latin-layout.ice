@@ -12,7 +12,7 @@ mode: Zen
 # letter for a chord typed as Cyrillic (the key labelled X types `ч`;
 # no factory chord carries X, and `order` matches a text exactly, so the
 # X chip sits once in the table, on the row that recorded it).
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle 250
@@ -25,7 +25,7 @@ settle
 expect "Reconnect"
 # The Ctrl+Shift+R chip of the "Reconnect" row (the last row the
 # 750 px viewport shows whole).
-click (270, 697)
+click (271, 709)
 settle 250
 expect "Press a key or mouse button…"
 type ctrl+alt+ч@keyx

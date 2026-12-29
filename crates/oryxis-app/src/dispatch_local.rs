@@ -63,7 +63,7 @@ impl Oryxis {
         if !names_one {
             return Ok(None);
         }
-        let Some(entries) = self.local_terminals.as_deref() else {
+        let Some(entries) = self.vaults.cur().local_terminals.as_deref() else {
             return Err(LocalPickError::NotScanned);
         };
         if let Some(id) = cfg.terminal_id
@@ -257,7 +257,7 @@ impl Oryxis {
         let (mut state, rx) = match self.spawn_local_state(&conn, &pick) {
             Ok(spawned) => spawned,
             Err(e) => {
-                tracing::error!("Failed to spawn local host \"{}\": {e}", conn.label);
+                tracing::error!("Failed to spawn local host \"{}\": {e}", oryxis_core::redact::tag(&conn.label));
                 self.set_toast(format!("{}: {e}", crate::i18n::t("local_shell_spawn_failed")));
                 return Task::none();
             }
@@ -410,7 +410,7 @@ impl Oryxis {
         let (rx, exited) = match spawned {
             Ok(spawned) => spawned,
             Err(e) => {
-                tracing::error!("Failed to spawn local host \"{}\" into pane: {e}", conn.label);
+                tracing::error!("Failed to spawn local host \"{}\" into pane: {e}", oryxis_core::redact::tag(&conn.label));
                 return Task::done(Message::Ssh(crate::app::SshMessage::PaneConnectError(
                     pane_id,
                     e.to_string(),
@@ -511,7 +511,7 @@ impl Oryxis {
         let (rx, exited) = match spawned {
             Ok(spawned) => spawned,
             Err(e) => {
-                tracing::error!("Failed to respawn local shell \"{}\": {e}", spec.label);
+                tracing::error!("Failed to respawn local shell \"{}\": {e}", oryxis_core::redact::tag(&spec.label));
                 return Task::done(Message::Ssh(crate::app::SshMessage::PaneConnectError(
                     pane_id,
                     e.to_string(),

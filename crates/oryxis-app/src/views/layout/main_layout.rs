@@ -88,7 +88,11 @@ impl Oryxis {
         };
         let (hair_height, hair_color) = match accent_tint {
             Some(c) => (2.0_f32, c),
-            None => (1.0_f32, OryxisColors::t().border),
+            // Over a terminal the bar and the grid are one surface.
+            None => {
+                let look = self.title_bar_look();
+                (1.0_f32, look.line.unwrap_or(look.bg))
+            }
         };
         let h_separator: Element<'_, Message> = if immersive {
             Space::new().boxed()
@@ -149,11 +153,14 @@ impl Oryxis {
                 // view toolbars' 16px top padding reads as a tighter top
                 // gutter than the 24px left gutter. Add 8px so the content's
                 // top spacing matches its left and the corner looks square.
-                let content = container(content)
-                    .padding(Padding { top: 8.0, right: 0.0, bottom: 0.0, left: 0.0 })
-                    .width(Length::Fill)
-                    .height(Length::Fill);
-                dir_row(vec![rail, content.boxed()]).height(Length::Fill).boxed()
+                let rule = container(Space::new().width(1))
+                    .height(Length::Fill)
+                    .style(|_| container::Style {
+                        background: Some(Background::Color(OryxisColors::t().border)),
+                        ..Default::default()
+                    })
+                    .boxed();
+                dir_row(vec![rail, rule, content]).height(Length::Fill).boxed()
             }
             None => column![sub_nav, content].height(Length::Fill).boxed(),
         };
@@ -281,6 +288,7 @@ impl Oryxis {
         let layout = column![
             slot_top,
             slot_top_sep,
+            self.view_not_sealed_bar().unwrap_or_else(|| Space::new().boxed()),
             middle,
             slot_bottom_sep,
             slot_bottom_strip,

@@ -19,11 +19,14 @@ mode: Zen
 # text-selectable, so the menu is opened and picked by coordinates
 # (screenshot `tab-switch-order-menu` is where they were read). `reset`
 # keeps the vault, so the value the restart shows is the persisted row.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
-click (1168, 55)
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 settle 500
 expect "Terminal Settings"
 # A PTY lives from here on, so no instruction settles on its own: cap the
@@ -58,10 +61,10 @@ settle 400
 expect "Ctrl+Tab switches tabs by"
 type enter
 settle 500
-click (1059, 80)
+click (1059, 87)
 settle 300
 screenshot tab-switch-order-menu
-click (1059, 161)
+click (1059, 163)
 settle 400
 expect "Strip order"
 
@@ -91,7 +94,10 @@ expect "Terminal Settings"
 reset
 settle
 expect "Create host"
-click (1168, 55)
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 settle 500
 click #search-settings
 type "ctrl+tab"

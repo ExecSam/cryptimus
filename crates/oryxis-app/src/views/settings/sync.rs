@@ -41,6 +41,17 @@ impl Oryxis {
         }
     }
 
+    /// Under a stored passphrase that is shorter than a new one may be.
+    pub(crate) fn sync_passphrase_weak_hint(&self) -> Option<Element<'_, Message>> {
+        let sync = &self.vaults.cur().sync;
+        (sync.passphrase_known && sync.passphrase_weak).then(|| {
+            text(crate::i18n::t("sync_passphrase_weak_hint"))
+                .size(11)
+                .color(OryxisColors::t().warning)
+                .boxed()
+        })
+    }
+
     /// Recovery hint under a round that failed with a passphrase
     /// mismatch ("Decryption failed (wrong key?)"): the stored key no
     /// longer opens the remote snapshot, and the only way forward is
@@ -127,12 +138,16 @@ impl Oryxis {
                     ..Default::default()
                 }
             });
-            self.settings_nav_slot_labeled(
+            let row = self.settings_nav_slot_labeled(
                 t("sftp_sync_passphrase"),
                 crate::keynav::RowAction::activate(change),
                 8.0,
                 display.boxed(),
-            )
+            );
+            match self.sync_passphrase_weak_hint() {
+                Some(hint) => column![row, Space::new().height(6).boxed(), hint].width(width).boxed(),
+                None => row,
+            }
         } else {
             // Editable: the input with the live match hint below it.
             // Clearing the field keeps the edit open (the cursor is
@@ -1806,6 +1821,8 @@ impl Oryxis {
                 container(self.sync_setup_view(&setup)).padding(Padding { top: 24.0, right: 24.0, bottom: 24.0, left: 24.0 }),
             )
             .id(iced::widget::Id::new("settings-sync-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .on_scroll(|s| Message::Settings(SettingsMessage::SectionScrolled(s.viewport.relative_offset().y)))
             .height(Length::Fill)
             .boxed();
@@ -1902,6 +1919,8 @@ impl Oryxis {
         // Stable id so the keyboard router can keep the selected row
         // in view.
         .id(iced::widget::Id::new("settings-sync-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .on_scroll(|s| Message::Settings(SettingsMessage::SectionScrolled(s.viewport.relative_offset().y)))
         .height(Length::Fill)
         .boxed()

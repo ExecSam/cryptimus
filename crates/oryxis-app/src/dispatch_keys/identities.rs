@@ -29,7 +29,6 @@ impl Oryxis {
                 self.vaults.cur_mut().identity_form.password_visible = false;
                 self.vaults.cur_mut().identity_form.has_existing_password = false;
                 self.vaults.cur_mut().identity_form.editing_id = None;
-                self.vaults.cur_mut().panels.keychain_add_menu = false;
                 self.vaults.cur_mut().identity_context_menu = None;
                 self.overlay = None;
             }
@@ -133,46 +132,30 @@ impl Oryxis {
                 }
             }
             KeysMessage::ToggleKeychainAddMenu => {
-                if self.vaults.cur().panels.keychain_add_menu {
-                    self.vaults.cur_mut().panels.keychain_add_menu = false;
+                // The overlay itself says whether the menu is up: a flag
+                // beside it went stale on every entry that replaced the
+                // menu with a panel, and the next click then "closed" a
+                // menu nobody saw.
+                let menu_open = self
+                    .overlay
+                    .as_ref()
+                    .is_some_and(|o| matches!(o.content, OverlayContent::KeychainAdd));
+                if menu_open {
                     self.overlay = None;
                 } else {
-                    self.vaults.cur_mut().panels.keychain_add_menu = true;
                     // Opening the ADD menu closes any open editor panel
                     // (import / generate / identity). The menu's entries
                     // just reopen one of those, so a stale panel behind the
                     // menu is never wanted, and leaving it open mis-anchored
                     // the menu on top of the panel (the generate panel was
                     // not even counted in panel_width below).
-                    let panel_was_open = self.vaults.cur().panels.key_panel
-                        || self.vaults.cur().panels.key_generate_panel
-                        || self.vaults.cur().panels.identity_panel;
                     self.vaults.cur_mut().panels.key_panel = false;
                     self.vaults.cur_mut().panels.key_generate_panel = false;
                     self.vaults.cur_mut().panels.identity_panel = false;
-                    // The trigger-bounds cell was drawn with that panel
-                    // open, and closing it shifts the whole toolbar by the
-                    // panel width before the next draw, so the stale rect
-                    // would misplace the menu by exactly that much. The
-                    // shift is deterministic (the panel occupies the
-                    // trailing edge, leading under RTL), so compensate the
-                    // rect instead of falling back to the estimate: the
-                    // real y stays exact in every nav layout.
-                    if panel_was_open {
-                        let b = self.toolbar_split_btn_bounds.get();
-                        if b.width > 0.0 {
-                            let shift = if crate::i18n::is_rtl_layout() {
-                                -self.vaults.cur().panel_width
-                            } else {
-                                self.vaults.cur().panel_width
-                            };
-                            self.toolbar_split_btn_bounds
-                                .set(iced::Rectangle { x: b.x + shift, ..b });
-                        }
-                    }
                     // Anchor below the split button, on its real drawn
-                    // bounds (2 px gap, trailing edges aligned), so the
-                    // menu follows the button through every layout. No
+                    // bounds, so the menu follows the button through every
+                    // layout. The button leads the header, so closing a
+                    // panel (trailing edge) does not move it. No
                     // panel is open now (closed just above), so the
                     // fallback estimate spans the full width.
                     // Sync with `overlay_menu_width` (KeychainAdd = the

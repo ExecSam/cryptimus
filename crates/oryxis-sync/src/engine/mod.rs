@@ -235,7 +235,7 @@ pub(crate) fn remember_lan_endpoint(
         return;
     }
     match vault.update_sync_peer_endpoint(&device_id, &addr.ip().to_string(), addr.port()) {
-        Ok(()) => tracing::info!("sync: peer {device_id} is now at {addr} on this network"),
+        Ok(()) => tracing::info!("sync: peer {device_id} is now at a new address on this network"),
         Err(e) => tracing::warn!("sync: could not record {device_id}'s address: {e}"),
     }
 }
@@ -1087,12 +1087,12 @@ impl SyncHandle {
             }
             Ok(Err(e)) => {
                 tracing::info!(
-                    "direct pairing to {addr} failed ({e}); attempting relay fallback"
+                    "direct pairing failed ({e}); attempting relay fallback"
                 );
             }
             Err(_) => {
                 tracing::info!(
-                    "direct pairing to {addr} timed out after 8s; attempting relay fallback"
+                    "direct pairing timed out after 8s; attempting relay fallback"
                 );
             }
         }

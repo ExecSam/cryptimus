@@ -38,7 +38,7 @@ impl Oryxis {
                     // Wider than the usual 120px so the longest option
                     // ("Password (ask...)" and its translations) is not truncated.
                     .width(200)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
             ),
@@ -492,7 +492,7 @@ impl Oryxis {
                     .id(iced::widget::Id::new("editor-identity-file"))
                     .on_input(|v| Message::Editor(EditorMessage::EditorIdentityFileChanged(v)))
                     .on_submit_maybe(self.hp_submit())
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style)
                     .align_x(dir_align_x())
                     .boxed(),

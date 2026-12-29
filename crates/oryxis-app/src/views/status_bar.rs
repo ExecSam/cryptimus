@@ -429,7 +429,7 @@ impl Oryxis {
         // clean.
         if self.vaults.cur().prefs.status_show_version {
             items.push(
-                text(format!("Oryxis {}", crate::update::build_label()))
+                text(format!("Cryptimus {}", crate::update::build_label()))
                     .size(12)
                     .color(OryxisColors::t().text_muted)
                     .boxed(),

@@ -5,6 +5,12 @@ use super::migrate::repair_group_parents;
 
 impl Oryxis {
     pub(crate) fn load_data_from_vault(&mut self) {
+        // A sync round or an import can end after the vault locked under
+        // it; the unlock loads everything anyway.
+        if !self.vaults.cur().unlocked() {
+            tracing::debug!("vault is not open, nothing loaded from it");
+            return;
+        }
         self.load_vault_entities();
         self.load_vault_plugins_and_logs();
         self.load_vault_locale_ai_sync();
@@ -90,6 +96,7 @@ impl Oryxis {
             ov.known_hosts = vault.list_known_hosts().unwrap_or_default();
             ov.rdp_certificates = vault.list_rdp_certificates().unwrap_or_default();
             ov.port_forward_rules = vault.list_port_forward_rules().unwrap_or_default();
+            ov.locked_forwards.clear();
             // A P2P round pulls snippets too; the snippet editor holds its
             // row by id, so a re-sorted list cannot redirect its save.
             ov.snippets = vault.list_snippets().unwrap_or_default();
@@ -232,6 +239,7 @@ impl Oryxis {
                 vault.list_custom_terminal_themes().unwrap_or_default();
             ov.custom_ui_themes = vault.list_custom_ui_themes().unwrap_or_default();
             ov.port_forward_rules = vault.list_port_forward_rules().unwrap_or_default();
+            ov.locked_forwards.clear();
             ov.known_hosts = vault.list_known_hosts().unwrap_or_default();
             ov.rdp_certificates = vault.list_rdp_certificates().unwrap_or_default();
             // Retention: drop events + finished recordings past the
@@ -334,12 +342,18 @@ impl Oryxis {
             if let Ok(Some(v)) = vault.get_setting("app_theme")
                 && crate::dispatch_settings::themes::apply_app_theme_in(&ov.custom_ui_themes, &v)
             {
-                ov.active_app_theme_name = v;
+                ov.active_app_theme_name = crate::dispatch_settings::themes::theme_name_now(
+                    ov.custom_ui_themes.iter().map(|t| t.name.as_str()),
+                    &v,
+                );
             }
             if let Ok(Some(v)) = vault.get_setting("terminal_theme_override")
                 && !v.is_empty()
             {
-                ov.terminal_theme_override = Some(v);
+                ov.terminal_theme_override = Some(crate::dispatch_settings::themes::theme_name_now(
+                    ov.custom_terminal_themes.iter().map(|t| t.name.as_str()),
+                    &v,
+                ));
             }
             // Refresh the global derived palette to pick up the
             // theme + override loaded above. Per-host overrides are
@@ -397,12 +411,6 @@ impl Oryxis {
             if let Ok(Some(v)) = vault.get_setting("mcp_server_token") {
                 ov.mcp.server_token = v;
             }
-            // Consent flag only; the password itself is read from
-            // `master_password` at snippet/install time.
-            if let Ok(Some(v)) = vault.get_setting("mcp_config_vault_pw") {
-                ov.mcp.include_vault_password = v == "true";
-            }
-
             // Sync settings
             if let Ok(Some(v)) = vault.get_setting("sync_enabled") {
                 ov.sync.enabled = v == "true";
@@ -440,15 +448,18 @@ impl Oryxis {
             if let Ok(Some(v)) = vault.get_setting("snippets_sort") {
                 ov.snippets_sort = crate::state::ListSort::from_storage_str(&v);
             }
+            if let Err(e) = vault.take_over_from_device(&["local_terminals", "local_terminal_default"]) {
+                tracing::warn!("the local terminals did not move into the vault: {e}");
+            }
             // Local terminals: curated, machine-local list persisted as JSON.
             // Presence of the key means the one-time scan already ran; a
             // corrupt / unparseable value falls back to a fresh scan (`None`).
             if let Ok(Some(v)) = vault.get_setting("local_terminals") {
-                self.local_terminals = serde_json::from_str(&v).ok();
+                ov.local_terminals = serde_json::from_str(&v).ok();
                 // Legacy payloads (pre-id) deserialize with nil ids. Stamp
                 // fresh ids so edit / remove / default have stable handles,
                 // and re-persist once so the ids stick across restarts.
-                if let Some(list) = self.local_terminals.as_mut()
+                if let Some(list) = ov.local_terminals.as_mut()
                     && list.iter().any(|e| e.id.is_nil())
                 {
                     for e in list.iter_mut().filter(|e| e.id.is_nil()) {
@@ -460,7 +471,7 @@ impl Oryxis {
             if let Ok(Some(v)) = vault.get_setting("local_terminal_default") {
                 // Stored as the entry id; a legacy non-uuid value (old
                 // program/args key) simply resolves to "always ask".
-                self.local_terminal_default = uuid::Uuid::parse_str(&v).ok();
+                ov.local_terminal_default = uuid::Uuid::parse_str(&v).ok();
             }
             if let Ok(Some(v)) = vault.get_setting("sync_device_name") {
                 self.device_prefs.sync_device_name = v;
@@ -590,17 +601,16 @@ impl Oryxis {
             // (wrong key?)" on the next round). One secret across every
             // snapshot transport, so the SFTP / folder / Git / WebDAV
             // cards share the same placeholder.
-            match vault.get_sync_sftp_passphrase() {
-                Ok(Some(_)) => ov.sync.passphrase_known = true,
-                Ok(None) => ov.sync.passphrase_known = false,
-                // Locked vault: leave the previous session's flag alone.
-                Err(_) => {}
+            // Locked vault: leave the previous session's flag alone.
+            if let Ok(stored) = vault.get_sync_sftp_passphrase() {
+                ov.sync.passphrase_known = stored.is_some();
+                ov.sync.passphrase_weak = stored.is_some_and(|p| crate::dispatch_sync::weak_passphrase(&p));
             }
-            ov.sync.peers = vault.list_sync_peers().unwrap_or_default();
             if let Ok(Some(v)) = vault.get_setting("ai_system_prompt") {
                 ov.ai.system_prompt = text_editor::Content::with_text(&v);
             }
         }
+        self.vaults.cur_mut().reload_sync_peers();
         if repersist_local_terminals {
             self.persist_local_terminals();
         }

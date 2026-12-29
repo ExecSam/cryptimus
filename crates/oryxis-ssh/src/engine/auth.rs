@@ -56,7 +56,7 @@ impl SshEngine {
         let has_key = key_material.is_some();
         tracing::info!(
             "Auth for {}@{} method={:?} has_password={} has_key={}",
-            username, connection.hostname, connection.auth_method, has_pw, has_key,
+            oryxis_core::redact::tag(username), oryxis_core::redact::tag(&connection.hostname), connection.auth_method, has_pw, has_key,
         );
 
         match self
@@ -64,7 +64,7 @@ impl SshEngine {
             .await
         {
             Ok(true) => {
-                tracing::info!("Authenticated as {} on {}", username, connection.hostname);
+                tracing::info!("Authenticated as {} on {}", oryxis_core::redact::tag(username), oryxis_core::redact::tag(&connection.hostname));
                 Ok(())
             }
             Ok(false) => Err(SshError::Key(format!(
@@ -97,7 +97,7 @@ impl SshEngine {
                 // `SecurityKey` host let in by `none` is the weakening that
                 // mode exists to prevent.
                 tried.push("none");
-                tracing::info!("Auto: trying none auth for {}", username);
+                tracing::info!("Auto: trying none auth for {}", oryxis_core::redact::tag(username));
                 match handle.authenticate_none(username).await {
                     Ok(client::AuthResult::Success) => return Ok(true),
                     Ok(client::AuthResult::Failure { remaining_methods, partial_success: true }) => {
@@ -123,7 +123,7 @@ impl SshEngine {
                 // 1. Try publickey if a key is provided
                 if let Some(km) = key_material {
                     tried.push("publickey");
-                    tracing::info!("Auto: trying publickey auth for {}", username);
+                    tracing::info!("Auto: trying publickey auth for {}", oryxis_core::redact::tag(username));
                     match self.try_publickey_auth(handle, username, km).await {
                         Ok(StepVerdict::Accepted) => return Ok(true),
                         Ok(StepVerdict::Partial(remaining)) => {
@@ -140,7 +140,7 @@ impl SshEngine {
 
                 // 2. Try agent auth
                 tried.push("agent");
-                tracing::info!("Auto: trying agent auth for {}", username);
+                tracing::info!("Auto: trying agent auth for {}", oryxis_core::redact::tag(username));
                 match self.auth_via_agent(handle, username).await {
                     Ok(AgentAuthOutcome::Authenticated) => return Ok(true),
                     Ok(AgentAuthOutcome::Partial(remaining)) => {
@@ -168,7 +168,7 @@ impl SshEngine {
                 // 3. Try password if available
                 if let Some(pw) = password {
                     tried.push("password");
-                    tracing::info!("Auto: trying password auth for {}", username);
+                    tracing::info!("Auto: trying password auth for {}", oryxis_core::redact::tag(username));
                     match handle.authenticate_password(username, pw).await {
                         Ok(res) => match res.into() {
                             StepVerdict::Accepted => return Ok(true),
@@ -196,7 +196,7 @@ impl SshEngine {
                     // AuthMethod::Interactive when they want the modal; the
                     // quick-connect opt-in below is the one exception.
                     tried.push("keyboard-interactive");
-                    tracing::info!("Auto: trying keyboard-interactive auth for {}", username);
+                    tracing::info!("Auto: trying keyboard-interactive auth for {}", oryxis_core::redact::tag(username));
                     match self.try_keyboard_interactive(handle, username, Some(pw), false).await? {
                         KbiOutcome::Success => return Ok(true),
                         // Same out-of-order rule as the password arm above:
@@ -217,7 +217,7 @@ impl SshEngine {
                 // every silent method has failed, instead of erroring out.
                 if self.auto_interactive_fallback && self.kbi_ask_tx.is_some() {
                     tried.push("keyboard-interactive (prompt)");
-                    tracing::info!("Auto: trying prompted keyboard-interactive auth for {}", username);
+                    tracing::info!("Auto: trying prompted keyboard-interactive auth for {}", oryxis_core::redact::tag(username));
                     match self.try_keyboard_interactive(handle, username, password, true).await? {
                         KbiOutcome::Success => return Ok(true),
                         KbiOutcome::Partial(remaining) => {
@@ -237,7 +237,7 @@ impl SshEngine {
                         // attempt before giving up.
                         KbiOutcome::Rejected => {
                             tried.push("password (prompt)");
-                            tracing::info!("Auto: trying prompted password auth for {}", username);
+                            tracing::info!("Auto: trying prompted password auth for {}", oryxis_core::redact::tag(username));
                             match self.prompt_password_once(None).await {
                                 Some(pw) => {
                                     let res = tokio::time::timeout(
@@ -286,7 +286,7 @@ impl SshEngine {
             }
             AuthMethod::Password => {
                 let pw = password.ok_or(SshError::AuthFailed)?;
-                tracing::info!("Trying password auth for {}", username);
+                tracing::info!("Trying password auth for {}", oryxis_core::redact::tag(username));
                 let res = handle.authenticate_password(username, pw).await?;
                 match res.into() {
                     StepVerdict::Accepted => Ok(true),
@@ -317,7 +317,7 @@ impl SshEngine {
                 // is the cert-only method and `Auto` the smart one.
                 let km = KeyMaterial::plain(km.private_pem);
 
-                tracing::info!("Trying publickey auth for {}", username);
+                tracing::info!("Trying publickey auth for {}", oryxis_core::redact::tag(username));
                 match self.try_publickey_auth(handle, username, km).await? {
                     StepVerdict::Accepted => return Ok(true),
                     // The key was CORRECT; the server wants another factor
@@ -334,7 +334,7 @@ impl SshEngine {
 
                 // Key was rejected, try password as fallback if available
                 if let Some(pw) = password {
-                    tracing::info!("Key rejected, trying password fallback for {}", username);
+                    tracing::info!("Key rejected, trying password fallback for {}", oryxis_core::redact::tag(username));
                     let res = handle.authenticate_password(username, pw).await?;
                     match res.into() {
                         StepVerdict::Accepted => return Ok(true),
@@ -370,7 +370,7 @@ impl SshEngine {
                 // A certificate over a security key: the token signs, the
                 // strictness is the same.
                 if let Some(credential) = self.security_key_credential(km)? {
-                    tracing::info!("Trying security-key certificate auth for {}", username);
+                    tracing::info!("Trying security-key certificate auth for {}", oryxis_core::redact::tag(username));
                     return match self
                         .try_security_key_auth(handle, username, credential, Some(cert_line), true)
                         .await?
@@ -405,13 +405,13 @@ impl SshEngine {
                             // Advisory only: the server's clock is authoritative.
                             tracing::warn!(
                                 "Certificate for {} is expired; offering anyway",
-                                username,
+                                oryxis_core::redact::tag(username),
                             );
                         }
                         cert
                     }
                 };
-                tracing::info!("Trying certificate auth for {}", username);
+                tracing::info!("Trying certificate auth for {}", oryxis_core::redact::tag(username));
                 // An RSA certificate is offered and signed with the hash the
                 // server accepts, like a plain RSA key (russh 0.66 takes the
                 // hash with the key; before, the certificate went out as the
@@ -453,7 +453,7 @@ impl SshEngine {
                             .into(),
                     )
                 })?;
-                tracing::info!("Trying security-key auth for {}", username);
+                tracing::info!("Trying security-key auth for {}", oryxis_core::redact::tag(username));
                 match self
                     .try_security_key_auth(handle, username, credential, km.certificate, false)
                     .await?
@@ -475,7 +475,7 @@ impl SshEngine {
                 }
             }
             AuthMethod::Agent => {
-                tracing::info!("Trying agent auth for {}", username);
+                tracing::info!("Trying agent auth for {}", oryxis_core::redact::tag(username));
                 match self.auth_via_agent(handle, username).await {
                     Ok(AgentAuthOutcome::Authenticated) => Ok(true),
                     // An agent key was accepted as the first factor; the
@@ -488,7 +488,7 @@ impl SshEngine {
                     }
                     Ok(AgentAuthOutcome::NoMatch(tally)) => {
                         if let Some(pw) = password {
-                            tracing::info!("Agent auth failed, trying password for {}", username);
+                            tracing::info!("Agent auth failed, trying password for {}", oryxis_core::redact::tag(username));
                             let res = handle.authenticate_password(username, pw).await?;
                             match res.into() {
                                 StepVerdict::Accepted => return Ok(true),
@@ -513,7 +513,7 @@ impl SshEngine {
                             return Err(e);
                         }
                         if let Some(pw) = password {
-                            tracing::info!("Agent unavailable ({}), trying password for {}", e, username);
+                            tracing::info!("Agent unavailable ({}), trying password for {}", e, oryxis_core::redact::tag(username));
                             let res = handle.authenticate_password(username, pw).await?;
                             match res.into() {
                                 StepVerdict::Accepted => return Ok(true),
@@ -532,7 +532,7 @@ impl SshEngine {
                 }
             }
             AuthMethod::Interactive => {
-                tracing::info!("Trying keyboard-interactive auth for {}", username);
+                tracing::info!("Trying keyboard-interactive auth for {}", oryxis_core::redact::tag(username));
                 match self.try_keyboard_interactive(handle, username, password, true).await? {
                     KbiOutcome::Success => Ok(true),
                     // The exchange was accepted; the server wants another
@@ -558,7 +558,7 @@ impl SshEngine {
                     .prompt_password_once(password)
                     .await
                     .ok_or_else(|| SshError::Key("Password entry cancelled".into()))?;
-                tracing::info!("Trying prompted password auth for {}", username);
+                tracing::info!("Trying prompted password auth for {}", oryxis_core::redact::tag(username));
                 let res = tokio::time::timeout(
                     self.auth_timeout,
                     handle.authenticate_password(username, &pw),
@@ -607,7 +607,7 @@ impl SshEngine {
     ) -> Result<bool, SshError> {
         tracing::info!(
             "Server accepted the first auth factor for {}, requires more: {:?}",
-            username,
+            oryxis_core::redact::tag(username),
             remaining.iter().map(<&str>::from).collect::<Vec<_>>(),
         );
         if self
@@ -676,7 +676,7 @@ impl SshEngine {
         for _ in 0..MAX_STEPS {
             let verdict = if remaining.contains(&MethodKind::PublicKey) && unused_key.is_some() {
                 let km = unused_key.take().expect("checked is_some");
-                tracing::info!("Partial success: continuing with publickey for {}", username);
+                tracing::info!("Partial success: continuing with publickey for {}", oryxis_core::redact::tag(username));
                 tokio::time::timeout(
                     net_timeout,
                     self.try_publickey_auth(handle, username, km),
@@ -685,7 +685,7 @@ impl SshEngine {
                 .map_err(|_| net_err())??
             } else if remaining.contains(&MethodKind::Password) && unused_password.is_some() {
                 let pw = unused_password.take().expect("checked is_some");
-                tracing::info!("Partial success: continuing with password for {}", username);
+                tracing::info!("Partial success: continuing with password for {}", oryxis_core::redact::tag(username));
                 let res = tokio::time::timeout(
                     net_timeout,
                     handle.authenticate_password(username, pw),
@@ -697,7 +697,7 @@ impl SshEngine {
                 kbi_available = false;
                 tracing::info!(
                     "Partial success: continuing with keyboard-interactive for {}",
-                    username
+                    oryxis_core::redact::tag(username)
                 );
                 // Network rounds are bounded inside; the human wait (the
                 // 2FA modal when no TOTP secret is stored) is not.
@@ -820,7 +820,7 @@ impl SshEngine {
                 // unusable: fall through to the bare key (OpenSSH treats
                 // the cert and the plain key as separate identities).
                 Some(StepVerdict::Rejected) | None => {
-                    tracing::info!("Falling back to bare public key for {}", username);
+                    tracing::info!("Falling back to bare public key for {}", oryxis_core::redact::tag(username));
                 }
             }
         }
@@ -893,7 +893,7 @@ impl SshEngine {
                         // Advisory only: the server's clock is authoritative.
                         tracing::warn!(
                             "Certificate for {} is expired; offering anyway",
-                            username,
+                            oryxis_core::redact::tag(username),
                         );
                     }
                     let res = handle
@@ -905,7 +905,7 @@ impl SshEngine {
                         v @ (StepVerdict::Accepted | StepVerdict::Partial(_)) => return Ok(v),
                         StepVerdict::Rejected if strict_cert => return Ok(StepVerdict::Rejected),
                         StepVerdict::Rejected => {
-                            tracing::info!("Falling back to bare security key for {}", username);
+                            tracing::info!("Falling back to bare security key for {}", oryxis_core::redact::tag(username));
                         }
                     }
                 }
@@ -1032,7 +1032,7 @@ impl SshEngine {
                 if expired {
                     tracing::warn!(
                         "Certificate for {} is expired; offering anyway (the server clock is authoritative)",
-                        username,
+                        oryxis_core::redact::tag(username),
                     );
                 }
                 cert

@@ -8,7 +8,7 @@ mode: Zen
 # it. A host with the password stored goes straight in; one without asks
 # for it (the server wants one) and goes in with what was typed.
 # Run by the `rdp` CI job, not the E2E shards: it needs Xvnc.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"

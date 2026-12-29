@@ -7,7 +7,7 @@ mode: Zen
 # canvas); the expects keep the flow honest. Starts from first-run:
 # the batch runner wipes the sandbox before every test. The tall
 # viewport keeps the host editor's Username field above the fold.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -28,11 +28,13 @@ settle 500
 # four per-class gates (block 1) and the two mask lists (block 4).
 # The toggle coordinate tracks the Security layout (group headers
 # added 2026-07-18 pushed the Privacy card down).
-click (1215, 64)
+click (24, 24)
+settle 300
+click "Settings"
 expect "Security & Privacy"
 click "Security & Privacy"
 expect "Privacy mode"
-click (1181, 450)
+click (1186, 455)
 settle 800
 expect "Mask public IP addresses"
 expect "Mask private and loopback IPs"
@@ -41,8 +43,19 @@ expect "Mask saved hostnames"
 expect "Always mask these words"
 expect "Never mask these usernames"
 
+# The status bar is off by default, and it is where the session segment
+# and the override chip below show: turn it on, at the foot of
+# Interface (the wheel stops at the end of the page).
+click "Interface"
+settle
+scroll (0, -1400) (700, 700)
+settle
+expect "Show status bar"
+click (1185, 1057)
+settle 300
+
 # Host card: the label renders redacted (screenshot-validated).
-click (57, 20)
+click (95, 24)
 settle 500
 screenshot privacy-v2-card
 

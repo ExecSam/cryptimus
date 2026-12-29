@@ -37,7 +37,7 @@ pub fn trusted_only_proxy_command_ask(trusted: HashSet<String>) -> ProxyCommandA
             if !approved {
                 tracing::warn!(
                     "refusing an unapproved command proxy for {}:{} on an unattended dial",
-                    query.target_host,
+                    oryxis_core::redact::tag(&query.target_host),
                     query.target_port
                 );
             }

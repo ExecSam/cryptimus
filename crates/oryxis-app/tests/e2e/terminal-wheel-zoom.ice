@@ -18,12 +18,15 @@ mode: Zen
 # (a real Ctrl+wheel, the Windows touchpad pinch) is owner QA. `expect`
 # is exact-match, which is what makes "Reset" a usable signal (the only
 # other Reset-ish labels on the Shortcuts screen never match it).
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle
-# Toolbar gear (icon only, no text selector).
-click (1175, 64)
+# Settings lives in the burger menu (icon only, no text selector).
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 settle
 click "Shortcuts"
 settle
@@ -32,7 +35,7 @@ expect "Wheel down"
 
 click "Terminal Settings"
 settle
-click (95, 68)
+click #search-settings
 type ctrl+a
 type "wheel"
 settle
@@ -41,7 +44,7 @@ expect "Zoom with Ctrl + wheel"
 type enter
 settle 500
 # Off: both chords leave the binding table.
-click (1142, 70)
+click (1145, 79)
 settle
 click "Shortcuts"
 settle
@@ -53,13 +56,13 @@ screenshot wheel-zoom-off
 # On again: back to the exact factory lists, chips included.
 click "Terminal Settings"
 settle
-click (95, 68)
+click #search-settings
 type ctrl+a
 type "wheel"
 settle
 type enter
 settle 500
-click (1142, 70)
+click (1145, 79)
 settle
 click "Shortcuts"
 settle
@@ -77,7 +80,7 @@ settle 400
 click "Terminal Settings"
 settle
 expect "Terminal Font Size"
-expect "Zoomed to 15 for this session"
+expect "Zoomed to 14 for this session"
 
 screenshot wheel-zoom-session
 
@@ -85,9 +88,12 @@ screenshot wheel-zoom-session
 reset
 settle
 expect "Create host"
-click (1175, 64)
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 settle
 click "Terminal Settings"
 settle
 expect "Terminal Font Size"
-absent "Zoomed to 15 for this session"
+absent "Zoomed to 14 for this session"

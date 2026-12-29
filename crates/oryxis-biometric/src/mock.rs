@@ -5,6 +5,8 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use zeroize::Zeroizing;
+
 use crate::provider::{BioError, BiometricProvider};
 
 /// A fake keystore. `available` mirrors real hardware/session presence;
@@ -64,7 +66,7 @@ impl BiometricProvider for MockProvider {
         Ok(())
     }
 
-    fn retrieve(&self, account: &str, _prompt: &str) -> Result<String, BioError> {
+    fn retrieve(&self, account: &str, _prompt: &str) -> Result<Zeroizing<String>, BioError> {
         if !self.is_available() {
             return Err(BioError::Unavailable);
         }
@@ -76,6 +78,7 @@ impl BiometricProvider for MockProvider {
             .unwrap()
             .get(account)
             .cloned()
+            .map(Zeroizing::new)
             .ok_or(BioError::NotEnrolled)
     }
 

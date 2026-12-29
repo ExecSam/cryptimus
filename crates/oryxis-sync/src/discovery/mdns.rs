@@ -79,7 +79,7 @@ pub fn browse(
                     // zone; we dial by IP, so drop the scope here.
                     if let Some(addr) = info.get_addresses().iter().next() {
                         let socket_addr = SocketAddr::new(addr.to_ip_addr(), info.get_port());
-                        tracing::info!("mDNS discovered peer {} at {}", peer_id, socket_addr);
+                        tracing::info!("mDNS discovered peer {} at {}", peer_id, oryxis_core::redact::tag(socket_addr.to_string()));
                         let _ = tx.send(DiscoveredPeer {
                             device_id: peer_id,
                             addr: socket_addr,

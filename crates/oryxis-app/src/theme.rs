@@ -6,29 +6,24 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 // System UI font stack
 // ---------------------------------------------------------------------------
 //
-// The UI uses one bundled font, Noto Sans, on every platform. A single
-// standard means the UI looks identical regardless of OS and never depends
-// on a system font being installed. Noto Sans covers Latin, Latin Extended,
-// Cyrillic, Greek and Vietnamese in one family (so all of our Latin/Cyrillic
-// languages render from the bundle); Arabic script comes from the bundled
-// Noto Sans Arabic and CJK is downloaded on demand. cosmic-text resolves the
-// family from the fonts we register in `main.rs` via fontdb, and falls back
-// per-codepoint to the Arabic / CJK / Nerd faces as needed.
+// The UI uses one bundled Latin face, Figtree, on every platform, so it
+// looks identical regardless of OS and never depends on a system font.
+// What Figtree has no glyph for (Cyrillic, Greek, Vietnamese) falls back
+// per codepoint to the bundled Noto Sans, Arabic / Hebrew / Thai /
+// Devanagari to their Noto faces, and CJK is downloaded on demand.
 //
-// The bundled files answer to "Oryxis Noto Sans", not "Noto Sans": their
-// `name` table is rewritten (glyphs, metrics and hinting untouched). The
-// font system loads the machine's fonts BEFORE ours and a family query
-// keeps the first face that ties on weight, stretch and style, so under the
-// plain name any Noto Sans the user has installed replaced ours across the
-// whole UI, in whatever version it happened to be. A name only we ship
-// cannot be shadowed.
+// The bundled files answer to names only we ship ("Cryptimus Sans",
+// "Oryxis Noto Sans"): the font system loads the machine's fonts BEFORE
+// ours and a family query keeps the first face that ties on weight,
+// stretch and style, so under its own name an installed copy, in whatever
+// version, would replace ours across the whole UI.
 //
 // The user can set the UI in another installed family instead; the
 // bundled one stays the default and what "default" goes back to.
 
 /// The bundled UI family, and the UI family until the user picks another
 /// one (Settings > Interface > Interface font).
-pub const BUNDLED_UI_FAMILY: &str = "Oryxis Noto Sans";
+pub const BUNDLED_UI_FAMILY: &str = "Cryptimus Sans";
 
 /// The UI family in use. Process-wide like the language: every window
 /// draws with it, and `iced::font::set_defaults` swaps the renderer's
@@ -76,6 +71,16 @@ pub fn system_ui() -> Font {
 /// tabs, active chips, headings, important buttons.
 pub fn system_ui_semibold() -> Font {
     Font { weight: Weight::Semibold, ..system_ui() }
+}
+
+/// System UI font at Medium (500): nav entries, tabs, card titles.
+pub fn system_ui_medium() -> Font {
+    Font { weight: Weight::Medium, ..system_ui() }
+}
+
+/// System UI font at Bold (700): section headings and toolbar buttons.
+pub fn system_ui_bold() -> Font {
+    Font { weight: Weight::Bold, ..system_ui() }
 }
 
 
@@ -181,7 +186,7 @@ impl ThemeSelection {
     /// read before its unlock; a custom one resolves with the vault's
     /// themes once it is loaded). Unknown or absent: the default.
     pub fn named(name: Option<&str>) -> Self {
-        Self { builtin: name.map_or(AppTheme::OryxisDark, AppTheme::from_name), custom: None }
+        Self { builtin: name.map_or(AppTheme::DEFAULT, AppTheme::from_name), custom: None }
     }
 
     /// What the process-wide theme is right now (the vault the code in
@@ -266,9 +271,9 @@ fn scoped() -> Option<ThemeSelection> {
 /// Available app themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppTheme {
+    Cryptimus,
     OryxisDark,
     OryxisLight,
-    Termius,
     Darcula,
     IslandsDark,
     Dracula,
@@ -283,10 +288,14 @@ pub enum AppTheme {
 }
 
 impl AppTheme {
+    /// The theme a new vault starts in.
+    pub const DEFAULT: AppTheme = AppTheme::Cryptimus;
+
     pub const ALL: &[AppTheme] = &[
+        // First: index 0 is what an unset or unknown theme resolves to.
+        Self::Cryptimus,
         Self::OryxisDark,
         Self::OryxisLight,
-        Self::Termius,
         Self::Darcula,
         Self::IslandsDark,
         Self::Dracula,
@@ -302,9 +311,9 @@ impl AppTheme {
 
     pub fn name(&self) -> &'static str {
         match self {
-            Self::OryxisDark => "Oryxis Dark",
-            Self::OryxisLight => "Oryxis Light",
-            Self::Termius => "Termius",
+            Self::OryxisDark => "Cryptimus Dark",
+            Self::OryxisLight => "Cryptimus Light",
+            Self::Cryptimus => "Cryptimus",
             Self::Darcula => "Darcula",
             Self::IslandsDark => "Islands Dark",
             Self::Dracula => "Dracula",
@@ -331,7 +340,7 @@ impl AppTheme {
         match self {
             Self::OryxisDark => &ORYXIS_DARK,
             Self::OryxisLight => &ORYXIS_LIGHT,
-            Self::Termius => &TERMIUS,
+            Self::Cryptimus => &CRYPTIMUS,
             Self::Darcula => &DARCULA,
             Self::IslandsDark => &ISLANDS_DARK,
             Self::Dracula => &DRACULA,
@@ -354,7 +363,7 @@ impl AppTheme {
 
     fn global() -> AppTheme {
         let idx = ACTIVE_THEME.load(Ordering::Relaxed);
-        Self::ALL.get(idx).copied().unwrap_or(AppTheme::OryxisDark)
+        Self::ALL.get(idx).copied().unwrap_or(AppTheme::DEFAULT)
     }
 
     /// Inverse of `name()`, used when re-hydrating the persisted
@@ -362,11 +371,12 @@ impl AppTheme {
     /// to the default so a renamed theme can never make the app
     /// unusable.
     pub fn from_name(name: &str) -> AppTheme {
+        let name = oryxis_terminal::current_theme_name(name);
         Self::ALL
             .iter()
             .copied()
             .find(|t| t.name() == name)
-            .unwrap_or(AppTheme::OryxisDark)
+            .unwrap_or(AppTheme::DEFAULT)
     }
 }
 
@@ -586,37 +596,59 @@ pub const ORYXIS_LIGHT: ThemeColors = ThemeColors {
     button_text: Color::WHITE,
 };
 
-/// Termius, neutral dark navy with cyan accent. Re-tuned off real screenshots:
-/// surfaces are gray-blue (not navy-heavy), accent matches the "+ HOST" button.
-pub const TERMIUS: ThemeColors = ThemeColors {
-    bg_primary: Color::from_rgb8(27, 31, 40),        // #1B1F28
-    bg_sidebar: Color::from_rgb8(20, 24, 31),        // #14181F
-    bg_surface: Color::from_rgb8(42, 47, 56),        // #2A2F38, gray-blue card
-    bg_hover: Color::from_rgb8(49, 55, 65),          // #313741
-    bg_selected: Color::from_rgb8(56, 63, 74),       // #383F4A
-    text_primary: Color::from_rgb8(237, 240, 245),   // #EDF0F5
-    text_secondary: Color::from_rgb8(176, 184, 196), // #B0B8C4
-    text_muted: Color::from_rgb8(122, 132, 146),     // #7A8492
-    accent: Color::from_rgb8(43, 194, 208),          // #2BC2D0, Termius cyan
-    accent_hover: Color::from_rgb8(80, 214, 226),    // #50D6E2
-    success: Color::from_rgb8(95, 211, 101),         // #5FD365, Connect green
+/// Cryptimus, the default: gray-blue dark surfaces with a blue accent.
+pub const CRYPTIMUS: ThemeColors = ThemeColors {
+    bg_primary: Color::from_rgb8(0x1d, 0x20, 0x33),
+    bg_sidebar: Color::from_rgb8(0x28, 0x2b, 0x3d),
+    bg_surface: Color::from_rgb8(0x28, 0x2b, 0x3d),
+    bg_hover: Color::from_rgb8(0x32, 0x36, 0x4a),
+    bg_selected: Color::from_rgb8(0x3e, 0x42, 0x57),
+    text_primary: Color::WHITE,
+    text_secondary: Color::from_rgb8(0x8d, 0x91, 0xa5),
+    text_muted: Color::from_rgb8(0x7a, 0x7f, 0x92),
+    accent: Color::from_rgb8(0x20, 0x91, 0xf6),
+    accent_hover: Color::from_rgb8(0x4a, 0xa6, 0xf8),
+    success: Color::from_rgb8(0x21, 0xb5, 0x68),
     warning: Color::from_rgb8(231, 171, 82),
     error: Color::from_rgb8(232, 98, 98),
-    terminal_bg: Color::from_rgb8(22, 26, 33),
+    terminal_bg: Color::from_rgb8(0x14, 0x17, 0x29),
     terminal_fg: Color::from_rgb8(224, 229, 237),
-    terminal_cursor: Color::from_rgb8(43, 194, 208),
-    border: Color::from_rgb8(46, 52, 66),            // #2E3442
-    border_focus: Color::from_rgb8(43, 194, 208),
-    // CTA button surface, defaults mirror `accent` /
-    // `accent_hover` so existing renderings stay identical;
-    // CTA button surface, defaults mirror `accent` /
-    // `accent_hover` so existing renderings stay identical.
-    // Override per-theme if white text doesn't read well
-    // against this accent.
-    button_bg: Color::from_rgb8(43, 194, 208),
-    button_bg_hover: Color::from_rgb8(80, 214, 226),
+    terminal_cursor: Color::from_rgb8(0x20, 0x91, 0xf6),
+    border: Color::from_rgb8(0x32, 0x36, 0x4a),
+    border_focus: Color::from_rgb8(0x20, 0x91, 0xf6),
+    button_bg: Color::from_rgb8(0x20, 0x91, 0xf6),
+    button_bg_hover: Color::from_rgb8(0x4a, 0xa6, 0xf8),
     button_text: Color::WHITE,
 };
+
+/// The title bar's surface. The default theme sets it a step darker than
+/// the page; every other theme keeps the bar on its sidebar colour, which
+/// is what those palettes were drawn for.
+pub fn titlebar_bg() -> Color {
+    let c = OryxisColors::t();
+    if c.bg_primary == CRYPTIMUS.bg_primary {
+        Color::from_rgb8(0x14, 0x17, 0x29)
+    } else {
+        c.bg_sidebar
+    }
+}
+
+/// Placeholder, disabled and field-icon ink: quieter than `text_muted`.
+pub fn faint_text() -> Color {
+    let c = OryxisColors::t();
+    mix(c.text_muted, c.bg_surface, 0.4)
+}
+
+/// Fill of the neutral icon tiles (known hosts, keys, a host with no
+/// detected system): the accent sunk deep into a dark blue.
+pub fn tile_bg() -> Color {
+    let c = OryxisColors::t();
+    if c.bg_primary == CRYPTIMUS.bg_primary {
+        Color::from_rgb8(0x00, 0x48, 0x78)
+    } else {
+        c.accent
+    }
+}
 
 /// Darcula, JetBrains' signature dark theme (editor bg `#2B2B2B`, tool window
 /// bg `#3C3F41`, keyword orange, string green, selection blue).
@@ -999,7 +1031,7 @@ pub fn contrast_ratio(a: Color, b: Color) -> f32 {
 /// Pick a foreground (white vs near-black) for the given button-like
 /// background. Decided by background luminance, not raw WCAG ratio:
 /// any non-pale fill reads better with white text in flat UI (the
-/// Termius cyan, Darcula orange, OryxisDark teal etc. all sit between
+/// Cryptimus blue, Darcula orange, OryxisDark teal etc. all sit between
 /// L≈0.25 and L≈0.45 and look unambiguously "white text" tints to
 /// most users), so we only flip to near-black when the background is
 /// genuinely pale, yellow warning chips, paper-light surfaces, etc.

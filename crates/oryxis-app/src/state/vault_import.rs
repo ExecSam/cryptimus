@@ -17,6 +17,8 @@ pub(crate) struct VaultImportState {
     /// Which of the inspected categories to apply on import. Defaults to
     /// every category the file actually contains.
     pub(crate) selection: oryxis_vault::ExportSelection,
+    /// Categories unfolded into their records.
+    pub(crate) expanded: std::collections::HashSet<oryxis_vault::ExportCategory>,
     pub(crate) status: Option<Result<String, String>>,
     /// Bring the file in as a vault of its own instead of into this one.
     pub(crate) as_new_vault: bool,
@@ -42,6 +44,7 @@ impl Default for VaultImportState {
             // Everything is brought in unless the user narrows it, which
             // is what the modal shows on open.
             selection: oryxis_vault::ExportSelection::all(),
+            expanded: Default::default(),
             status: None,
             as_new_vault: false,
             new_vault_name: String::new(),

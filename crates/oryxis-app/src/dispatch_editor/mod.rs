@@ -525,7 +525,7 @@ impl Oryxis {
             // fallback: ids are minted per machine, so a synced host
             // would otherwise resolve to nothing on the second one.
             let label = self.vaults.cur().editor_form.local_terminal_id.and_then(|id| {
-                self.local_terminals
+                self.vaults.cur().local_terminals
                     .as_deref()
                     .unwrap_or(&[])
                     .iter()
@@ -880,7 +880,7 @@ impl Oryxis {
             // "default shell", which is what the connect path would
             // also report.
             local_terminal_id: conn.local.as_ref().and_then(|l| {
-                let entries = self.local_terminals.as_deref().unwrap_or(&[]);
+                let entries = self.vaults.cur().local_terminals.as_deref().unwrap_or(&[]);
                 l.terminal_id
                     .filter(|id| entries.iter().any(|e| e.id == *id))
                     .or_else(|| {
@@ -985,7 +985,7 @@ impl Oryxis {
                 crate::connect_methods::disk_key_wanted(&conn.auth_method),
             )
             .status(),
-            terminal_theme: conn.terminal_theme.clone(),
+            terminal_theme: conn.terminal_theme.as_deref().map(|t| self.terminal_theme_name_now(t)),
             terminal_appearance: conn.terminal_appearance.clone().unwrap_or_default(),
             highlight_rules: conn.highlight_rules.clone().unwrap_or_default(),
             keepalive_interval: conn
@@ -1049,6 +1049,7 @@ impl Oryxis {
         match message {
             m @ (
                 EditorMessage::ShowNewConnection
+                | EditorMessage::ShowNewSerialConnection
                 | EditorMessage::EditConnection(..)
                 | EditorMessage::EditHostNote(..)
                 | EditorMessage::EditorNoteChanged(..)
@@ -1064,7 +1065,6 @@ impl Oryxis {
                 | EditorMessage::DeleteConnection(..)
                 | EditorMessage::DuplicateConnection(..)
                 | EditorMessage::EditorSectionToggled(..)
-                | EditorMessage::EditorPresetPicked(..)
             ) => self.handle_editor_lifecycle(m),
             m @ (
                 EditorMessage::EditorLabelChanged(..)

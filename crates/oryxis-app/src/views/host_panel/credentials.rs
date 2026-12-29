@@ -29,20 +29,16 @@ impl Oryxis {
         let mut cred_items = column![
             crate::widgets::panel_field_inherited(
                 "",
-                dir_row(vec![
-                    iced_fonts::lucide::user().size(13).color(OryxisColors::t().text_muted).boxed(),
-                    Space::new().width(10).boxed(),
-                    self.panel_nav_slot(
+                self.panel_nav_slot(
                         crate::keynav::RowAction::input(iced::widget::Id::new("editor-username")),
                         10.0,
-                        text_input(t("username"), &self.vaults.cur().editor_form.username).size(crate::widgets::FIELD_TEXT_SIZE)
+                        crate::widgets::field_icon(crate::ui_icons::Ico::User, text_input(t("username"), &self.vaults.cur().editor_form.username).size(crate::widgets::FIELD_TEXT_SIZE)
                             .id(iced::widget::Id::new("editor-username"))
                             .on_input(|v| Message::Editor(EditorMessage::EditorUsernameChanged(v)))
                             .on_submit_maybe(self.hp_submit())
-                            .padding(10)
-                            .style(crate::widgets::rounded_input_style).align_x(dir_align_x()).boxed(),
+                            .padding(crate::widgets::field_icon_padding())
+                            .style(crate::widgets::rounded_input_style).align_x(dir_align_x()).boxed()),
                     ),
-                ]).align_y(iced::Alignment::Center).boxed(),
                 username_hint,
             )
         ];
@@ -197,7 +193,7 @@ impl Oryxis {
 
         // Credentials body: password row when no identity, else the
         // "managed by identity" banner (both belong with the login).
-        cred_items = cred_items.push(Space::new().height(8).boxed());
+        cred_items = cred_items.push(Space::new().height(ROW_GAP).boxed());
         if let Some(banner) = ssh_identity_banner {
             // Keyboard row: Enter/Space clears the identity (the
             // banner's only verb, same as its × button).
@@ -236,9 +232,8 @@ impl Oryxis {
                 iced::widget::Id::new("editor-password"),
             ));
             cred_items = cred_items.push(
-                dir_row(vec![
-                    iced_fonts::lucide::keyboard().size(13).color(OryxisColors::t().text_muted).boxed(),
-                    Space::new().width(10).boxed(),
+                crate::widgets::field_icon(
+                    crate::ui_icons::Ico::Password,
                     crate::widgets::password_input_with_eye_nav(
                         pw_placeholder,
                         self.vaults.cur().editor_form.password.as_str(),
@@ -246,7 +241,7 @@ impl Oryxis {
                         self.hp_submit(),
                         self.vaults.cur().editor_form.password_visible,
                         Message::Editor(EditorMessage::EditorTogglePasswordVisibility),
-                        10.0,
+                        crate::widgets::ICON_FIELD,
                         Some(iced::widget::Id::new("editor-password")),
                         |eye| self.panel_nav_slot(
                             crate::keynav::RowAction::activate(
@@ -256,7 +251,7 @@ impl Oryxis {
                             eye,
                         ),
                     ),
-                ]).align_y(iced::Alignment::Center).boxed(),
+                ),
             );
         }
 
@@ -370,7 +365,7 @@ impl Oryxis {
                         .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                         .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                         .width(120)
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_pick_list_style)
                         .boxed(),
                 ),
@@ -387,7 +382,7 @@ impl Oryxis {
                         .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                         .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                         .width(120)
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_pick_list_style)
                         .boxed(),
                 ),
@@ -408,7 +403,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(120)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
                 ),
@@ -429,7 +424,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(120)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
                 ),
@@ -454,7 +449,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(140)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
                 ),
@@ -479,7 +474,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(120)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
                 ),

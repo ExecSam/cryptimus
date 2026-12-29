@@ -18,28 +18,14 @@ pub(crate) fn sort_toolbar_button(
         ListSort::NewestFirst => iced_fonts::lucide::calendar_arrow_down(),
         ListSort::OldestFirst => iced_fonts::lucide::calendar_arrow_up(),
     };
-    button(
-        container(
-            glyph
-                .size(15)
-                .color(OryxisColors::t().button_text),
-        )
-        .center_y(Length::Fixed(24.0))
-        .center_x(Length::Fixed(24.0)),
-    )
-    .on_press(Message::Navigation(NavigationMessage::ToggleSortMenu(kind)))
-    .style(|_, status| {
-        let bg = match status {
-            BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-            _ => OryxisColors::t().button_bg,
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            border: Border { radius: Radius::from(6.0), ..Default::default() },
-            ..Default::default()
+    // Newest-first is the resting order: its glyph is the plain calendar.
+    let glyph: Element<'static, Message> = match current {
+        ListSort::NewestFirst => {
+            crate::ui_icons::Ico::Calendar.view(16.0, OryxisColors::t().text_primary)
         }
-    })
-    .boxed()
+        _ => glyph.size(16).color(OryxisColors::t().text_primary).boxed(),
+    };
+    header_glyph(glyph, Message::Navigation(NavigationMessage::ToggleSortMenu(kind)), false)
 }
 
 /// Grid / List / Tree view cycler for the host dashboard toolbar.
@@ -49,33 +35,14 @@ pub(crate) fn host_view_toggle_button(
     mode: crate::state::HostViewMode,
 ) -> Element<'static, Message> {
     use crate::state::HostViewMode;
-    let glyph: iced::widget::Text<'static, iced::Theme> = match mode {
-        HostViewMode::Grid => iced_fonts::lucide::layout_grid(),
-        HostViewMode::List => iced_fonts::lucide::list(),
-        HostViewMode::Tree => iced_fonts::lucide::folder_tree(),
+    let ink = OryxisColors::t().text_primary;
+    let glyph: Element<'static, Message> = match mode {
+        HostViewMode::Grid => crate::ui_icons::Ico::Grid.view(16.0, ink),
+        HostViewMode::List => crate::ui_icons::Ico::List.view(16.0, ink),
+        HostViewMode::Tree => iced_fonts::lucide::folder_tree().size(16).color(ink).boxed(),
     };
-    let btn = button(
-        container(
-            glyph
-                .size(15)
-                .color(OryxisColors::t().button_text),
-        )
-        .center_y(Length::Fixed(24.0))
-        .center_x(Length::Fixed(24.0)),
-    )
-    .on_press(Message::Settings(SettingsMessage::CycleHostViewMode))
-    .style(|_, status| {
-        let bg = match status {
-            BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-            _ => OryxisColors::t().button_bg,
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            border: Border { radius: Radius::from(6.0), ..Default::default() },
-            ..Default::default()
-        }
-    });
-    crate::views::terminal::icon_tooltip(btn.boxed(), crate::i18n::t("toggle_view"))
+    let btn = header_glyph(glyph, Message::Settings(SettingsMessage::CycleHostViewMode), false);
+    crate::views::terminal::icon_tooltip(btn, crate::i18n::t("toggle_view"))
 }
 
 /// Stateful 24×24 icon button for a view's toolbar: the same square as
@@ -90,30 +57,9 @@ pub(crate) fn toolbar_toggle_icon(
     tip: &'static str,
     active: bool,
 ) -> Element<'static, Message> {
-    let btn = button(
-        container(glyph.size(15).color(if active {
-            OryxisColors::t().accent
-        } else {
-            OryxisColors::t().button_text
-        }))
-        .center_y(Length::Fixed(24.0))
-        .center_x(Length::Fixed(24.0)),
-    )
-    .on_press(message)
-    .style(move |_, status| {
-        let c = OryxisColors::t();
-        let bg = match status {
-            BtnStatus::Hovered | BtnStatus::Pressed => c.button_bg_hover,
-            _ if active => Color { a: 0.18, ..c.accent },
-            _ => c.button_bg,
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            border: Border { radius: Radius::from(6.0), ..Default::default() },
-            ..Default::default()
-        }
-    });
-    crate::views::terminal::icon_tooltip(btn.boxed(), tip)
+    let ink = if active { OryxisColors::t().accent } else { OryxisColors::t().text_primary };
+    let btn = header_glyph(glyph.size(16).color(ink).boxed(), message, active);
+    crate::views::terminal::icon_tooltip(btn, tip)
 }
 
 /// The dashboard's multi-select mode toggle (issue #230): one of the
@@ -142,24 +88,11 @@ fn toolbar_icon_button(
     active: bool,
     tip: &'static str,
 ) -> Element<'static, Message> {
-    let inner = button(
-        container(glyph.size(15).color(OryxisColors::t().button_text))
-            .center_y(Length::Fixed(24.0))
-            .center_x(Length::Fixed(24.0)),
-    )
-    .on_press(msg)
-    .style(move |_, status| {
-        let bg = match status {
-            BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-            _ if active => Color { a: 0.18, ..OryxisColors::t().accent },
-            _ => OryxisColors::t().button_bg,
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            border: Border { radius: Radius::from(6.0), ..Default::default() },
-            ..Default::default()
-        }
-    });
+    let inner = header_glyph(
+        glyph.size(16).color(OryxisColors::t().text_primary).boxed(),
+        msg,
+        active,
+    );
     iced::widget::tooltip(
         inner,
         container(text(tip).size(11).color(OryxisColors::t().text_primary))
@@ -418,48 +351,24 @@ pub(crate) fn tag_filter_toolbar_button(
     msg: Message,
 ) -> Element<'static, Message> {
     let active = selected > 0;
-    let mut inner: Vec<Element<'static, Message>> = vec![
-        iced_fonts::lucide::tag()
-            .size(15)
-            .color(OryxisColors::t().button_text)
-            .boxed(),
-    ];
-    if active {
-        inner.push(Space::new().width(4).boxed());
-        inner.push(
+    let ink = OryxisColors::t().text_primary;
+    let glyph = crate::ui_icons::Ico::Tag.view(16.0, ink);
+    let glyph = if active {
+        dir_row(vec![
+            glyph,
+            Space::new().width(3).boxed(),
             text(selected.to_string())
                 .size(11)
-                .font(iced::Font {
-                    weight: iced::font::Weight::Bold,
-                    ..iced::Font::new(crate::theme::ui_family())
-                })
-                .color(OryxisColors::t().button_text)
+                .font(crate::theme::system_ui_bold())
+                .color(ink)
                 .boxed(),
-        );
-    }
-    button(
-        container(dir_row(inner).align_y(iced::Alignment::Center))
-            .center_y(Length::Fixed(24.0))
-            .center_x(Length::Shrink)
-            .padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 4.0 }),
-    )
-    .on_press(msg)
-    .style(move |_, status| {
-        let bg = if active {
-            OryxisColors::t().accent
-        } else {
-            match status {
-                BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-                _ => OryxisColors::t().button_bg,
-            }
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            border: Border { radius: Radius::from(6.0), ..Default::default() },
-            ..Default::default()
-        }
-    })
-    .boxed()
+        ])
+        .align_y(iced::Alignment::Center)
+        .boxed()
+    } else {
+        glyph
+    };
+    header_glyph(glyph, msg, active)
 }
 
 /// The selection check at the leading edge of a host card (issue

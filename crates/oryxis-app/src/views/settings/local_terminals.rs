@@ -13,7 +13,7 @@ impl Oryxis {
     /// the persisted, machine-local one populated by the one-time scan.
     pub(crate) fn local_terminals_card(&self) -> Element<'_, Message> {
         let c = OryxisColors::t();
-        let entries = self.local_terminals.as_deref().unwrap_or(&[]);
+        let entries = self.vaults.cur().local_terminals.as_deref().unwrap_or(&[]);
 
         // Header: title + description on the leading edge, the Re-scan and
         // Add actions pinned to the top-right corner.
@@ -55,12 +55,12 @@ impl Oryxis {
         let label_map: Vec<(uuid::Uuid, String)> =
             entries.iter().map(|e| (e.id, e.label.clone())).collect();
         let picker_label = t("always_ask_picker").to_string();
-        let selected = Some(self.local_terminal_default);
+        let selected = Some(self.vaults.cur().local_terminal_default);
         // Left/Right cycle "always ask" + every entry; the options vec
         // is consumed by pick_list, so cycle_pair reads a clone.
         let (def_prev, def_next) = crate::keynav::slots::cycle_pair(
             &options.clone(),
-            &self.local_terminal_default,
+            &self.vaults.cur().local_terminal_default,
             |v| Message::Settings(SettingsMessage::SetDefaultLocalTerminal(v)),
         );
         let default_picker = pick_list(selected, options, move |o: &Option<uuid::Uuid>| match o {

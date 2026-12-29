@@ -68,7 +68,7 @@ fn buttons_using_helper_meet_large_text_aa() {
     // `contrast_text_for` picks white on dark-ish bgs and near-black
     // on pale ones, biased toward visual consistency rather than the
     // strict ≥ 3.0 large-text bound, flat-UI convention is white on
-    // saturated colors even when WCAG is borderline (Termius cyan
+    // saturated colors even when WCAG is borderline (Cryptimus blue
     // accent_hover, OryxisDark accent_hover, etc. land between 2.5
     // and 3.0). Test only that the helper picks the better of the
     // two candidates and that the worst case is still distinguishable

@@ -151,6 +151,9 @@ pub enum SftpMessage {
     OpenSftpConsoleForTab(usize),
     SftpStartEditPath(crate::state::SftpPaneSide),
     SftpEditPath(crate::state::SftpPaneSide, String),
+    /// Step this pane back (`true`) or forward through the directories it
+    /// has shown.
+    SftpNavStep(crate::state::SftpPaneSide, bool),
     /// Toggle this pane's path-history dropdown (issue #85).
     SftpPathHistoryToggle(crate::state::SftpPaneSide),
     /// Close any open path-history dropdown.
@@ -293,6 +296,11 @@ pub enum SftpMessage {
     /// Surface an edit-flow message as a toast. Used by the paths that
     /// have no pane to report into (a relaunched opener, sidebar edits).
     SftpEditToast(String),
+    /// "Save copies" on the dialog about edits a lock kept
+    /// (`edit_copies`), for this vault: asks for a folder.
+    SftpKeptEditsSave(uuid::Uuid),
+    /// The folder picked for them, `None` when dismissed.
+    SftpKeptEditsFolder(uuid::Uuid, Option<std::path::PathBuf>),
     /// An Open / Edit download ended (`EditFetch::id`): drop its strip,
     /// then run what it ended with.
     SftpEditFetchEnded(u64, Box<crate::app::Message>),

@@ -189,7 +189,7 @@ impl Oryxis {
                     // `LocalShellsDetected` would OPEN a shell as its
                     // continuation, so it is deliberately not used here.
                     if protocol == oryxis_core::models::connection::ConnectionProtocol::Local
-                        && self.local_terminals.is_none()
+                        && self.vaults.cur().local_terminals.is_none()
                     {
                         self.vaults.cur_mut().editor_form.username_focused = false;
                         return Task::done(Message::Settings(

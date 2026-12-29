@@ -2,12 +2,34 @@
 
 use super::*;
 use iced::widget::{column, row};
-pub(crate) fn pane_actions_btn<'a>(toggle_msg: Message) -> Element<'a, Message> {
-    crate::widgets::card_kebab_button(
-        OryxisColors::t().text_secondary,
-        true,
-        toggle_msg,
+pub(crate) fn pane_actions_btn<'a>(compact: bool, toggle_msg: Message) -> Element<'a, Message> {
+    if compact {
+        return crate::widgets::card_kebab_button(OryxisColors::t().text_secondary, true, toggle_msg)
+            .boxed();
+    }
+    let c = OryxisColors::t();
+    button(
+        row![
+            text(t("sftp_actions"))
+                .size(14)
+                .line_height(1.0)
+                .font(crate::theme::system_ui_medium())
+                .color(c.text_primary),
+            Space::new().width(5),
+            iced_fonts::lucide::chevron_down().size(14).color(c.text_primary),
+        ]
+        .align_y(iced::Alignment::Center),
     )
+    .on_press(toggle_msg)
+    .padding(Padding { top: 8.0, right: 8.0, bottom: 8.0, left: 8.0 })
+    .style(|_, status| button::Style {
+        background: Some(Background::Color(match status {
+            BtnStatus::Hovered | BtnStatus::Pressed => OryxisColors::t().bg_hover,
+            _ => Color::TRANSPARENT,
+        })),
+        border: Border { radius: Radius::from(8.0), ..Default::default() },
+        ..Default::default()
+    })
     .boxed()
 }
 
@@ -1175,7 +1197,7 @@ pub(crate) fn path_history_overlay<'a>(
     let (align, pad) = if rtl {
         (
             iced::alignment::Horizontal::Left,
-            Padding { top: 70.0, right: 0.0, bottom: 0.0, left: 14.0 },
+            Padding { top: 96.0, right: 0.0, bottom: 0.0, left: 80.0 },
         )
     } else {
         (
@@ -1257,23 +1279,8 @@ pub(crate) fn drives_menu_overlay<'a>(side: SftpPaneSide) -> Element<'a, Message
         .height(Length::Fill)
         .align_x(iced::alignment::Horizontal::Left)
         .align_y(iced::alignment::Vertical::Top)
-        .padding(Padding { top: 70.0, right: 0.0, bottom: 0.0, left: 14.0 });
+        .padding(Padding { top: 96.0, right: 0.0, bottom: 0.0, left: 80.0 });
     iced::widget::Stack::<iced::Element<'_, _>>::new().push(scrim).push(positioned.boxed()).boxed()
-}
-
-/// True when the path's first component is a real Windows volume
-/// (`C:\`, `D:\`, including the `\\?\C:\` verbatim form). UNC paths
-/// like `\\server\share` or `\\wsl$\Ubuntu` return false, those are
-/// served by Unix-style filesystems where `/` reads more naturally.
-pub(crate) fn is_windows_disk_path(path: &std::path::Path) -> bool {
-    matches!(
-        path.components().next(),
-        Some(std::path::Component::Prefix(p))
-            if matches!(
-                p.kind(),
-                std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
-            )
-    )
 }
 
 /// Cached front for `list_windows_drives`. The raw probe touches the

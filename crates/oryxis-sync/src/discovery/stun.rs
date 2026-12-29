@@ -17,7 +17,7 @@ pub async fn get_public_addr(local_socket: &UdpSocket) -> Result<SocketAddr, Syn
     for server in STUN_SERVERS {
         match query_stun(local_socket, server).await {
             Ok(addr) => {
-                tracing::info!("STUN resolved public address: {} (via {})", addr, server);
+                tracing::info!("STUN resolved the public address (via {})", server);
                 return Ok(addr);
             }
             Err(e) => {

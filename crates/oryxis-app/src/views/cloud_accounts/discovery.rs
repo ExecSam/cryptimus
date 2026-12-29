@@ -58,26 +58,11 @@ impl Oryxis {
         // The close (X) is intentionally not a keyboard row: Esc
         // already owns panel close, and recording it would make the
         // header the first Down target instead of the results.
-        let close_btn = crate::widgets::panel_close_button(Message::Cloud(CloudMessage::HideCloudDiscover));
-        let title = container(
-            dir_row(vec![
-                text(t("cloud_discover"))
-                    .size(crate::widgets::PANEL_TITLE_SIZE)
-                    .color(OryxisColors::t().text_primary)
-                    .boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                refresh_icon_btn,
-                Space::new().width(2).boxed(),
-                close_btn.boxed(),
-            ])
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding {
-            top: 12.0,
-            right: 16.0,
-            bottom: 12.0,
-            left: 16.0,
-        });
+        let title = crate::widgets::panel_header(
+            t("cloud_discover"),
+            vec![refresh_icon_btn, Space::new().width(2).boxed()],
+            Message::Cloud(CloudMessage::HideCloudDiscover),
+        );
 
         // Search bar, only meaningful when results are loaded, but
         // we render it always so the panel layout doesn't shift when
@@ -126,9 +111,9 @@ impl Oryxis {
         )
         .padding(Padding {
             top: 0.0,
-            right: 16.0,
+            right: 15.0,
             bottom: 12.0,
-            left: 16.0,
+            left: 15.0,
         });
 
         // Body content varies by state, keep each branch self-
@@ -266,13 +251,13 @@ impl Oryxis {
                 top: 0.0,
                 right: 0.0,
                 bottom: 8.0,
-                left: 16.0,
+                left: 15.0,
             }),
             container(footer).padding(Padding {
                 top: 0.0,
-                right: 16.0,
+                right: 15.0,
                 bottom: 16.0,
-                left: 16.0,
+                left: 15.0,
             }),
         ]
         .height(Length::Fill);
@@ -281,7 +266,7 @@ impl Oryxis {
         // editor and the dynamic-group / wizard panels so the
         // right side of the dashboard reads as one consistent
         // surface regardless of which editor is open.
-        crate::widgets::side_panel_frame(panel_content.boxed(), OryxisColors::t().bg_surface, self.vaults.cur().panel_width)
+        crate::widgets::side_panel_frame(panel_content.boxed(), self.vaults.cur().panel_width)
     }
 
     /// Render the EC2 / ECS / K8s sections of the loaded discovery result.
@@ -1269,13 +1254,15 @@ impl Oryxis {
         scrollable(
             column(sections).padding(Padding {
                 top: 0.0,
-                right: 20.0,
+                right: 15.0,
                 bottom: 0.0,
                 left: 0.0,
             }),
         )
         // Shared id: the keyboard router keeps the selected row in view.
         .id(iced::widget::Id::new("side-panel-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .height(Length::Fill)
         .boxed()
     }

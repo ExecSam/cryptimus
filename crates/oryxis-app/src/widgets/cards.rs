@@ -228,15 +228,23 @@ pub(crate) fn card_accent_wash<'a>(card: Element<'a, Message>, color: Color) -> 
 /// keychain's action stack) so every hero stays identical.
 pub(crate) fn empty_state_icon<'a>(icon: Element<'a, Message>) -> Element<'a, Message> {
     container(icon)
-        .center_x(Length::Fixed(64.0))
-        .center_y(Length::Fixed(64.0))
-        .style(|_| container::Style {
-            background: Some(Background::Color(OryxisColors::t().bg_surface)),
-            border: Border {
-                radius: Radius::from(12.0),
+        .center_x(Length::Fixed(60.0))
+        .center_y(Length::Fixed(60.0))
+        .style(|_| {
+            let c = OryxisColors::t();
+            container::Style {
+                background: Some(Background::Gradient(iced::Gradient::Linear(
+                    iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI * 0.25))
+                        .add_stop(0.0, crate::theme::mix(c.bg_primary, c.bg_surface, 0.5))
+                        .add_stop(1.0, crate::theme::mix(c.bg_surface, c.bg_selected, 0.9)),
+                ))),
+                border: Border {
+                    radius: Radius::from(14.0),
+                    color: crate::theme::mix(c.bg_surface, c.bg_selected, 0.7),
+                    width: 1.0,
+                },
                 ..Default::default()
-            },
-            ..Default::default()
+            }
         })
         .boxed()
 }
@@ -251,13 +259,14 @@ pub(crate) fn empty_state<'a>(
         empty_state_icon(icon),
         Space::new().height(20).boxed(),
         text(title)
-            .size(20)
+            .size(18)
+            .font(crate::theme::system_ui_semibold())
             .color(OryxisColors::t().text_primary)
             .boxed(),
         Space::new().height(8).boxed(),
         text(desc)
-            .size(13)
-            .color(OryxisColors::t().text_muted)
+            .size(14)
+            .color(OryxisColors::t().text_secondary)
             .align_x(iced::alignment::Horizontal::Center)
             .boxed(),
     ];

@@ -174,6 +174,8 @@ impl Oryxis {
                     .width(Length::Fill),
             )
             .id(iced::widget::Id::new(MCP_SUDO_CARD_SCROLL_ID))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .width(Length::Fill)
             .height(Length::Shrink),
         )

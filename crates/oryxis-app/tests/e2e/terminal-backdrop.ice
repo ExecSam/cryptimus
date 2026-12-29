@@ -20,7 +20,7 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle

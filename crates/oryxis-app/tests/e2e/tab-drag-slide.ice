@@ -20,10 +20,31 @@ mode: Zen
 # state is matched by position) and land the tab by unscrolled
 # rectangles, several slots off; epsilon dragged onto delta's left half
 # lands right before delta.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
+# The status bar names the tab in front ("● <label>") and is off by
+# default: turn it on (the search scrolls to its switch), then close the
+# Settings tab.
+click (24, 24)
+settle 300
+click "Settings"
+settle 500
+click "Search settings"
+type "status bar"
+settle 300
+# Scrolled from the top, not where the search leaves it: the page ends in a
+# tray section on Windows only, which moves a row reached from the bottom.
+scroll (0, 60) (600, 400)
+settle 200
+scroll pixels (0, -1200) (600, 400)
+settle 300
+click (1145, 579)
+settle 300
+click (242, 26)
+settle 300
+expect "No active connection"
 timeout 800
 type ctrl+shift+l
 # The sandbox's first shell scans PATH on a thread before it opens,
@@ -60,25 +81,25 @@ type enter
 settle 300
 order "alpha" "beta" "gamma"
 expect "● gamma"
-# alpha (~151..265) right, past gamma's middle (gamma ~368..606).
-press (190, 20)
-move (200, 22)
+# alpha (~221..331) right, past gamma's middle (gamma ~451..691).
+press (275, 26)
+move (285, 28)
 find "beta"
-move (330, 20)
-move (500, 20)
+move (400, 26)
+move (590, 26)
 settle 200
 screenshot slide-1-alpha-dragged-right
-release (500, 20)
+release (590, 26)
 settle 400
 order "beta" "gamma" "alpha"
 expect "● alpha"
-# gamma (now ~262..366) left onto beta's left half (beta ~151..259).
-press (300, 20)
-move (290, 22)
+# gamma (now ~336..446) left onto beta's left half (beta ~221..331).
+press (390, 26)
+move (380, 28)
 find "beta"
-move (180, 20)
+move (250, 26)
 settle 200
-release (180, 20)
+release (250, 26)
 settle 400
 order "gamma" "beta" "alpha"
 expect "● gamma"
@@ -107,7 +128,7 @@ type ctrl+shift+l
 settle 300
 type ctrl+shift+l
 settle 500
-click right (760, 20)
+click right (800, 26)
 settle 250
 click "Rename Tab"
 settle 250
@@ -115,7 +136,7 @@ type ctrl+a
 type "epsilon"
 type enter
 settle 300
-click right (590, 20)
+click right (620, 26)
 settle 250
 click "Rename Tab"
 settle 250
@@ -125,14 +146,14 @@ type enter
 settle 300
 order "gamma" "delta" "epsilon"
 screenshot slide-3-overflow-scrolled
-# epsilon (~645..885) onto delta's left half (delta ~545..640).
-press (760, 20)
-move (750, 22)
+# epsilon (~685..923) onto delta's left half (delta ~570..678).
+press (800, 26)
+move (790, 28)
 find "delta"
-move (580, 20)
+move (600, 26)
 settle 200
 screenshot slide-4-scrolled-drag
-release (580, 20)
+release (600, 26)
 settle 400
 order "gamma" "epsilon" "delta"
 expect "● epsilon"

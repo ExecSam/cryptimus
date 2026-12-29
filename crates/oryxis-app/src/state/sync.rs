@@ -134,6 +134,9 @@ pub(crate) struct SyncState {
     /// match hint. Hydrated at boot from `get_sync_sftp_passphrase`;
     /// the value itself never reaches state.
     pub(crate) passphrase_known: bool,
+    /// The stored one is shorter than a new one may be: it goes on working,
+    /// and the settings say so.
+    pub(crate) passphrase_weak: bool,
     /// "Change passphrase" edit mode: with a stored passphrase the field
     /// is READ-ONLY until the user asks to change it, so a mistyped
     /// re-entry can't swap the group key under the existing snapshot.
@@ -515,6 +518,7 @@ impl Default for SyncState {
             git: GitSyncForm::default(),
             passphrase_input: SecretInput::default(),
             passphrase_known: false,
+            passphrase_weak: false,
             passphrase_editing: false,
             passphrase_field_id: None,
             passphrase_field_bounds: crate::widgets::new_bounds_cell(),

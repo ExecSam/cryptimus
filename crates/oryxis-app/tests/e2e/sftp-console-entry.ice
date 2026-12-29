@@ -14,7 +14,7 @@ mode: Zen
 # `app_tests.rs` instead: they are a question about a Connection, and a
 # unit test answers it for every protocol at once rather than driving a
 # pick_list by coordinates.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 settle
 click "Continue without password"
@@ -25,7 +25,7 @@ click "Type IP or Hostname"
 type "example.com"
 click "Continue"
 settle
-click "My Server"
+click "Label"
 type "ssh-host"
 click "Save"
 settle

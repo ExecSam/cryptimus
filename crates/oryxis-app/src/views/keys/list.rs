@@ -2,114 +2,22 @@
 
 use iced::Widget as _;
 use super::*;
-use crate::widgets::empty_state_icon;
 use iced::widget::column;
-
-/// Width of the empty state's centered action block (hero CTA, the "or"
-/// divider and every secondary action), so the column reads as one
-/// object. Matches `cta_button`'s own width and the dashboard's block.
-const EMPTY_BLOCK_WIDTH: f32 = 380.0;
 
 impl Oryxis {
     pub(crate) fn view_keys(&self) -> Element<'_, Message> {
         // ── Header toolbar ──
-        // Split button: leading half "+ ADD" (opens menu), vertical
-        // separator, trailing half "▼" chevron (also opens menu). Both
-        // halves invoke the same toggle so the dropdown appears below
-        // regardless of which half the user clicks. The leading half
-        // gets its outer corners rounded; under RTL `dir_row` swaps the
-        // order, so we also swap which physical corners each half
-        // rounds, otherwise the rounded edge ends up in the middle.
-        let rtl = crate::i18n::is_rtl_layout();
-        let label_radius = if rtl {
-            // Label sits on the right edge in RTL → round right corners.
-            Radius { top_left: 0.0, bottom_left: 0.0, top_right: 6.0, bottom_right: 6.0 }
-        } else {
-            Radius { top_left: 6.0, bottom_left: 6.0, top_right: 0.0, bottom_right: 0.0 }
-        };
-        let chevron_radius = if rtl {
-            Radius { top_left: 6.0, bottom_left: 6.0, top_right: 0.0, bottom_right: 0.0 }
-        } else {
-            Radius { top_left: 0.0, bottom_left: 0.0, top_right: 6.0, bottom_right: 6.0 }
-        };
-
-        let add_label = button(
-            container(
-                dir_row(vec![
-                    text("+").size(13).font(iced::Font {
-                        weight: iced::font::Weight::Bold,
-                        ..iced::Font::new(crate::theme::ui_family())
-                    }).color(OryxisColors::t().button_text).boxed(),
-                    Space::new().width(4).boxed(),
-                    text(t("add_btn")).size(11).font(iced::Font {
-                        weight: iced::font::Weight::Bold,
-                        ..iced::Font::new(crate::theme::ui_family())
-                    }).color(OryxisColors::t().button_text).boxed(),
-                ])
-                .align_y(iced::Alignment::Center),
-            )
-            .center_y(Length::Fixed(24.0))
-            .center_x(Length::Fixed(72.0)),
-        )
-        .on_press(Message::Keys(KeysMessage::ToggleKeychainAddMenu))
-        .style(move |_, status| {
-            let bg = match status {
-                BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-                _ => OryxisColors::t().button_bg,
-            };
-            button::Style {
-                background: Some(Background::Color(bg)),
-                border: Border {
-                    radius: label_radius,
-                    ..Default::default()
-                },
-                ..Default::default()
-            }
-        });
-
-        let separator = container(Space::new().width(1).height(16))
-            .style(|_| container::Style {
-                background: Some(Background::Color(Color { a: 0.3, ..Color::BLACK })),
-                ..Default::default()
-            });
-
-        // Chevron half, match the left half's vertical metrics so both halves
-        // render at identical heights. Lateral padding is kept to the minimum
-        // that still gives the glyph breathing room.
-        let add_chevron = button(
-            container(
-                iced_fonts::lucide::chevron_down::<iced::Theme>()
-                    .size(12).color(OryxisColors::t().button_text),
-            )
-            .center_y(Length::Fixed(24.0))
-            .padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 4.0 }),
-        )
-        .on_press(Message::Keys(KeysMessage::ToggleKeychainAddMenu))
-        .style(move |_, status| {
-            let bg = match status {
-                BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-                _ => OryxisColors::t().button_bg,
-            };
-            button::Style {
-                background: Some(Background::Color(bg)),
-                border: Border {
-                    radius: chevron_radius,
-                    ..Default::default()
-                },
-                ..Default::default()
-            }
-        });
-
-        // Report the split group's rect so the ADD dropdown anchors to
-        // the real button (2 px below, trailing edges aligned) in every
-        // layout, vertical rail included.
         let add_btn: Element<'_, Message> = crate::widgets::bounds_reporter(
             dir_row(vec![
-                add_label.boxed(),
-                separator.boxed(),
-                add_chevron.boxed(),
+                crate::widgets::header_add_split(
+                    t("new_key_btn"),
+                    Message::Keys(KeysMessage::ShowKeyPanel),
+                ),
+                Space::new().width(2).boxed(),
+                crate::widgets::header_chevron(Message::Keys(KeysMessage::ToggleKeychainAddMenu)),
             ])
-            .align_y(iced::Alignment::Center).boxed(),
+            .align_y(iced::Alignment::Center)
+            .boxed(),
             self.toolbar_split_btn_bounds.clone(),
         );
 
@@ -127,46 +35,22 @@ impl Oryxis {
         // keyboard router (push order == visual order here).
         let (search_collapsed, buttons_overflow) = self.toolbar_tiers();
         self.keynav_toolbar_reset();
-        let search_slot = self.vault_search_slot(search_collapsed);
-        let mut row_items: Vec<Element<'_, Message>> = vec![
-            if search_collapsed {
-                self.keynav_toolbar_slot(crate::keynav::ToolbarItem::SearchIcon, search_slot)
-            } else {
-                search_slot
-            },
-            Space::new().width(10).boxed(),
-        ];
-        if buttons_overflow {
-            // The split/sort triggers are off screen: blank their
-            // anchor cells so the menus fall back cleanly.
-            self.keynav_toolbar_zero_trigger_bounds();
-            row_items.push(self.keynav_toolbar_slot(
-                crate::keynav::ToolbarItem::Overflow,
-                crate::widgets::bounds_reporter(
-                    crate::widgets::toolbar_overflow_icon(matches!(
-                        self.cur_overlay().map(|o| &o.content),
-                        Some(crate::state::OverlayContent::ToolbarOverflow)
-                    )),
-                    self.toolbar_overflow_btn_bounds.clone(),
-                ),
+        let mut row_items = self.page_header_lead(buttons_overflow, add_btn);
+        if !buttons_overflow {
+            row_items.push(Space::new().width(10).boxed());
+            row_items.push(crate::widgets::header_link(
+                crate::ui_icons::Ico::Certificate,
+                t("certificate"),
+                Message::Keys(KeysMessage::ShowKeyPanelCertFocus),
             ));
-        } else {
-            row_items.push(self.keynav_toolbar_slot(crate::keynav::ToolbarItem::Sort, sort_btn));
-            row_items.push(Space::new().width(8).boxed());
-            // Both split halves open the same add menu; one keynav stop.
-            row_items
-                .push(self.keynav_toolbar_slot(crate::keynav::ToolbarItem::Primary, add_btn));
         }
-        let toolbar = container(dir_row(row_items).align_y(iced::Alignment::Center))
-            .padding(Padding { top: 16.0, right: 24.0, bottom: 16.0, left: 24.0 })
-            .width(Length::Fill);
+        self.page_header_search(&mut row_items, search_collapsed);
+        if !buttons_overflow {
+            row_items.push(Space::new().width(6).boxed());
+            row_items.push(self.keynav_toolbar_slot(crate::keynav::ToolbarItem::Sort, sort_btn));
+        }
+        let toolbar = crate::widgets::page_header(row_items);
 
-        // ── Search bar ──
-        // Collapses to zero height in Workspace mode where the search
-        // lives on the contextual sub-nav (`view_vault_sub_nav`),
-        // matching the host-grid / snippets / history treatment.
-        // Search now lives in the toolbar (`vault_search_field`); the
-        // legacy below-toolbar search bar collapses to nothing.
         let search_bar: Element<'_, Message> = Space::new().boxed();
 
         // ── Status message ──
@@ -193,19 +77,8 @@ impl Oryxis {
         // Section title in a Fill container so it anchors to the
         // card grid's leading edge (column align_x can push a
         // shrink-fit text past the card border otherwise).
-        let section_title = container(
-            container(
-                text(t("keys_section")).size(14).color(OryxisColors::t().text_muted),
-            )
-            .width(Length::Fill)
-            .align_x(crate::widgets::dir_align_x()),
-        )
-        .padding(Padding { top: 4.0, right: 0.0, bottom: 8.0, left: 0.0 });
+        let section_title = crate::widgets::section_title(t("keys_section"));
 
-        // Filter keys by search query. Apply the toolbar sort by
-        // reordering the index list first so EditKey(idx) / DeleteKey
-        // still target the canonical vault index, even though the
-        // rendered order changes.
         let search_lower = self.vaults.cur().keys_ui.search.to_lowercase();
         let mut key_order: Vec<usize> = (0..self.vaults.cur().keys.len()).collect();
         self.vaults.cur().keys_sort.sort_items(
@@ -228,66 +101,19 @@ impl Oryxis {
         // render the identities section below (issue #70, credentials
         // looked "lost" because this early return hid them).
         if self.vaults.cur().keys.is_empty() && self.vaults.cur().identities.is_empty() {
-            // No toolbar when empty: search is hidden and the "+ ADD ▾"
-            // menu's own entries render as real buttons below instead
-            // (avoids an orphaned action button, and a dropdown on an
-            // otherwise blank screen hides every path but the hero
-            // behind a chevron: with only the two key CTAs here, a fresh
-            // vault could not reach the identity form at all).
+            // The header stays, with the actions that fill this page.
             // Side panels are hoisted to `view_main` (active_side_panel).
-            // Un-record the toolbar items registered above; none of
-            // them render on this path. The content rows are cleared
-            // here and re-recorded below, in display order.
-            self.keynav_toolbar_reset();
             self.keynav_clear_content();
-            let mut actions = self.add_key_actions();
-            // The catalog's first entry is the primary one; it becomes
-            // the filled hero CTA and the rest the secondary stack.
-            let primary = actions.remove(0);
-            let mut items: Vec<Element<'_, Message>> = vec![
-                empty_state_icon(
-                    iced_fonts::lucide::key_round()
-                        .size(32)
-                        .color(OryxisColors::t().text_muted)
-                        .boxed(),
-                ),
-                Space::new().height(20).boxed(),
-                text(crate::i18n::t("add_key_title"))
-                    .size(20)
-                    .color(OryxisColors::t().text_primary)
-                    .boxed(),
-                Space::new().height(8).boxed(),
-                text(crate::i18n::t("add_key_desc"))
-                    .size(13)
-                    .color(OryxisColors::t().text_muted)
-                    .align_x(iced::alignment::Horizontal::Center)
-                    .boxed(),
-                Space::new().height(24).boxed(),
-                self.content_action_slot(
-                    crate::keynav::RowAction::activate(primary.msg.clone()),
-                    8.0,
-                    crate::widgets::cta_button(primary.label.to_string(), primary.msg),
-                ),
-                Space::new().height(24).boxed(),
-                crate::views::add_actions::or_divider(EMPTY_BLOCK_WIDTH),
-                Space::new().height(16).boxed(),
-            ];
-            for action in actions {
-                items.push(self.content_action_slot(
-                    crate::keynav::RowAction::activate(action.msg.clone()),
-                    8.0,
-                    crate::views::add_actions::secondary_action_button(action, EMPTY_BLOCK_WIDTH),
-                ));
-                items.push(Space::new().height(8).boxed());
-            }
-            let empty_state = container(
-                iced::widget::Column::with_children(items).align_x(iced::Alignment::Center),
-            )
-            .center(Length::Fill);
-            let main_content = column![search_bar, status, empty_state]
+            let empty_state = crate::widgets::empty_state(
+                crate::ui_icons::Ico::Key.view(28.0, OryxisColors::t().text_primary),
+                t("add_key_title").to_string(),
+                t("add_key_desc").to_string(),
+                None,
+            );
+            return column![toolbar, status, empty_state]
                 .width(Length::Fill)
-                .height(Length::Fill);
-            return main_content.boxed();
+                .height(Length::Fill)
+                .boxed();
         } else if filtered_keys.is_empty() && !self.vaults.cur().keys.is_empty() {
             let no_results = container(
                 text(t("no_keys_match")).size(13).color(OryxisColors::t().text_muted),
@@ -303,17 +129,14 @@ impl Oryxis {
                 None,
                 &self.vaults.cur().prefs.default_host_icon,
             );
-            let glyph_el: Element<'_, Message> = iced_fonts::lucide::key_round()
-                .size(16)
-                .line_height(1.0)
-                .color(Color::WHITE)
-                .boxed();
+            let glyph_el: Element<'_, Message> =
+                crate::ui_icons::Ico::Key.view(20.0, Color::WHITE);
             let icon_box = crate::widgets::host_icon(
                 key_style,
-                OryxisColors::t().accent,
+                crate::theme::tile_bg(),
                 &key.label,
                 Some(glyph_el),
-                32.0,
+                40.0,
             );
 
             // Floating ⋮ kebab: lives in a Stack overlay on the trailing
@@ -337,9 +160,9 @@ impl Oryxis {
             // them. Trailing stays at 24 to clear the kebab overlay.
             let card_pad_trailing = 24.0_f32;
             let card_padding = if key_rtl {
-                Padding { top: 13.0, right: 12.0, bottom: 13.0, left: card_pad_trailing }
+                Padding { top: 10.0, right: 12.0, bottom: 10.0, left: card_pad_trailing }
             } else {
-                Padding { top: 13.0, right: card_pad_trailing, bottom: 13.0, left: 12.0 }
+                Padding { top: 10.0, right: card_pad_trailing, bottom: 10.0, left: 12.0 }
             };
 
             // Subtitle line: the algorithm, plus a type flag (B2.1 /
@@ -350,7 +173,7 @@ impl Oryxis {
             // the editor).
             let algo_text: Element<'_, Message> = text(algo)
                 .size(11)
-                .color(OryxisColors::t().text_muted)
+                .color(OryxisColors::t().text_secondary)
                 .wrapping(iced::widget::text::Wrapping::None)
                 .boxed();
             let flag = if key.algorithm.is_security_key() {
@@ -379,10 +202,11 @@ impl Oryxis {
             let card = button(
                 dir_row(vec![
                     icon_box,
-                    Space::new().width(8).boxed(),
+                    Space::new().width(10).boxed(),
                     column![
                         text(&key.label)
-                            .size(13)
+                            .size(14)
+                            .font(crate::theme::system_ui_medium())
                             .color(OryxisColors::t().text_primary)
                             .wrapping(iced::widget::text::Wrapping::None),
                         Space::new().height(2),
@@ -399,13 +223,13 @@ impl Oryxis {
             .width(Length::Fill)
             .style(|_: &iced::Theme, status| {
                 let (bg, border_color, border_width) = match status {
-                    BtnStatus::Hovered => (OryxisColors::t().bg_hover, OryxisColors::t().accent, 1.5),
-                    BtnStatus::Pressed => (OryxisColors::t().bg_selected, OryxisColors::t().accent, 2.0),
-                    _ => (OryxisColors::t().bg_surface, OryxisColors::t().border, 1.0),
+                    BtnStatus::Hovered => (OryxisColors::t().bg_hover, Color::TRANSPARENT, 0.0),
+                    BtnStatus::Pressed => (OryxisColors::t().bg_selected, Color::TRANSPARENT, 0.0),
+                    _ => (OryxisColors::t().bg_surface, Color::TRANSPARENT, 0.0),
                 };
                 button::Style {
                     background: Some(Background::Color(bg)),
-                    border: Border { radius: Radius::from(10.0), color: border_color, width: border_width },
+                    border: Border { radius: Radius::from(12.0), color: border_color, width: border_width },
                     ..Default::default()
                 }
             });
@@ -479,18 +303,11 @@ impl Oryxis {
             - panel_width
             - 60.0)
             .max(0.0);
-        let cols = card_grid_columns(available, CARD_WIDTH, 12.0);
-        let keys_grid_elem = distribute_card_grid(cards, cols, 12.0, 12.0);
+        let cols = card_grid_columns(available, CARD_WIDTH, 10.0);
+        let keys_grid_elem = distribute_card_grid(cards, cols, 10.0, 10.0);
 
         // ── Identities section ──
-        let identity_section_title = container(
-            container(
-                text(t("identities")).size(14).color(OryxisColors::t().text_muted),
-            )
-            .width(Length::Fill)
-            .align_x(crate::widgets::dir_align_x()),
-        )
-        .padding(Padding { top: 16.0, right: 0.0, bottom: 8.0, left: 0.0 });
+        let identity_section_title = crate::widgets::section_title(t("identities"));
 
         let mut identity_order: Vec<usize> = (0..self.vaults.cur().identities.len()).collect();
         self.vaults.cur().keys_sort.sort_items(
@@ -550,7 +367,7 @@ impl Oryxis {
                 OryxisColors::t().accent,
                 &identity.label,
                 Some(id_glyph_el),
-                32.0,
+                40.0,
             );
 
             // Floating ⋮ kebab in a Stack overlay on the trailing corner,
@@ -577,16 +394,17 @@ impl Oryxis {
             let card = button(
                 dir_row(vec![
                     icon_box,
-                    Space::new().width(8).boxed(),
+                    Space::new().width(10).boxed(),
                     column![
                         text(&identity.label)
-                            .size(13)
+                            .size(14)
+                            .font(crate::theme::system_ui_medium())
                             .color(OryxisColors::t().text_primary)
                             .wrapping(iced::widget::text::Wrapping::None),
                         Space::new().height(2),
                         text(subtitle)
                             .size(11)
-                            .color(OryxisColors::t().text_muted)
+                            .color(OryxisColors::t().text_secondary)
                             .wrapping(iced::widget::text::Wrapping::None),
                     ]
                     .width(Length::Fill)
@@ -600,13 +418,13 @@ impl Oryxis {
             .width(Length::Fill)
             .style(|_: &iced::Theme, status| {
                 let (bg, border_color, border_width) = match status {
-                    BtnStatus::Hovered => (OryxisColors::t().bg_hover, OryxisColors::t().accent, 1.5),
-                    BtnStatus::Pressed => (OryxisColors::t().bg_selected, OryxisColors::t().accent, 2.0),
-                    _ => (OryxisColors::t().bg_surface, OryxisColors::t().border, 1.0),
+                    BtnStatus::Hovered => (OryxisColors::t().bg_hover, Color::TRANSPARENT, 0.0),
+                    BtnStatus::Pressed => (OryxisColors::t().bg_selected, Color::TRANSPARENT, 0.0),
+                    _ => (OryxisColors::t().bg_surface, Color::TRANSPARENT, 0.0),
                 };
                 button::Style {
                     background: Some(Background::Color(bg)),
-                    border: Border { radius: Radius::from(10.0), color: border_color, width: border_width },
+                    border: Border { radius: Radius::from(12.0), color: border_color, width: border_width },
                     ..Default::default()
                 }
             });
@@ -653,7 +471,7 @@ impl Oryxis {
             identity_cards.push(self.keynav_ring_content(id_kb_selected, id_card_el));
         }
 
-        let identity_grid_elem = distribute_card_grid(identity_cards, cols, 12.0, 12.0);
+        let identity_grid_elem = distribute_card_grid(identity_cards, cols, 10.0, 10.0);
 
         // Record the keyboard-navigation order as two Tab sections
         // (Keys, then Identities), both chunked to the same column
@@ -696,12 +514,14 @@ impl Oryxis {
         let grid = scrollable(
             column(all_rows)
                 .width(Length::Fill)
-                .padding(Padding { top: 0.0, right: 24.0, bottom: 24.0, left: 24.0 })
+                .padding(Padding { top: 0.0, right: crate::widgets::PAGE_GUTTER, bottom: 24.0, left: crate::widgets::PAGE_GUTTER })
                 .align_x(crate::widgets::dir_align_x()),
         )
         // Stable id so the keyboard router can keep the selected card
         // scrolled into view.
         .id(iced::widget::Id::new("keys-grid-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .height(Length::Fill);
 
         // ── Main content ──

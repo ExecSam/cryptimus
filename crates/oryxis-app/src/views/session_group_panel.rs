@@ -44,19 +44,11 @@ impl Oryxis {
         // The close (×) is not a keyboard row: Esc already owns panel
         // close, and recording it would make the header the first Down
         // target instead of the form.
-        let close_btn = crate::widgets::panel_close_button(Message::SessionGroup(SessionGroupMessage::SessionGroupFormCancel));
-        let panel_header = container(
-            dir_row(vec![
-                text(title)
-                    .size(crate::widgets::PANEL_TITLE_SIZE)
-                    .color(OryxisColors::t().text_primary)
-                    .boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                close_btn,
-            ])
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 12.0, right: 16.0, bottom: 12.0, left: 16.0 });
+        let panel_header = crate::widgets::panel_header(
+            title,
+            Vec::new(),
+            Message::SessionGroup(SessionGroupMessage::SessionGroupFormCancel),
+        );
 
         // Name field, built before the folder combo so its keyboard row
         // records first (the General section lays out name, parent group,
@@ -68,7 +60,7 @@ impl Oryxis {
                 .id(iced::widget::Id::new("session-group-name"))
                 .on_input(|v| Message::SessionGroup(SessionGroupMessage::SessionGroupFormLabelChanged(v)))
                 .on_submit(Message::SessionGroup(SessionGroupMessage::SessionGroupFormSave))
-                .padding(10)
+                .padding(crate::widgets::FIELD_PADDING)
                 .style(crate::widgets::rounded_input_style)
                 .align_x(dir_align_x())
                 .boxed(),
@@ -82,7 +74,7 @@ impl Oryxis {
             .id(iced::widget::Id::new("panel-session-group-folder"))
             .on_input(|v| Message::SessionGroup(SessionGroupMessage::SessionGroupFormGroupChanged(v)))
             .on_submit(Message::SessionGroup(SessionGroupMessage::SessionGroupFormSave))
-            .padding(10)
+            .padding(crate::widgets::FIELD_PADDING)
             .width(Length::Fill)
             .style(crate::widgets::rounded_input_style)
             .align_x(dir_align_x());
@@ -278,7 +270,7 @@ impl Oryxis {
         // ── Error ──
         let panel_error: Element<'_, Message> = if let Some(err) = &self.vaults.cur().session_group_panel_error {
             container(text(err.clone()).size(11).color(OryxisColors::t().error))
-            .padding(Padding { top: 4.0, right: 16.0, bottom: 4.0, left: 16.0 })
+            .padding(Padding { top: 4.0, right: 15.0, bottom: 4.0, left: 15.0 })
             .boxed()
         } else {
             Space::new().boxed()
@@ -299,7 +291,7 @@ impl Oryxis {
                         .size(14)
                         .color(OryxisColors::t().text_primary),
                 )
-                .padding(Padding { top: 12.0, right: 0.0, bottom: 12.0, left: 0.0 })
+                .padding(Padding { top: 4.0, right: 0.0, bottom: 4.0, left: 0.0 })
                 .width(Length::Fill)
                 .center_x(Length::Fill)
                 .style(move |_| container::Style {
@@ -315,10 +307,12 @@ impl Oryxis {
 
         let form_scroll = scrollable(
             column![general_section, Space::new().height(8), panes_section]
-                .padding(Padding { top: 0.0, right: 16.0, bottom: 16.0, left: 16.0 }),
+                .padding(Padding { top: 0.0, right: 15.0, bottom: 16.0, left: 15.0 }),
         )
         // Shared id: the keyboard router keeps the selected row in view.
         .id(iced::widget::Id::new("side-panel-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .height(Length::Fill);
 
         let panel_content = column![
@@ -326,13 +320,13 @@ impl Oryxis {
             form_scroll,
             container(bottom).padding(Padding {
                 top: 8.0,
-                right: 16.0,
+                right: 15.0,
                 bottom: 16.0,
-                left: 16.0,
+                left: 15.0,
             }),
         ]
         .height(Length::Fill);
 
-        crate::widgets::side_panel_frame(panel_content.boxed(), OryxisColors::t().bg_surface, self.vaults.cur().panel_width)
+        crate::widgets::side_panel_frame(panel_content.boxed(), self.vaults.cur().panel_width)
     }
 }

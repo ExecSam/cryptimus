@@ -21,9 +21,11 @@ mod command_capture;
 mod connect_methods;
 mod deep_link;
 mod double_click;
+mod edit_copies;
 mod elevation;
 mod dialog_warmup;
 mod dispatch;
+mod lock_gate;
 mod dispatch_ai;
 mod dispatch_editor;
 mod dispatch_keynav;
@@ -96,6 +98,7 @@ mod i18n;
 mod inline_edit_focus;
 mod key_encode;
 mod keynav;
+mod lock_outside;
 mod logging;
 mod stall_watchdog;
 mod agent_server;
@@ -104,6 +107,8 @@ mod dispatch_multi_vault;
 mod dispatch_host_transfer;
 mod net_mirror;
 mod offline;
+#[cfg(windows)]
+mod os_lock;
 // The network tools panel's probes (DNS, ping, port, HTTP/TLS, WHOIS,
 // DNSBL). Hidden behind the `network_tools_enabled` setting, off by
 // default, like every other optional surface.
@@ -112,7 +117,6 @@ mod mcp;
 mod mcp_clients;
 mod mcp_install;
 mod messages;
-mod mime_types;
 mod os_icon;
 mod output_pace;
 // MSIX / Microsoft Store container probe. Gates the self-updater and
@@ -182,6 +186,7 @@ mod tray;
 #[cfg(any(target_os = "windows", test))]
 mod tray_beat;
 mod tray_ipc;
+mod ui_icons;
 mod update;
 mod host_chords;
 mod rdp_folders;
@@ -197,6 +202,8 @@ mod wol;
 mod zmodem_delivery;
 #[cfg(test)]
 mod settings_scope_tests;
+#[cfg(test)]
+mod lock_tests;
 
 use iced::{window, Size};
 use tracing_subscriber::layer::SubscriberExt;
@@ -344,6 +351,8 @@ fn main() -> iced::Result {
     // exist yet); stderr gets it now for a terminal launch. `boot`
     // opens again and shows its own result on the error screen.
     let mut early_vault_error: Option<String> = None;
+    // No window yet to say that another process holds the file.
+    oryxis_vault::VaultStore::open_waits_briefly_here();
     match oryxis_vault::VaultStore::open_boot() {
         Err(e) => {
             eprintln!("oryxis: vault open failed: {e}");
@@ -527,7 +536,7 @@ fn main() -> iced::Result {
     // us (the JumpList, an in-place relaunch). Unknown flags are silently
     // ignored so future flags / OS double-click args don't crash boot.
     //   --connect <uuid>     : auto-open this saved connection
-    //   --inherit-vault      : read the master password from stdin and
+    //   --inherit-vault      : read the open vault's keys from stdin and
     //                          use it to unlock the vault on boot
     //   --relaunch           : this process replaces a prior one (e.g. a
     //                          renderer-change restart); wait briefly for
@@ -660,13 +669,11 @@ fn main() -> iced::Result {
         use std::io::BufRead as _;
         let stdin = std::io::stdin();
         let mut line = zeroize::Zeroizing::new(String::new());
-        if stdin.lock().read_line(&mut line).is_ok() {
-            let pw = line.trim_end_matches(['\n', '\r']);
-            if !pw.is_empty()
-                && let Ok(mut auto) = app::AUTO_PASSWORD.lock()
-            {
-                *auto = Some(zeroize::Zeroizing::new(pw.to_string()));
-            }
+        if stdin.lock().read_line(&mut line).is_ok()
+            && !line.trim().is_empty()
+            && let Ok(mut keys) = app::INHERITED_KEYS.lock()
+        {
+            *keys = Some(line);
         }
     }
 
@@ -719,7 +726,7 @@ fn main() -> iced::Result {
         )
         .init();
 
-    tracing::info!("Starting Oryxis");
+    tracing::info!("Starting Cryptimus");
     match &portable_start {
         oryxis_core::paths::PortableStart::Created(dir) => {
             tracing::info!(dir = %dir.display(), "portable mode: data folder created beside the program");
@@ -795,7 +802,7 @@ fn main() -> iced::Result {
         // knows a live instance exists to forward to. Before deep
         // links only Windows children registered (the tray menu was
         // the file's only reader).
-        tray_ipc::Child::register("Oryxis");
+        tray_ipc::Child::register("Cryptimus");
 
         if is_primary {
             // Install the Windows system tray icon. No-op on macOS/Linux
@@ -941,7 +948,7 @@ fn main() -> iced::Result {
                 // taskbar / dock icon. The id must equal the .desktop
                 // basename. For the .deb / AppImage that is "oryxis"; inside
                 // a Flatpak the runtime exports FLATPAK_ID (the app id, e.g.
-                // "app.oryxis.Oryxis"), which is also the installed .desktop
+                // "io.github.execsam.Cryptimus"), which is also the installed .desktop
                 // basename there, so honor it when present.
                 application_id: std::env::var("FLATPAK_ID")
                     .unwrap_or_else(|_| "oryxis".to_string()),

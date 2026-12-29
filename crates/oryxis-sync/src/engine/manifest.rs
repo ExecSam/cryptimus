@@ -869,7 +869,7 @@ pub(crate) fn apply_records(
                             tracing::warn!(
                                 "sync: refusing a peer's key change for {} port {} ({}); \
                                  the next connect re-verifies",
-                                kh.hostname,
+                                oryxis_core::redact::tag(&kh.hostname),
                                 kh.port,
                                 kh.key_type
                             );
@@ -1012,9 +1012,9 @@ pub(crate) fn apply_records(
                             // both sides keep.
                         } else if replaces_local_pin {
                             tracing::warn!(
-                                "sync: refusing a peer's certificate change for {} port {}{route}; \
+                                "sync: refusing a peer's certificate change for {} port {}; \
                                  the next connect re-verifies",
-                                cert.hostname,
+                                oryxis_core::redact::tag(&cert.hostname),
                                 cert.port
                             );
                             log_route_overwrite(
@@ -1110,7 +1110,7 @@ fn break_group_cycles(v: &VaultStore) {
         match v.save_group(&repaired) {
             Ok(()) => tracing::warn!(
                 "sync: parent cycle detected, detaching group {} ({}) to root",
-                repaired.label,
+                oryxis_core::redact::tag(&repaired.label),
                 repaired.id
             ),
             Err(e) => tracing::warn!("sync: cannot detach cyclic group {}: {e}", repaired.id),

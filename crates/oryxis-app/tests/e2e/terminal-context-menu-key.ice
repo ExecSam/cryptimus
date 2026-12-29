@@ -64,7 +64,7 @@ type escape
 settle 250
 absent "Save Output As…"
 # Select the echoed word, then ask again: the menu leads with Copy.
-click double (30.00, 75.00)
+click double (30.00, 80.00)
 settle 300
 type ctrl+shift+p
 settle 400

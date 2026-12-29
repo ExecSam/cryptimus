@@ -959,7 +959,7 @@ async fn framebuffer_update<R: AsyncRead + Unpin>(
             decode::SERVER_IDENTITY => {
                 let text = wire::bytes(reader, usize::from(w)).await.map_err(read_error)?;
                 let libvnc = text.windows(12).any(|t| t == b"LibVNCServer");
-                tracing::debug!(identity = %wire::latin1_or_utf8(&text), "vnc: the server's identity");
+                tracing::debug!(bytes = text.len(), libvnc, "vnc: the server's identity");
                 if state.tight_files && state.libvnc != Some(libvnc) {
                     state.libvnc = Some(libvnc);
                     let _ = news.send(News::Libvnc(libvnc));

@@ -21,11 +21,14 @@ mode: Zen
 # selected. Its placeholder pane carries a hint, which no text selector
 # can read (it is inside the terminal canvas), so the screenshot is what
 # records it and `expect "Create host"` is what proves nothing connected.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
-click (1168, 55)
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 expect "Terminal Settings"
 click #search-settings
 type "restore last"
@@ -33,11 +36,11 @@ settle 400
 expect "Restore last session's tabs"
 type enter
 settle 500
-click (1140, 70)
+click (1145, 79)
 settle 400
 screenshot restore-tabs-setting-on
 # A local shell tab, leaving Settings open so the `+` keeps its position.
-click (402, 20)
+click (482, 24)
 expect "Local Shell"
 timeout 800
 click "Local Shell"
@@ -59,7 +62,7 @@ settle 1400
 screenshot restore-tabs-connected
 # Turning the preference off drops the list rather than just ignoring
 # it, so the next restart brings nothing back.
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
@@ -69,7 +72,7 @@ settle 400
 expect "Restore last session's tabs"
 type enter
 settle 500
-click (1140, 70)
+click (1145, 79)
 settle 400
 reset
 settle

@@ -15,9 +15,8 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle
-# Through the burger rather than the toolbar gear, so the flow does not
-# depend on the gear's pixel position at this width.
-click (19, 20)
+# Settings lives in the burger menu.
+click (24, 24)
 settle
 click "Settings"
 settle

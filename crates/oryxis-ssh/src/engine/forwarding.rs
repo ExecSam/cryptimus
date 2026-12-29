@@ -73,7 +73,7 @@ pub(crate) async fn bind_port_forward_listeners(
         let listener = bind_forward_listener("127.0.0.1", fwd.local_port).await?;
         tracing::info!(
             "Port forward: 127.0.0.1:{} -> {}:{}",
-            fwd.local_port, fwd.remote_host, fwd.remote_port
+            fwd.local_port, oryxis_core::redact::tag(&fwd.remote_host), fwd.remote_port
         );
         listeners.push((fwd.clone(), listener));
     }
@@ -101,7 +101,7 @@ pub(crate) fn spawn_port_forward_tasks(
                         break;
                     }
                 };
-                tracing::debug!("Port forward {} accepted from {}", local_port, addr);
+                tracing::debug!("Port forward {} accepted from {}", local_port, oryxis_core::redact::tag(addr.to_string()));
                 // Interactive clients (RDP, VNC, DB tools) connect here;
                 // Nagle only delays their small writes into the tunnel.
                 let _ = stream.set_nodelay(true);
@@ -261,7 +261,7 @@ impl ForwardConn {
                 );
                 tracing::info!(
                     "forward(-L) {}:{} -> {}:{} up",
-                    rule.listen_host, rule.listen_port, rule.target_host, rule.target_port
+                    oryxis_core::redact::tag(&rule.listen_host), rule.listen_port, oryxis_core::redact::tag(&rule.target_host), rule.target_port
                 );
                 Ok(ForwardSession {
                     handle: Arc::clone(&self.handle),
@@ -325,7 +325,7 @@ impl ForwardConn {
                 });
                 tracing::info!(
                     "forward(-R) server {}:{} -> local {}:{} up",
-                    rule.listen_host, rule.listen_port, rule.target_host, rule.target_port
+                    oryxis_core::redact::tag(&rule.listen_host), rule.listen_port, oryxis_core::redact::tag(&rule.target_host), rule.target_port
                 );
                 Ok(ForwardSession {
                     handle: Arc::clone(&self.handle),
@@ -346,7 +346,7 @@ impl ForwardConn {
                 );
                 tracing::info!(
                     "forward(-D) SOCKS {}:{} up",
-                    rule.listen_host, rule.listen_port
+                    oryxis_core::redact::tag(&rule.listen_host), rule.listen_port
                 );
                 Ok(ForwardSession {
                     handle: Arc::clone(&self.handle),
@@ -486,7 +486,7 @@ pub(crate) fn spawn_local_forward_task(
                     }
                 },
             };
-            tracing::debug!("forward {} accepted from {}", listen_port, addr);
+            tracing::debug!("forward {} accepted from {}", listen_port, oryxis_core::redact::tag(addr.to_string()));
             // Interactive clients (RDP, VNC, DB tools) connect here;
             // Nagle only delays their small writes into the tunnel.
             let _ = stream.set_nodelay(true);
@@ -644,7 +644,7 @@ pub(crate) fn spawn_autoclose_local_forward_task(
                     }
                 },
             };
-            tracing::debug!("forward {} accepted from {}", listen_port, addr);
+            tracing::debug!("forward {} accepted from {}", listen_port, oryxis_core::redact::tag(addr.to_string()));
             // Interactive clients (RDP, VNC, DB tools) connect here;
             // Nagle only delays their small writes into the tunnel.
             let _ = stream.set_nodelay(true);
@@ -692,7 +692,7 @@ pub(crate) async fn bridge_direct_tcpip(
     {
         Ok(ch) => ch,
         Err(e) => {
-            tracing::error!("direct-tcpip to {}:{} failed: {}", target_host, target_port, e);
+            tracing::error!("direct-tcpip to {}:{} failed: {}", oryxis_core::redact::tag(&target_host), target_port, e);
             return;
         }
     };
@@ -785,7 +785,7 @@ pub(crate) async fn bridge_channel_to_target(
         Err(e) => {
             tracing::error!(
                 "remote forward target {}:{} unreachable: {}",
-                target_host, target_port, e
+                oryxis_core::redact::tag(&target_host), target_port, e
             );
             // The open was already confirmed (the handler accepts before
             // the hand-off), so the honest answer now is a close: a bare
@@ -829,7 +829,7 @@ pub(crate) fn spawn_dynamic_forward_task(
                     }
                 },
             };
-            tracing::debug!("socks {} accepted from {}", listen_port, addr);
+            tracing::debug!("socks {} accepted from {}", listen_port, oryxis_core::redact::tag(addr.to_string()));
             // Same rationale as the -L accepts: the dynamic forward
             // carries interactive client traffic.
             let _ = stream.set_nodelay(true);
@@ -1078,7 +1078,7 @@ pub(crate) async fn bridge_socks(
         Err(e) => {
             tracing::error!(
                 "socks direct-tcpip to {}:{} failed: {}",
-                request.host, request.port, e
+                oryxis_core::redact::tag(&request.host), request.port, e
             );
             let _ = socks_reply(&mut stream, request.version, SocksOutcome::of_open_error(&e))
                 .await;

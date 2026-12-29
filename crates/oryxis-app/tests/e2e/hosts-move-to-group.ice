@@ -15,17 +15,17 @@ click "Type IP or Hostname"
 type "web01"
 click "Continue"
 settle 250
-click "My Server"
+click "Label"
 type "web01"
 click "Save"
 settle 250
 expect "web01"
-# A top-level folder from the "+ HOST" split menu.
-click (1149.00, 119.00)
+# A top-level folder from the "New host" split menu (its chevron).
+click (317, 130)
 settle 250
 click "New group"
 settle 250
-click (900.00, 145.00)
+click #group-edit-name
 type "Prod"
 settle 250
 click "Save"

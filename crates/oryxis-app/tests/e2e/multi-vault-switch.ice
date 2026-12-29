@@ -2,8 +2,9 @@ viewport: 1200x750
 mode: Zen
 -----
 # Several vaults in one window (multi-vault): the tab bar's Home tab
-# names the vault the window works on, its chevron (the click at the
-# chip's right end) opens the switcher, whose menu makes a new one
+# names the vault the window works on (with a single vault it reads
+# "Vaults"), its chevron (the click at the tab's right end, further
+# right the longer the name) opens the switcher, whose menu makes a new one
 # ("New vault…" asks for a name, then the new vault's own setup step),
 # and switching moves the window between them: each keeps its hosts and
 # its tabs (another vault's tabs are parked, not closed). "Lock all
@@ -13,9 +14,10 @@ click "Skip"
 click "Continue without password"
 settle 250
 expect "Create host"
-expect "Personal"
-click (133, 21)
+expect "Vaults"
+click (170, 24)
 settle 250
+expect "Personal"
 expect "New vault…"
 click "New vault…"
 settle 250
@@ -36,7 +38,7 @@ click "Type IP or Hostname"
 type "work-db"
 click "Continue"
 settle 250
-click "My Server"
+click "Label"
 type "work-db"
 click "Save"
 settle 250
@@ -55,9 +57,10 @@ wait 1000
 settle 250
 expect "bash (default)"
 # Back on the hosts screen, over to Personal: no Work host, no Work tab.
-click (56, 20)
+# The Home tab first: it has no chevron while a session tab is in front.
+click "Work"
 settle 250
-click (114, 21)
+click (170, 24)
 settle 250
 click "Personal"
 settle 250
@@ -65,7 +68,7 @@ expect "Create host"
 absent "work-db"
 absent "bash (default)"
 # And back: Work's host and its tab, still there.
-click (133, 21)
+click (184, 24)
 settle 250
 click "Work"
 settle 250
@@ -73,7 +76,7 @@ expect "work-db"
 expect "bash (default)"
 # Lock every vault that has a password: Work locks and says so; Personal
 # (no password) is one click away from its lock screen.
-click (114, 21)
+click (170, 24)
 settle 250
 click "Lock all vaults"
 settle 250

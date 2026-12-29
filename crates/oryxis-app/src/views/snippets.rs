@@ -22,48 +22,17 @@ impl Oryxis {
             ),
             self.toolbar_sort_btn_bounds.clone(),
         );
-        let primary: Element<'_, Message> = {
-            let fg = OryxisColors::t().button_text;
-            button(
-                container(
-                    dir_row(vec![
-                        text("+").size(13).font(iced::Font {
-                            weight: iced::font::Weight::Bold,
-                            ..iced::Font::new(crate::theme::ui_family())
-                        }).color(fg).boxed(),
-                        Space::new().width(4).boxed(),
-                        text(t("snippet_btn")).size(11).font(iced::Font {
-                            weight: iced::font::Weight::Bold,
-                            ..iced::Font::new(crate::theme::ui_family())
-                        }).color(fg).boxed(),
-                    ]).align_y(iced::Alignment::Center),
-                )
-                .center_y(Length::Fixed(24.0))
-                .center_x(Length::Fixed(72.0)),
-            )
-            .on_press(Message::Snippet(SnippetMessage::ShowSnippetPanel))
-            .style(|_, status| {
-                let bg = match status {
-                    BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-                    _ => OryxisColors::t().button_bg,
-                };
-                button::Style {
-                    background: Some(Background::Color(bg)),
-                    border: Border { radius: Radius::from(6.0), ..Default::default() },
-                    ..Default::default()
-                }
-            }).boxed()
-        };
-        // Responsive collapse: search yields first, then folds to an
-        // icon; when the buttons can't fit they all move into a `…` menu.
-        // `keynav_toolbar_slot` records each rendered action for the
-        // keyboard router (push order == visual order here).
+        let primary = crate::widgets::header_add(
+            t("new_snippet_btn"),
+            Message::Snippet(SnippetMessage::ShowSnippetPanel),
+        );
         let (search_collapsed, buttons_overflow) = self.toolbar_tiers();
         self.keynav_toolbar_reset();
-        let mut row_items: Vec<Element<'_, Message>> = Vec::new();
+        let mut row_items = self.page_header_lead(buttons_overflow, primary);
         // Breadcrumb while inside a snippet group (dashboard-style):
         // "Snippets" routes back to the root, then the open group.
         if let Some(open_group) = &self.cur_nav().active_snippet_group {
+            row_items.push(Space::new().width(14).boxed());
             row_items.push(
                 dir_row(vec![
                     iced_fonts::lucide::folder()
@@ -99,31 +68,12 @@ impl Oryxis {
             );
             row_items.push(Space::new().width(12).boxed());
         }
-        let search_slot = self.vault_search_slot(search_collapsed);
-        row_items.push(if search_collapsed {
-            self.keynav_toolbar_slot(crate::keynav::ToolbarItem::SearchIcon, search_slot)
-        } else {
-            search_slot
-        });
-        row_items.push(Space::new().width(10).boxed());
+        self.page_header_search(&mut row_items, search_collapsed);
         let show_tag_filter = !self.distinct_snippet_tags().is_empty()
             || !self.cur_nav().snippet_filter_tags.is_empty();
-        if buttons_overflow {
-            // The sort trigger is off screen: blank the anchor cells so
-            // the menu falls back cleanly.
-            self.keynav_toolbar_zero_trigger_bounds();
-            row_items.push(self.keynav_toolbar_slot(
-                crate::keynav::ToolbarItem::Overflow,
-                crate::widgets::bounds_reporter(
-                    crate::widgets::toolbar_overflow_icon(matches!(
-                        self.cur_overlay().map(|o| &o.content),
-                        Some(crate::state::OverlayContent::ToolbarOverflow)
-                    )),
-                    self.toolbar_overflow_btn_bounds.clone(),
-                ),
-            ));
-        } else {
+        if !buttons_overflow {
             if show_tag_filter {
+                row_items.push(Space::new().width(6).boxed());
                 row_items.push(self.keynav_toolbar_slot(
                     crate::keynav::ToolbarItem::TagFilter,
                     // Report the button's bounds so the dropdown anchors
@@ -136,15 +86,11 @@ impl Oryxis {
                         self.snippet_tag_filter_btn_bounds.clone(),
                     ),
                 ));
-                row_items.push(Space::new().width(6).boxed());
             }
+            row_items.push(Space::new().width(6).boxed());
             row_items.push(self.keynav_toolbar_slot(crate::keynav::ToolbarItem::Sort, sort_btn));
-            row_items.push(Space::new().width(8).boxed());
-            row_items.push(self.keynav_toolbar_slot(crate::keynav::ToolbarItem::Primary, primary));
         }
-        let toolbar = container(dir_row(row_items).align_y(iced::Alignment::Center))
-            .padding(Padding { top: 16.0, right: 24.0, bottom: 16.0, left: 24.0 })
-            .width(Length::Fill);
+        let toolbar = crate::widgets::page_header(row_items);
 
         let status: Element<'_, Message> = if let Some(err) = &self.vaults.cur().snippet_form.error {
             container(text(err.clone()).size(12).color(OryxisColors::t().error).boxed())
@@ -155,29 +101,18 @@ impl Oryxis {
 
         if self.vaults.cur().snippets.is_empty() {
             let empty_state = crate::widgets::empty_state(
-                iced_fonts::lucide::code()
-                    .size(32)
-                    .color(OryxisColors::t().text_muted)
-                    .boxed(),
-                crate::i18n::t("create_snippet_title").to_string(),
-                crate::i18n::t("create_snippet_desc").to_string(),
-                Some((
-                    crate::i18n::t("new_snippet").to_string(),
-                    Message::Snippet(SnippetMessage::ShowSnippetPanel),
-                )),
+                crate::ui_icons::Ico::Snippets.view(28.0, OryxisColors::t().text_primary),
+                t("create_snippet_title").to_string(),
+                t("create_snippet_desc").to_string(),
+                None,
             );
-
-            // No toolbar when empty: search is hidden and the "+ New" lives
-            // in the empty-state CTA (avoids an orphaned action button).
-            // Side panel is hoisted to `view_main` (active_side_panel).
-            // Un-record the toolbar items; none of them render here.
-            // Same for content rows.
-            self.keynav_toolbar_reset();
+            // The header stays, with the actions that fill this page.
+            // Nothing below it is navigable.
             self.keynav_clear_content();
-            let main_content = column![status, empty_state]
+            return column![toolbar, status, empty_state]
                 .width(Length::Fill)
-                .height(Length::Fill);
-            return main_content.boxed();
+                .height(Length::Fill)
+                .boxed();
         }
 
         let snippet_needle = self.cur_nav().snippet_search.to_lowercase();
@@ -305,9 +240,9 @@ impl Oryxis {
             - nav_width
             - self.side_strip_reserve()
             - panel_width
-            - 48.0)
+            - 2.0 * crate::widgets::PAGE_GUTTER)
             .max(0.0);
-        let cols = card_grid_columns(available, CARD_WIDTH, 12.0);
+        let cols = card_grid_columns(available, CARD_WIDTH, 10.0);
         // Chunk each section's keyboard order to the grid's column
         // count; multi-section recording makes Tab step between the
         // folder cards and the loose snippets, dashboard-style.
@@ -335,15 +270,17 @@ impl Oryxis {
                     .padding(Padding { top: 4.0, right: 0.0, bottom: 8.0, left: 0.0 }).boxed(),
                 );
             }
-            grid_col = grid_col.push(distribute_card_grid(cards, cols, 12.0, 12.0));
+            grid_col = grid_col.push(distribute_card_grid(cards, cols, 10.0, 10.0));
         }
 
         let grid = scrollable(
-            column![grid_col].padding(Padding { top: 0.0, right: 24.0, bottom: 24.0, left: 24.0 }),
+            column![grid_col].padding(Padding { top: 0.0, right: crate::widgets::PAGE_GUTTER, bottom: 24.0, left: crate::widgets::PAGE_GUTTER }),
         )
         // Stable id so the keyboard router can keep the selected card
         // scrolled into view.
         .id(iced::widget::Id::new("snippets-grid-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .height(Length::Fill);
 
         // Inline search bar in Classic mode (Workspace puts it on
@@ -474,7 +411,7 @@ impl Oryxis {
                 OryxisColors::t().accent,
                 &snip.label,
                 Some(glyph_el),
-                32.0,
+                40.0,
             );
 
             // Vertical ellipsis (⋮) only when the row is hovered, so it
@@ -507,13 +444,14 @@ impl Oryxis {
             // display-only (editing stays in the comma field).
             let mut info_col = column![
                 text(&snip.label)
-                    .size(13)
+                    .size(14)
+                    .font(crate::theme::system_ui_medium())
                     .color(OryxisColors::t().text_primary)
                     .wrapping(iced::widget::text::Wrapping::None),
                 Space::new().height(2),
                 text(cmd_preview)
-                    .size(10)
-                    .color(OryxisColors::t().text_muted)
+                    .size(11)
+                    .color(OryxisColors::t().text_secondary)
                     .font(iced::Font::MONOSPACE)
                     .wrapping(iced::widget::text::Wrapping::None),
             ];
@@ -557,8 +495,8 @@ impl Oryxis {
             {
                 info_col = info_col.push(Space::new().height(2).boxed()).push(
                     text(binding.badges().join(" + "))
-                        .size(10)
-                        .color(OryxisColors::t().text_muted)
+                        .size(11)
+                        .color(OryxisColors::t().text_secondary)
                         .wrapping(iced::widget::text::Wrapping::None).boxed(),
                 );
             }
@@ -567,7 +505,7 @@ impl Oryxis {
                 container(
                     dir_row(vec![
                         icon_box,
-                        Space::new().width(8).boxed(),
+                        Space::new().width(10).boxed(),
                         info_col.width(Length::Fill).boxed(),
                         edit_btn,
                     ]).align_y(iced::Alignment::Center),
@@ -575,19 +513,19 @@ impl Oryxis {
                 // Match the host card padding (top/bottom 8, left 2,
                 // right reserved for the trailing slot) so the row
                 // height + indent line up with the rest of the grid.
-                .padding(Padding { top: 8.0, right: 2.0, bottom: 8.0, left: 2.0 }),
+                .padding(Padding { top: 5.0, right: 2.0, bottom: 5.0, left: 2.0 }),
             )
             .on_press(Message::Snippet(SnippetMessage::RunSnippet(idx)))
             .width(Length::Fill)
             .style(move |_, status| {
                 let (bg, bc, bw) = match status {
-                    BtnStatus::Hovered => (OryxisColors::t().bg_hover, OryxisColors::t().accent, 1.5),
-                    BtnStatus::Pressed => (OryxisColors::t().bg_selected, OryxisColors::t().accent, 2.0),
-                    _ => (OryxisColors::t().bg_surface, OryxisColors::t().border, 1.0),
+                    BtnStatus::Hovered => (OryxisColors::t().bg_hover, Color::TRANSPARENT, 0.0),
+                    BtnStatus::Pressed => (OryxisColors::t().bg_selected, Color::TRANSPARENT, 0.0),
+                    _ => (OryxisColors::t().bg_surface, Color::TRANSPARENT, 0.0),
                 };
                 button::Style {
                     background: Some(Background::Color(bg)),
-                    border: Border { radius: Radius::from(10.0), color: bc, width: bw },
+                    border: Border { radius: Radius::from(12.0), color: bc, width: bw },
                     ..Default::default()
                 }
             });
@@ -627,22 +565,23 @@ self.keynav_ring_content(kb_selected, card_el)
             OryxisColors::t().accent,
             name,
             Some(glyph),
-            32.0,
+            40.0,
         );
         let card_btn = button(
             container(
                 dir_row(vec![
                     icon_box,
-                    Space::new().width(8).boxed(),
+                    Space::new().width(10).boxed(),
                     column![
                         text(name.to_string())
-                            .size(13)
+                            .size(14)
+                            .font(crate::theme::system_ui_medium())
                             .color(OryxisColors::t().text_primary)
                             .wrapping(iced::widget::text::Wrapping::None),
                         Space::new().height(2),
                         text(crate::i18n::snippet_count(count))
-                            .size(10)
-                            .color(OryxisColors::t().text_muted)
+                            .size(11)
+                            .color(OryxisColors::t().text_secondary)
                             .wrapping(iced::widget::text::Wrapping::None),
                     ]
                     .width(Length::Fill)
@@ -654,19 +593,19 @@ self.keynav_ring_content(kb_selected, card_el)
                 ])
                 .align_y(iced::Alignment::Center),
             )
-            .padding(Padding { top: 8.0, right: 8.0, bottom: 8.0, left: 2.0 }),
+            .padding(Padding { top: 5.0, right: 8.0, bottom: 5.0, left: 2.0 }),
         )
         .on_press(Message::Snippet(SnippetMessage::OpenSnippetGroup(name.to_string())))
         .width(Length::Fill)
         .style(move |_, status| {
             let (bg, bc, bw) = match status {
-                BtnStatus::Hovered => (OryxisColors::t().bg_hover, OryxisColors::t().accent, 1.5),
-                BtnStatus::Pressed => (OryxisColors::t().bg_selected, OryxisColors::t().accent, 2.0),
-                _ => (OryxisColors::t().bg_surface, OryxisColors::t().border, 1.0),
+                BtnStatus::Hovered => (OryxisColors::t().bg_hover, Color::TRANSPARENT, 0.0),
+                BtnStatus::Pressed => (OryxisColors::t().bg_selected, Color::TRANSPARENT, 0.0),
+                _ => (OryxisColors::t().bg_surface, Color::TRANSPARENT, 0.0),
             };
             button::Style {
                 background: Some(Background::Color(bg)),
-                border: Border { radius: Radius::from(10.0), color: bc, width: bw },
+                border: Border { radius: Radius::from(12.0), color: bc, width: bw },
                 ..Default::default()
             }
         });
@@ -682,14 +621,11 @@ self.keynav_ring_content(kb_selected, card_el)
         let is_editing = self.vaults.cur().snippet_form.editing_id.is_some();
         let title = if is_editing { t("edit_snippet") } else { t("new_snippet") };
 
-        let panel_header = container(
-            dir_row(vec![
-                text(title).size(crate::widgets::PANEL_TITLE_SIZE).color(OryxisColors::t().text_primary).boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                crate::widgets::panel_close_button(Message::Snippet(SnippetMessage::HideSnippetPanel)),
-            ]).align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 20.0, right: 20.0, bottom: 16.0, left: 20.0 });
+        let panel_header = crate::widgets::panel_header(
+            title,
+            Vec::new(),
+            Message::Snippet(SnippetMessage::HideSnippetPanel),
+        );
 
         let form = column![
             text(t("name")).size(12).color(OryxisColors::t().text_secondary),
@@ -700,7 +636,7 @@ self.keynav_ring_content(kb_selected, card_el)
                 text_input("restart-nginx", &self.vaults.cur().snippet_form.label).size(crate::widgets::FIELD_TEXT_SIZE)
                     .id(iced::widget::Id::new("panel-snippet-name"))
                     .on_input(|v| Message::Snippet(SnippetMessage::SnippetLabelChanged(v)))
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                     .boxed(),
             ),
@@ -752,7 +688,7 @@ self.keynav_ring_content(kb_selected, card_el)
                 text_input(t("tags_placeholder"), &self.vaults.cur().snippet_form.tags_input).size(crate::widgets::FIELD_TEXT_SIZE)
                     .id(iced::widget::Id::new("panel-snippet-tags"))
                     .on_input(|v| Message::Snippet(SnippetMessage::SnippetTagsChanged(v)))
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                     .boxed(),
             ),
@@ -826,16 +762,18 @@ self.keynav_ring_content(kb_selected, card_el)
             // Scrolls: the list of actions has no fixed length.
             iced::widget::scrollable(
                 container(
-                    column![form].width(Length::Fill).align_x(dir_align_x()),
+                    crate::widgets::panel_section(column![form]),
                 )
-                .padding(Padding { top: 0.0, right: 20.0, bottom: 12.0, left: 20.0 }),
+                .padding(Padding { top: 0.0, right: 15.0, bottom: 12.0, left: 15.0 }),
             )
             .id(iced::widget::Id::new("panel-snippet-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .height(Length::Fill),
             panel_error,
             footer,
         ].height(Length::Fill);
 
-        crate::widgets::side_panel_frame(panel_content.boxed(), OryxisColors::t().bg_sidebar, self.vaults.cur().panel_width)
+        crate::widgets::side_panel_frame(panel_content.boxed(), self.vaults.cur().panel_width)
     }
 }

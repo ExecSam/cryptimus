@@ -11,6 +11,7 @@ use iced::{Background, Border, Color, Element, Length, Padding};
 use crate::app::{SettingsMessage, NavigationMessage, Message, Oryxis, NAV_RAIL_WIDTH_EXPANDED, SIDEBAR_WIDTH_COLLAPSED};
 use crate::state::View;
 use crate::theme::OryxisColors;
+use crate::ui_icons::Ico;
 use crate::widgets::{dir_align_x, dir_row};
 
 impl Oryxis {
@@ -41,26 +42,19 @@ impl Oryxis {
             )
         };
 
-        let mut items: Vec<Element<'_, Message>> = vec![
-            rail_item(iced_fonts::lucide::server(), crate::i18n::t("hosts"), View::Dashboard, act(View::Dashboard), expanded, kb(View::Dashboard)),
-            rail_item(iced_fonts::lucide::key_round(), crate::i18n::t("keychain"), View::Keys, act(View::Keys), expanded, kb(View::Keys)),
-            rail_item(iced_fonts::lucide::code(), crate::i18n::t("snippets"), View::Snippets, act(View::Snippets), expanded, kb(View::Snippets)),
-            rail_item(iced_fonts::lucide::route(), crate::i18n::t("port_forwards"), View::PortForwarding, act(View::PortForwarding), expanded, kb(View::PortForwarding)),
-        ];
-        if self.logs_surface_visible() {
-            items.push(rail_item(iced_fonts::lucide::history(), crate::i18n::t("logs"), View::History, act(View::History), expanded, kb(View::History)));
-        }
-        items.push(rail_item(iced_fonts::lucide::cloud(), crate::i18n::t("cloud_accounts"), View::Cloud, act(View::Cloud), expanded, kb(View::Cloud)));
-        items.push(rail_item(iced_fonts::lucide::router(), crate::i18n::t("proxies"), View::Proxies, act(View::Proxies), expanded, kb(View::Proxies)));
-        items.push(rail_item(iced_fonts::lucide::shield_check(), crate::i18n::t("known_hosts"), View::KnownHosts, act(View::KnownHosts), expanded, kb(View::KnownHosts)));
-        if self.vaults.cur().prefs.host_monitoring {
-            items.push(rail_item(iced_fonts::lucide::activity(), crate::i18n::t("monitor_dash_pill"), View::Monitoring, act(View::Monitoring), expanded, kb(View::Monitoring)));
-        }
+        // Same list, same order as the keyboard router's (above).
+        let items: Vec<Element<'_, Message>> = self
+            .subnav_pill_defs()
+            .into_iter()
+            .map(|(key, view)| {
+                rail_item(rail_icon(view), crate::i18n::t(key), view, act(view), expanded, kb(view))
+            })
+            .collect();
 
         let nav = scrollable(
             column(items)
-                .spacing(4)
-                .padding(Padding { top: 8.0, right: 0.0, bottom: 0.0, left: 0.0 }),
+                .spacing(8)
+                .padding(Padding { top: 10.0, right: 0.0, bottom: 0.0, left: 0.0 }),
         )
         // Stable id so the keyboard router can keep the selected
         // section scrolled into view on short windows.
@@ -73,17 +67,7 @@ impl Oryxis {
 
         // Footer: Settings + expand/collapse toggle, pinned below the
         // scrollable so they're always reachable.
-        let settings_item = rail_item(
-            iced_fonts::lucide::settings(),
-            crate::i18n::t("settings"),
-            View::Settings,
-            active && self.cur_view() == View::Settings,
-            expanded,
-            // Settings is not a keynav destination (not in the
-            // sub-nav defs), so it never carries the focus ring.
-            false,
-        );
-        let footer = container(column![settings_item, rail_toggle_item(expanded)].spacing(4))
+        let footer = container(rail_toggle_item(expanded))
             .padding(Padding { top: 8.0, right: 0.0, bottom: 12.0, left: 0.0 });
 
         // The vault badge: the vault this window works on, and the
@@ -116,6 +100,21 @@ impl Oryxis {
     }
 }
 
+/// The glyph of a nav destination.
+fn rail_icon(view: View) -> Ico {
+    match view {
+        View::Keys => Ico::Key,
+        View::PortForwarding => Ico::Forward,
+        View::Snippets => Ico::Snippets,
+        View::KnownHosts => Ico::Fingerprint,
+        View::History => Ico::Clock,
+        View::Cloud => Ico::Cloud,
+        View::Proxies => Ico::Network,
+        View::Monitoring => Ico::Activity,
+        _ => Ico::Hosts,
+    }
+}
+
 /// Thin scrollbar for the rail: hidden (transparent scroller) at rest,
 /// revealed only while the rail is hovered or being dragged. Built on the
 /// theme default so the track/border stay consistent.
@@ -140,7 +139,7 @@ fn rail_scroll_style(theme: &iced::Theme, status: scrollable::Status) -> scrolla
 /// tooltip showing the section label; expanded → an icon + label row.
 /// `kb_selected` renders the keyboard-navigation focus ring.
 fn rail_item<'a>(
-    icon: iced::widget::Text<'a>,
+    icon: Ico,
     label: &'a str,
     view: View,
     is_active: bool,
@@ -169,7 +168,7 @@ fn rail_item<'a>(
     }
 }
 
-/// Footer expand/collapse toggle, matching the rail-item shape.
+/// Footer expand/collapse toggle: a quiet glyph on the leading edge.
 fn rail_toggle_item<'a>(expanded: bool) -> Element<'a, Message> {
     let rtl = crate::i18n::is_rtl_layout();
     let icon = match (rtl, expanded) {
@@ -178,60 +177,35 @@ fn rail_toggle_item<'a>(expanded: bool) -> Element<'a, Message> {
         (true, true) => iced_fonts::lucide::panel_right_close(),
         (true, false) => iced_fonts::lucide::panel_right_open(),
     };
-    let muted = OryxisColors::t().text_secondary;
-    if expanded {
-        container(
-            button(
-                container(
-                    dir_row(vec![
-                        icon.size(16).color(muted).boxed(),
-                        Space::new().width(10).boxed(),
-                        text(crate::i18n::t("collapse")).size(13).color(muted).boxed(),
-                    ])
-                    .align_y(iced::Alignment::Center),
-                )
-                .width(Length::Fill)
-                .center_y(Length::Fixed(40.0))
-                .align_x(dir_align_x())
-                .padding(Padding { top: 0.0, right: 16.0, bottom: 0.0, left: 16.0 }),
-            )
-            .on_press(Message::Settings(SettingsMessage::ToggleNavRailExpanded))
-            .padding(0)
-            .width(Length::Fill)
-            .style(rail_btn_style(false, false)),
+    let label = crate::i18n::t(if expanded { "collapse" } else { "expand" });
+    let toggle = tooltip(
+        button(
+            container(icon.size(16).color(OryxisColors::t().text_muted)).center(Length::Fixed(36.0)),
         )
-        .padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: 8.0 })
+        .on_press(Message::Settings(SettingsMessage::ToggleNavRailExpanded))
+        .padding(0)
+        .style(rail_btn_style(false, false)),
+        container(text(label).size(11).color(OryxisColors::t().text_primary))
+            .padding(Padding { top: 4.0, right: 8.0, bottom: 4.0, left: 8.0 })
+            .style(|_| container::Style {
+                background: Some(Background::Color(OryxisColors::t().bg_surface)),
+                border: Border {
+                    radius: Radius::from(6.0),
+                    color: OryxisColors::t().border,
+                    width: 1.0,
+                },
+                ..Default::default()
+            }),
+    )
+    .position(tooltip::Position::Right);
+    container(toggle)
+        .width(Length::Fill)
+        .align_x(if expanded { dir_align_x() } else { iced::alignment::Horizontal::Center })
+        .padding(Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 10.0 })
         .boxed()
-    } else {
-        tooltip(
-            container(
-                button(container(icon.size(16).color(muted)).center(Length::Fixed(40.0)))
-                    .on_press(Message::Settings(SettingsMessage::ToggleNavRailExpanded))
-                    .padding(0)
-                    .width(Length::Fixed(40.0))
-                    .style(rail_btn_style(false, false)),
-            )
-            .width(Length::Fill)
-            .center_x(Length::Fill)
-            .padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: 8.0 }),
-            container(text(crate::i18n::t("expand")).size(11).color(OryxisColors::t().text_primary))
-                .padding(Padding { top: 4.0, right: 8.0, bottom: 4.0, left: 8.0 })
-                .style(|_| container::Style {
-                    background: Some(Background::Color(OryxisColors::t().bg_surface)),
-                    border: Border {
-                        radius: Radius::from(6.0),
-                        color: OryxisColors::t().border,
-                        width: 1.0,
-                    },
-                    ..Default::default()
-                }),
-        )
-        .position(tooltip::Position::Right)
-        .boxed()
-    }
 }
 
-/// Shared button style for rail entries (active accent wash, hover tint).
+/// Shared button style for rail entries (filled while active, hover tint).
 /// `kb_selected` draws the keyboard-navigation focus ring as a border on
 /// the button itself, so it hugs the pill exactly (no overlay needed).
 fn rail_btn_style(
@@ -239,17 +213,12 @@ fn rail_btn_style(
     kb_selected: bool,
 ) -> impl Fn(&iced::Theme, BtnStatus) -> button::Style {
     let accent = OryxisColors::t().accent;
-    let active_bg = Color { a: 0.15, ..accent };
+    let c = OryxisColors::t();
     move |_, status| {
         let bg = match status {
-            BtnStatus::Hovered if !is_active => Color::from_rgba(1.0, 1.0, 1.0, 0.08),
-            BtnStatus::Pressed => Color { a: 0.25, ..accent },
-            // Keyboard selection needs to read even on the active item
-            // (whose bg is already an accent tint): brighten the fill
-            // on top of the ring border below.
-            _ if kb_selected && is_active => Color { a: 0.30, ..accent },
-            _ if kb_selected => Color::from_rgba(1.0, 1.0, 1.0, 0.10),
-            _ if is_active => active_bg,
+            _ if is_active => c.bg_selected,
+            BtnStatus::Hovered | BtnStatus::Pressed => c.bg_hover,
+            _ if kb_selected => c.bg_hover,
             _ => Color::TRANSPARENT,
         };
         button::Style {
@@ -266,23 +235,19 @@ fn rail_btn_style(
 
 /// Centered, icon-only nav button (square highlight) for the collapsed rail.
 fn collapsed_nav_btn<'a>(
-    icon: iced::widget::Text<'a>,
+    icon: Ico,
     view: View,
     is_active: bool,
     kb_selected: bool,
 ) -> Element<'a, Message> {
-    let fg = if is_active {
-        OryxisColors::t().accent
-    } else {
-        OryxisColors::t().text_secondary
-    };
+    let fg = OryxisColors::t().text_primary;
     container(
         button(
-            container(icon.size(16).color(fg)).center(Length::Fixed(40.0)),
+            container(icon.view(16.0, fg)).center(Length::Fixed(36.0)),
         )
         .on_press(Message::Navigation(NavigationMessage::ChangeView(view)))
         .padding(0)
-        .width(Length::Fixed(40.0))
+        .width(Length::Fixed(36.0))
         .style(rail_btn_style(is_active, kb_selected)),
     )
     .width(Length::Fill)
@@ -293,24 +258,25 @@ fn collapsed_nav_btn<'a>(
 
 /// Icon + label nav row for the expanded rail.
 fn expanded_nav_btn<'a>(
-    icon: iced::widget::Text<'a>,
+    icon: Ico,
     label: &'a str,
     view: View,
     is_active: bool,
     kb_selected: bool,
 ) -> Element<'a, Message> {
-    let fg = if is_active {
-        OryxisColors::t().accent
-    } else {
-        OryxisColors::t().text_secondary
-    };
+    let fg = OryxisColors::t().text_primary;
     container(
         button(
             container(
                 dir_row(vec![
-                    icon.size(16).color(fg).boxed(),
-                    Space::new().width(10).boxed(),
-                    text(label).size(13).color(fg).boxed(),
+                    icon.view(14.0, fg),
+                    Space::new().width(13).boxed(),
+                    text(label)
+                        .size(14)
+                        .font(crate::theme::system_ui_medium())
+                        .wrapping(iced::widget::text::Wrapping::None)
+                        .color(fg)
+                        .boxed(),
                 ])
                 .align_y(iced::Alignment::Center),
             )
@@ -320,9 +286,9 @@ fn expanded_nav_btn<'a>(
             // identical in both modes: toggling collapse/expand must not
             // shift row heights. With a 16px icon centered in 40px the
             // vertical inset lands at a clean 12px.
-            .center_y(Length::Fixed(40.0))
+            .center_y(Length::Fixed(36.0))
             .align_x(dir_align_x())
-            .padding(Padding { top: 0.0, right: 16.0, bottom: 0.0, left: 16.0 }),
+            .padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: 10.0 }),
         )
         .on_press(Message::Navigation(NavigationMessage::ChangeView(view)))
         // Zero the button's default padding so the inner container's
@@ -331,7 +297,7 @@ fn expanded_nav_btn<'a>(
         .width(Length::Fill)
         .style(rail_btn_style(is_active, kb_selected)),
     )
-    .padding(Padding { top: 0.0, right: 8.0, bottom: 0.0, left: 8.0 })
+    .padding(Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 10.0 })
     .boxed()
 }
 
@@ -340,7 +306,7 @@ impl Oryxis {
     /// local-terminal list (`Oryxis::local_terminals`); a "+ terminal"
     /// footer jumps to the management card in Settings → Terminal.
     pub(crate) fn view_local_shell_picker(&self) -> Element<'_, Message> {
-        let entries = self.local_terminals.as_deref();
+        let entries = self.vaults.cur().local_terminals.as_deref();
         let mut list = iced::widget::Column::<iced::Element<'_, _>>::new().spacing(2);
 
         // Probe still in flight, show a hint instead of an empty

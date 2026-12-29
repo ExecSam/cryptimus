@@ -8,13 +8,18 @@ mode: Zen
 # to Personal (Left) after Work (Top) drew Left's slim top bar while the
 # Home tab read Top and left the vault switcher out of it.
 #
-# Settings > Interface > Tab bar position = Left (the pick sits at y 437
-# once scrolled, its menu opens upward with Left at y 356).
+# Settings > Interface > Tab bar position = Left (the pick sits at y 461
+# once scrolled, its menu opens upward with Left at y 384). The Home tab
+# has its switcher chevron only while it is in front, so each switch goes
+# Home first; the chevron sits further right the longer the vault's name.
 click "Skip"
 click "Continue without password"
 settle 250
 expect "Create host"
-click (1175, 64)
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 settle 300
 click "Interface"
 settle 300
@@ -22,12 +27,14 @@ scroll (0, 60) (600, 400)
 settle 200
 scroll pixels (0, -950) (600, 400)
 settle 300
-click (1068, 437)
+click (1069, 461)
 settle 300
-click (1068, 356)
+click (1069, 384)
 settle 500
 # Left: the strip is a column, the switcher rides the slim top bar.
-click (133, 21)
+click "Vaults"
+settle 250
+click (170, 24)
 settle 250
 expect "New vault…"
 click "New vault…"
@@ -43,12 +50,15 @@ settle 300
 # Work keeps the factory dock (Top).
 expect "Settings · Work"
 # Back to Personal, already open: its Left dock and its switcher.
-click (113, 21)
+click "Work"
+settle 250
+click (170, 24)
 settle 250
 click "Personal"
 settle 500
-expect "Settings · Personal"
-click (133, 21)
+# The narrow side strip cuts the name short.
+expect "Settings · Person…"
+click (184, 24)
 settle 250
 expect "New vault…"
 screenshot personal-left-switcher

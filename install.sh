@@ -8,6 +8,10 @@ echo "Installing binaries..."
 sudo cp target/release/oryxis /usr/local/bin/
 sudo cp target/release/oryxis-mcp /usr/local/bin/
 
+echo "Installing licences..."
+sudo mkdir -p /usr/local/share/doc/oryxis
+sudo cp LICENSE NOTICE /usr/local/share/doc/oryxis/
+
 echo "Installing icon..."
 sudo mkdir -p /usr/share/icons/hicolor/64x64/apps
 sudo cp resources/logo_64.png /usr/share/icons/hicolor/64x64/apps/oryxis.png

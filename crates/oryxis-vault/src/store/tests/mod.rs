@@ -43,6 +43,7 @@ mod mcp_consent;
 mod portable;
 mod portable_hardening;
 mod rdp_certificates;
+pub(super) mod sealing;
 mod settings;
 mod snippets;
 mod sync;

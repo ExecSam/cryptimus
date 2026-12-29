@@ -70,6 +70,10 @@ use crate::messages::{Message, SettingsMessage};
 pub static BUNDLED_FONTS: &[&[u8]] = &[
     iced_fonts::LUCIDE_FONT_BYTES,
     iced_fonts::CODICON_FONT_BYTES,
+    include_bytes!("../../../resources/fonts/Figtree-Regular.ttf"),
+    include_bytes!("../../../resources/fonts/Figtree-Medium.ttf"),
+    include_bytes!("../../../resources/fonts/Figtree-SemiBold.ttf"),
+    include_bytes!("../../../resources/fonts/Figtree-Bold.ttf"),
     include_bytes!("../../../resources/fonts/NotoSans-Regular.ttf"),
     include_bytes!("../../../resources/fonts/NotoSans-SemiBold.ttf"),
     include_bytes!("../../../resources/fonts/NotoSans-Bold.ttf"),
@@ -867,7 +871,7 @@ async fn ensure_and_read(asset: &'static FontAsset) -> Result<Vec<u8>, FetchErro
 /// The download half of [`ensure_and_read`].
 async fn download_into(asset: &'static FontAsset, path: &std::path::Path) -> Result<Vec<u8>, String> {
     let client = reqwest::Client::builder()
-        .user_agent(concat!("Oryxis/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Cryptimus/", env!("CARGO_PKG_VERSION")))
         // Bound the request so a stalled connection becomes the Err
         // path (system-font fallback + retry) instead of leaving the
         // "downloading" toast and the in-memory guard stuck forever.
@@ -1052,16 +1056,16 @@ mod tests {
     use crate::i18n::Language;
     use fontdb::{Database, Family, Query, Stretch, Style, Weight};
 
-    fn db_with_noto() -> Database {
+    fn db_with_ui_font() -> Database {
         let mut db = Database::new();
         db.load_font_data(
-            include_bytes!("../../../resources/fonts/NotoSans-Regular.ttf").to_vec(),
+            include_bytes!("../../../resources/fonts/Figtree-Regular.ttf").to_vec(),
         );
         db.load_font_data(
-            include_bytes!("../../../resources/fonts/NotoSans-SemiBold.ttf").to_vec(),
+            include_bytes!("../../../resources/fonts/Figtree-SemiBold.ttf").to_vec(),
         );
         db.load_font_data(
-            include_bytes!("../../../resources/fonts/NotoSans-Bold.ttf").to_vec(),
+            include_bytes!("../../../resources/fonts/Figtree-Bold.ttf").to_vec(),
         );
         db
     }
@@ -1078,39 +1082,39 @@ mod tests {
         db.face(id).expect("face for id").weight
     }
 
-    /// The three bundled Noto Sans files must group under one family
-    /// ("Oryxis Noto Sans") so the UI's Regular (400), SemiBold (600) and
+    /// The bundled Figtree files must group under one family
+    /// ("Cryptimus Sans") so the UI's Regular (400), SemiBold (600) and
     /// Bold (700) each resolve to the right file. SemiBold's legacy
-    /// family-1 name is "Oryxis Noto Sans SemiBold"; the grouping relies
+    /// family-1 name is "Cryptimus Sans SemiBold"; the grouping relies
     /// on fontdb reading the typographic family (name ID 16). If
     /// that breaks, weight 600 would fall back to 400/700 and every
     /// heading / tab / active chip would render at the wrong weight on
     /// every platform, the exact regression this guards headless.
     #[test]
-    fn noto_sans_weights_resolve_distinctly() {
-        let db = db_with_noto();
+    fn ui_font_weights_resolve_distinctly() {
+        let db = db_with_ui_font();
         assert_eq!(resolve_weight(&db, Weight::NORMAL), Weight::NORMAL);
         assert_eq!(resolve_weight(&db, Weight::SEMIBOLD), Weight::SEMIBOLD);
         assert_eq!(resolve_weight(&db, Weight::BOLD), Weight::BOLD);
     }
 
-    /// A Noto Sans installed on the machine must not replace the bundled
+    /// A Figtree installed on the machine must not replace the bundled
     /// UI font. The font system loads system fonts first and a query
     /// keeps the first face that ties, so while ours answered to plain
-    /// "Noto Sans" any installed copy, in whatever version, drew the
+    /// "Figtree" any installed copy, in whatever version, drew the
     /// whole UI. The stand-in "system" face is a bundled script font
-    /// renamed to "Noto Sans" and loaded ahead of ours, as the system
+    /// renamed to "Figtree" and loaded ahead of ours, as the system
     /// scan would be.
     #[test]
-    fn an_installed_noto_sans_does_not_shadow_the_ui_font() {
+    fn an_installed_figtree_does_not_shadow_the_ui_font() {
         let mut system =
             include_bytes!("../../../resources/fonts/NotoSansHebrew-Regular.ttf").to_vec();
-        assert!(crate::font_family::set_family(&mut system, "Noto Sans"));
+        assert!(crate::font_family::set_family(&mut system, "Figtree"));
 
         let mut db = Database::new();
         db.load_font_data(system);
         db.load_font_data(
-            include_bytes!("../../../resources/fonts/NotoSans-Regular.ttf").to_vec(),
+            include_bytes!("../../../resources/fonts/Figtree-Regular.ttf").to_vec(),
         );
 
         let postscript = |family| {
@@ -1125,9 +1129,9 @@ mod tests {
             db.face(id).expect("face for id").post_script_name.clone()
         };
         // The scenario is real: the plain name goes to the system face...
-        assert_eq!(postscript("Noto Sans"), "NotoSans");
+        assert_eq!(postscript("Figtree"), "Figtree");
         // ...and the UI family still reaches the bundled one.
-        assert_eq!(postscript(crate::theme::BUNDLED_UI_FAMILY), "OryxisNotoSans-Regular");
+        assert_eq!(postscript(crate::theme::BUNDLED_UI_FAMILY), "CryptimusSans-Regular");
     }
 
     /// Every downloadable font pin must be well-formed: lowercase-hex

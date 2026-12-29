@@ -31,7 +31,7 @@ timeout 500
 # Through the tab context menu, one of the three close paths that reach
 # `close_tab_now`. Coordinates rather than a text selector: the chip's
 # own label is the string being asserted on.
-click right (150.00, 20.00)
+click right (300.00, 26.00)
 settle 250
 click "Close Tab"
 settle 250

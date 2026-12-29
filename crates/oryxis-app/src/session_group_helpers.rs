@@ -76,7 +76,7 @@ fn walk_snapshot(
                 PaneOrigin::Ephemeral | PaneOrigin::QuickHost(_) => {
                     tracing::warn!(
                         target = "oryxis::session_group",
-                        label = %pane.label,
+                        label = %oryxis_core::redact::tag(&pane.label),
                         "pruning non-referenceable pane from session group snapshot"
                     );
                     return None;

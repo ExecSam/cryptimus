@@ -7,16 +7,16 @@ mode: Zen
 # masked field yields the bullets that are on screen, and the same copy
 # after revealing yields the real value. That also pins the insertion
 # point, since a caret sent back to zero would spell "Zhunter2".
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 expect "Protect your vault"
-click (550, 453)
+click "Master password (optional)..."
 type "hunter2"
 settle 300
 screenshot password-mask-masked
-click (730, 453)
+click (737, 488)
 settle 300
-click (730, 453)
+click (737, 488)
 settle 300
 type "Z"
 settle 300
@@ -26,7 +26,7 @@ type ctrl+c
 settle 300
 clipboard is "••••••••"
 screenshot password-mask-after-toggle
-click (730, 453)
+click (737, 488)
 settle 300
 type ctrl+a
 type ctrl+c

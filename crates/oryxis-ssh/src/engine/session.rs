@@ -342,7 +342,7 @@ impl SshSession {
         );
         tracing::info!(
             "forward(-L on session) {}:{} -> {}:{} up",
-            listen_host, listen_port, target_host, target_port
+            oryxis_core::redact::tag(listen_host), listen_port, oryxis_core::redact::tag(target_host), target_port
         );
         Ok(ForwardSession {
             handle,

@@ -439,6 +439,7 @@ impl Oryxis {
             | SettingsMessage::SettingAutoLockChanged(..)
             | SettingsMessage::SettingManualLockActionChanged(..)
             | SettingsMessage::AutoLockTick
+            | SettingsMessage::OsLocked
             | SettingsMessage::ConnectAnimTick
             | SettingsMessage::AutoReconnectTick
             ) => self.handle_settings_timers(m).unwrap_or_else(crate::dispatch::unrouted),

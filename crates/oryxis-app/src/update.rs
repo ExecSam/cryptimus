@@ -19,7 +19,7 @@ use oryxis_plugin_protocol::release;
 
 /// Hard-coded release repo, kept in one place so publishing the app to a
 /// fork or mirror requires a single edit.
-pub const RELEASE_REPO: &str = "wilsonglasser/oryxis";
+pub const RELEASE_REPO: &str = "ExecSam/cryptimus";
 
 /// The release stream the auto-updater follows. Persisted as the
 /// `update_channel` setting (`"stable"` / `"nightly"`).
@@ -283,7 +283,7 @@ pub async fn check_latest_release(
 async fn fetch_release(path: &str) -> Result<serde_json::Value, UpdateError> {
     let url = format!("https://api.github.com/repos/{RELEASE_REPO}/{path}");
     let client = reqwest::Client::builder()
-        .user_agent(concat!("Oryxis/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Cryptimus/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(10))
         .https_only(true)
         .build()
@@ -429,6 +429,12 @@ const DPKG_LIST: &str = "/var/lib/dpkg/info/oryxis.list";
 #[cfg(target_os = "linux")]
 const APT_SOURCES: &str = "/etc/apt/sources.list.d/oryxis.sources";
 
+/// Whether an apt repository carries this app. Oryxis has one, Cryptimus
+/// does not: a command that upgraded from there would put Oryxis in its
+/// place, which cannot open an encrypted vault.
+#[cfg(target_os = "linux")]
+const HAS_APT_REPOSITORY: bool = false;
+
 /// This process as a Debian package install: `Some` when it is the binary
 /// the `oryxis` package installed, with the repository entries present.
 #[cfg(target_os = "linux")]
@@ -436,7 +442,7 @@ pub(crate) fn apt_install() -> Option<AptInstall> {
     use std::path::Path;
     let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
     let listed = std::fs::read_to_string(DPKG_LIST).ok();
-    apt_install_from(exe.as_deref(), listed.as_deref()).then(|| AptInstall {
+    (HAS_APT_REPOSITORY && apt_install_from(exe.as_deref(), listed.as_deref())).then(|| AptInstall {
         stable: Path::new(APT_SOURCES).is_file(),
         nightly: Path::new(APT_NIGHTLY_SOURCES).is_file(),
     })
@@ -862,7 +868,7 @@ pub async fn download_installer(
         return Err(crate::i18n::t("update_check_offline").to_string());
     }
     let client = reqwest::Client::builder()
-        .user_agent(concat!("Oryxis/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Cryptimus/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(600))
         .https_only(true)
         .build()

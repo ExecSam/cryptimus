@@ -1,223 +1,203 @@
 //! SFTP view helpers: breadcrumb. Split out of views/sftp/mod.rs.
 
 use super::*;
-use iced::widget::row;
-/// Build a clickable breadcrumb for a remote POSIX path. The root is
-/// the only `/` rendered, subsequent segments are added with separators
-/// in between, never *after* the root crumb itself, which avoids the
-/// `/ / home` doubling that crept in when separators were emitted at the
-/// start of every iteration.
-pub(crate) fn remote_breadcrumb<'a>(side: SftpPaneSide, path: &str) -> Element<'a, Message> {
-    let mut row = iced::widget::Row::<iced::Element<'_, _>>::new().align_y(iced::Alignment::Center).spacing(2);
-    row = row.push(crumb_remote(side, "/", "/"));
-    let mut accumulated = String::new();
-    let mut first_segment = true;
-    for segment in path.split('/').filter(|s| !s.is_empty()) {
-        accumulated.push('/');
-        accumulated.push_str(segment);
-        if !first_segment {
-            row = row.push(text("/").size(11).color(OryxisColors::t().text_muted).boxed());
-        }
-        first_segment = false;
-        row = row.push(crumb_remote(side, segment, &accumulated));
-    }
-    row.boxed()
-}
 
-/// Build a clickable breadcrumb for a local filesystem path. On Windows
-/// the first crumb is the drive letter and clicking it opens the drive
-/// picker dropdown. The Unix root chip swallows the next separator so
-/// the visual reads `/ home / user` instead of `/ / home / user`. On
-/// Windows the implicit `RootDir` component after the drive prefix is
-/// skipped (its job is taken by the drive chip itself).
-pub(crate) fn local_breadcrumb<'a>(side: SftpPaneSide, path: &std::path::Path) -> Element<'a, Message> {
-    // Pick the separator from the path's flavor: real Windows drives
-    // (`C:\`, `D:\`) get `\`; everything else (Unix paths, WSL UNC like
-    // `\\wsl$\Ubuntu\…`, bare network shares) keeps the Unix `/` since
-    // either the user is on Linux or they're navigating into a Linux
-    // filesystem from Windows.
-    let separator = if is_windows_disk_path(path) { "\\" } else { "/" };
-    let mut row = iced::widget::Row::<iced::Element<'_, _>>::new().align_y(iced::Alignment::Center).spacing(2);
-    let mut accumulated = std::path::PathBuf::new();
-    let mut first = true;
-    let mut last_was_root_or_drive = false;
-    let mut had_drive = false;
-    for component in path.components() {
-        let (label, is_drive, is_root) = match component {
-            std::path::Component::Prefix(p) => {
-                had_drive = true;
-                (p.as_os_str().to_string_lossy().into_owned(), true, false)
-            }
-            std::path::Component::RootDir => {
-                // Skip the implicit root component on Windows, the drive
-                // chip already represents the volume root.
-                if had_drive {
-                    accumulated.push(component.as_os_str());
-                    last_was_root_or_drive = true;
-                    continue;
-                }
-                ("/".to_string(), false, true)
-            }
-            std::path::Component::Normal(s) => (s.to_string_lossy().into_owned(), false, false),
-            std::path::Component::CurDir | std::path::Component::ParentDir => continue,
-        };
-        accumulated.push(component.as_os_str());
-        if !first && !last_was_root_or_drive {
-            row = row.push(text(separator).size(11).color(OryxisColors::t().text_muted).boxed());
-        }
-        first = false;
-        last_was_root_or_drive = is_root || is_drive;
-        if is_drive {
-            // Drive-letter chip toggles the drives dropdown so the user
-            // can jump to another mount without typing.
-            row = row.push(
-                button(
-                    row![
-                        iced_fonts::lucide::hard_drive()
-                            .size(11)
-                            .color(OryxisColors::t().accent),
-                        Space::new().width(4),
-                        text(label).size(11).color(OryxisColors::t().text_secondary),
-                        Space::new().width(2),
-                        iced_fonts::lucide::chevron_down()
-                            .size(9)
-                            .color(OryxisColors::t().text_muted),
-                    ]
-                    .align_y(iced::Alignment::Center),
-                )
-                .on_press(Message::Sftp(SftpMessage::SftpToggleDrives(side)))
-                .padding(Padding { top: 2.0, right: 6.0, bottom: 2.0, left: 6.0 })
-                .style(|_, status| {
-                    let bg = match status {
-                        BtnStatus::Hovered => OryxisColors::t().bg_hover,
-                        _ => Color::TRANSPARENT,
-                    };
-                    button::Style {
-                        background: Some(Background::Color(bg)),
-                        border: Border { radius: Radius::from(4.0), ..Default::default() },
-                        ..Default::default()
-                    }
-                }).boxed(),
-            );
-        } else {
-            row = row.push(local_crumb(side, label, accumulated.clone()));
-        }
-    }
-    row.boxed()
-}
-
-pub(crate) fn crumb_remote<'a>(side: SftpPaneSide, label: &str, full: &str) -> Element<'a, Message> {
-    let label = label.to_string();
-    let full = full.to_string();
-    button(text(label).size(11).color(OryxisColors::t().text_secondary))
-        .on_press(Message::Sftp(SftpMessage::SftpNavigateRemote(side, full)))
-        .padding(Padding { top: 2.0, right: 6.0, bottom: 2.0, left: 6.0 })
-        .style(|_, status| {
-            let bg = match status {
-                BtnStatus::Hovered => OryxisColors::t().bg_hover,
-                _ => Color::TRANSPARENT,
-            };
-            button::Style {
-                background: Some(Background::Color(bg)),
-                border: Border { radius: Radius::from(4.0), ..Default::default() },
-                ..Default::default()
-            }
-        })
-        .boxed()
-}
-
-pub(crate) fn local_crumb<'a>(side: SftpPaneSide, label: String, full: std::path::PathBuf) -> Element<'a, Message> {
-    button(text(label).size(11).color(OryxisColors::t().text_secondary))
-        .on_press(Message::Sftp(SftpMessage::SftpNavigateLocal(side, full)))
-        .padding(Padding { top: 2.0, right: 6.0, bottom: 2.0, left: 6.0 })
-        .style(|_, status| {
-            let bg = match status {
-                BtnStatus::Hovered => OryxisColors::t().bg_hover,
-                _ => Color::TRANSPARENT,
-            };
-            button::Style {
-                background: Some(Background::Color(bg)),
-                border: Border { radius: Radius::from(4.0), ..Default::default() },
-                ..Default::default()
-            }
-        })
-        .boxed()
-}
-
-/// Breadcrumb while zip-browsing: the archive's real parent directory
-/// (clicking those crumbs leaves the archive, the navigation handlers
-/// close browse mode on any non-synthetic target), then an accent
-/// archive chip (jumps to the archive root), then the inner segments.
-pub(crate) fn zip_breadcrumb<'a>(
-    side: SftpPaneSide,
-    is_remote: bool,
-    zip: &crate::state::ZipBrowse,
-) -> Element<'a, Message> {
-    let parent: Element<'a, Message> = if is_remote {
-        let parent_dir = match zip.return_remote_path.as_str() {
-            "" => "/".to_string(),
-            p => p.to_string(),
-        };
-        remote_breadcrumb(side, &parent_dir)
-    } else {
-        local_breadcrumb(side, &zip.return_local_path)
-    };
-    let mut row = iced::widget::Row::<iced::Element<'_, _>>::new()
-        .align_y(iced::Alignment::Center)
-        .spacing(2)
-        .push(parent)
-        .push(text("/").size(11).color(OryxisColors::t().text_muted).boxed())
-        .push(zip_crumb(side, zip.archive_name.clone(), String::new(), true));
-    let mut accumulated = String::new();
-    for segment in zip.inner.split('/').filter(|s| !s.is_empty()) {
-        if !accumulated.is_empty() {
-            accumulated.push('/');
-        }
-        accumulated.push_str(segment);
-        row = row.push(text("/").size(11).color(OryxisColors::t().text_muted).boxed());
-        row = row.push(zip_crumb(side, segment.to_string(), accumulated.clone(), false));
-    }
-    row.boxed()
-}
-
-/// One crumb inside the archive: navigates the VIRTUAL tree. The
-/// archive chip itself is accent-tinted so the "you are inside an
-/// archive" state is visible at a glance.
-fn zip_crumb<'a>(
-    side: SftpPaneSide,
+/// One step of the path row.
+struct Crumb {
     label: String,
-    inner: String,
-    is_archive_chip: bool,
-) -> Element<'a, Message> {
-    let color = if is_archive_chip {
-        OryxisColors::t().accent
-    } else {
-        OryxisColors::t().text_secondary
-    };
-    let content: Element<'a, Message> = if is_archive_chip {
-        crate::widgets::dir_row(vec![
-            iced_fonts::lucide::archive().size(11).color(color).boxed(),
-            Space::new().width(4).boxed(),
-            text(label).size(11).color(color).boxed(),
-        ])
-        .align_y(iced::Alignment::Center)
-        .boxed()
-    } else {
-        text(label).size(11).color(color).boxed()
-    };
+    msg: Message,
+    kind: CrumbKind,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum CrumbKind {
+    Dir,
+    /// A Windows drive: the press opens the drive picker.
+    Drive,
+    /// The archive being browsed, tinted so "inside an archive" shows.
+    Archive,
+}
+
+const CRUMB_TEXT: f32 = 13.0;
+
+impl Crumb {
+    fn width(&self) -> f32 {
+        // Icon, its gap, the button's padding and the chevron after it.
+        measure_text_width(&self.label, CRUMB_TEXT) + 54.0
+    }
+
+    fn view<'a>(self) -> Element<'a, Message> {
+        let c = OryxisColors::t();
+        let ink = if self.kind == CrumbKind::Archive { c.accent } else { c.text_primary };
+        let icon: Element<'a, Message> = match self.kind {
+            CrumbKind::Archive => iced_fonts::lucide::archive().size(14).color(ink).boxed(),
+            _ => file_icon(true, false),
+        };
+        let mut content = vec![
+            icon,
+            Space::new().width(6).boxed(),
+            text(self.label)
+                .size(CRUMB_TEXT)
+                .font(crate::theme::system_ui_semibold())
+                .wrapping(iced::widget::text::Wrapping::None)
+                .color(ink)
+                .boxed(),
+        ];
+        if self.kind == CrumbKind::Drive {
+            content.push(Space::new().width(4).boxed());
+            content.push(iced_fonts::lucide::chevron_down().size(10).color(c.text_muted).boxed());
+        }
+        crumb_button(crate::widgets::dir_row(content).align_y(iced::Alignment::Center).boxed(), self.msg)
+    }
+}
+
+fn crumb_button<'a>(content: Element<'a, Message>, msg: Message) -> Element<'a, Message> {
     button(content)
-        .on_press(Message::Sftp(SftpMessage::SftpZipNavigate(side, inner)))
-        .padding(Padding { top: 2.0, right: 6.0, bottom: 2.0, left: 6.0 })
-        .style(|_, status| {
-            let bg = match status {
-                BtnStatus::Hovered => OryxisColors::t().bg_hover,
+        .on_press(msg)
+        .padding(Padding { top: 4.0, right: 5.0, bottom: 4.0, left: 3.0 })
+        .style(|_, status| button::Style {
+            background: Some(Background::Color(match status {
+                BtnStatus::Hovered | BtnStatus::Pressed => OryxisColors::t().bg_hover,
                 _ => Color::TRANSPARENT,
-            };
-            button::Style {
-                background: Some(Background::Color(bg)),
-                border: Border { radius: Radius::from(4.0), ..Default::default() },
-                ..Default::default()
-            }
+            })),
+            border: Border { radius: Radius::from(6.0), ..Default::default() },
+            ..Default::default()
         })
         .boxed()
+}
+
+/// The path of a pane as a row of folders, `avail` px wide. A path too
+/// long for it keeps its first step and the last ones; the `...` between
+/// them opens the path field.
+pub(crate) fn breadcrumb<'a>(
+    side: SftpPaneSide,
+    pane: &crate::state::PaneState,
+    avail: f32,
+) -> Element<'a, Message> {
+    let mut crumbs = match &pane.zip {
+        Some(zip) => zip_crumbs(side, pane.is_remote, zip),
+        None if pane.is_remote => remote_crumbs(side, &pane.remote_path),
+        None => local_crumbs(side, &pane.local_path),
+    };
+    let mut width: f32 = crumbs.iter().map(Crumb::width).sum();
+    let mut hidden = 0;
+    while width > avail && crumbs.len() > 2 {
+        width -= crumbs.remove(1).width();
+        if hidden == 0 {
+            width += 40.0;
+        }
+        hidden += 1;
+    }
+    let c = OryxisColors::t();
+    let chevron = || iced_fonts::lucide::chevron_right().size(13).color(c.text_primary).boxed();
+    let mut items: Vec<Element<'a, Message>> = Vec::with_capacity(crumbs.len() * 2 + 2);
+    for (i, crumb) in crumbs.into_iter().enumerate() {
+        if i > 0 {
+            items.push(chevron());
+        }
+        if i == 1 && hidden > 0 {
+            items.push(crumb_button(
+                text("...").size(CRUMB_TEXT).color(c.text_primary).boxed(),
+                Message::Sftp(SftpMessage::SftpStartEditPath(side)),
+            ));
+            items.push(chevron());
+        }
+        items.push(crumb.view());
+    }
+    crate::widgets::dir_row(items).spacing(3).align_y(iced::Alignment::Center).boxed()
+}
+
+fn remote_crumbs(side: SftpPaneSide, path: &str) -> Vec<Crumb> {
+    let dir = |label: &str, full: &str| Crumb {
+        label: label.to_string(),
+        msg: Message::Sftp(SftpMessage::SftpNavigateRemote(side, full.to_string())),
+        kind: CrumbKind::Dir,
+    };
+    let mut crumbs = vec![dir("/", "/")];
+    let mut full = String::new();
+    for segment in path.split('/').filter(|s| !s.is_empty()) {
+        full.push('/');
+        full.push_str(segment);
+        crumbs.push(dir(segment, &full));
+    }
+    crumbs
+}
+
+fn local_crumbs(side: SftpPaneSide, path: &std::path::Path) -> Vec<Crumb> {
+    use std::path::Component;
+    let mut crumbs = Vec::new();
+    let mut full = std::path::PathBuf::new();
+    for component in path.components() {
+        let (label, kind) = match component {
+            Component::Prefix(p) => (p.as_os_str().to_string_lossy().into_owned(), CrumbKind::Drive),
+            Component::RootDir => ("/".to_string(), CrumbKind::Dir),
+            Component::Normal(s) => (s.to_string_lossy().into_owned(), CrumbKind::Dir),
+            Component::CurDir | Component::ParentDir => continue,
+        };
+        full.push(component.as_os_str());
+        crumbs.push(Crumb {
+            label,
+            msg: Message::Sftp(if kind == CrumbKind::Drive {
+                SftpMessage::SftpToggleDrives(side)
+            } else {
+                SftpMessage::SftpNavigateLocal(side, full.clone())
+            }),
+            kind,
+        });
+    }
+    crumbs
+}
+
+/// The archive's own folder, the archive, then the virtual tree inside it.
+fn zip_crumbs(side: SftpPaneSide, is_remote: bool, zip: &crate::state::ZipBrowse) -> Vec<Crumb> {
+    let mut crumbs = if is_remote {
+        remote_crumbs(side, &zip.return_remote_path)
+    } else {
+        local_crumbs(side, &zip.return_local_path)
+    };
+    let inside = |label: &str, inner: &str, kind| Crumb {
+        label: label.to_string(),
+        msg: Message::Sftp(SftpMessage::SftpZipNavigate(side, inner.to_string())),
+        kind,
+    };
+    crumbs.push(inside(&zip.archive_name, "", CrumbKind::Archive));
+    let mut inner = String::new();
+    for segment in zip.inner.split('/').filter(|s| !s.is_empty()) {
+        if !inner.is_empty() {
+            inner.push('/');
+        }
+        inner.push_str(segment);
+        crumbs.push(inside(segment, &inner, CrumbKind::Dir));
+    }
+    crumbs
+}
+
+/// The back / forward arrow ahead of the path; dim with nowhere to go.
+pub(crate) fn nav_arrow<'a>(side: SftpPaneSide, back: bool, enabled: bool) -> Element<'a, Message> {
+    let c = OryxisColors::t();
+    let glyph = if back == crate::i18n::is_rtl_layout() {
+        iced_fonts::lucide::chevron_right()
+    } else {
+        iced_fonts::lucide::chevron_left()
+    };
+    let color = if enabled { c.text_primary } else { c.text_muted };
+    let glyph = container(glyph.size(16).color(color))
+        .center_x(Length::Fixed(26.0))
+        .center_y(Length::Fixed(26.0));
+    if enabled {
+        button(glyph)
+            .padding(0)
+            .on_press(Message::Sftp(SftpMessage::SftpNavStep(side, back)))
+            .style(|_, status| button::Style {
+                background: Some(Background::Color(match status {
+                    BtnStatus::Hovered | BtnStatus::Pressed => OryxisColors::t().bg_hover,
+                    _ => Color::TRANSPARENT,
+                })),
+                border: Border { radius: Radius::from(6.0), ..Default::default() },
+                ..Default::default()
+            })
+            .boxed()
+    } else {
+        glyph.boxed()
+    }
 }

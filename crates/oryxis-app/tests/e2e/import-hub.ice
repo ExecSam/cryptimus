@@ -1,9 +1,8 @@
 viewport: 1240x1500
 mode: Zen
 -----
-# The one Import entry (the add-host catalog feeds both the "+ Host"
-# dropdown and this first-run empty state, so the empty state IS the
-# cheapest place to prove the entry exists) and the hub it opens.
+# The one Import entry (in the menu on the "New host" chevron, which a
+# first-run vault shows above its empty state) and the hub it opens.
 # The hub lists every supported source: the list is the contract with
 # the user, so a format that stops being detected must also stop
 # being advertised, and this expect is what forces that pairing.
@@ -14,11 +13,13 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle
+click (317, 130)
+settle
 expect "Import"
 click "Import"
 settle
 expect "Import hosts"
-expect "Oryxis export (.oryxis)"
+expect "Cryptimus export (.oryxis)"
 expect "OpenSSH config (~/.ssh/config)"
 expect "PuTTY / KiTTY sessions (.reg export)"
 expect "WinSCP sites (WinSCP.ini / .reg export)"

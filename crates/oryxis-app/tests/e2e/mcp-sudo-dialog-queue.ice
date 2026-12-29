@@ -26,7 +26,7 @@ mode: Zen
 # second and third are posted four and five seconds after the first (the
 # scan orders by the posting second), from a background subshell, so they
 # are claimed while the first dialog is up, in the order a person would see.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -39,9 +39,9 @@ expect "New Host"
 click #editor-label
 type "lab-local"
 settle 250
-click (875, 507)
+click "SSH"
 settle 300
-click (875, 470)
+click "Local"
 settle 300
 expect "Local"
 click "Save"

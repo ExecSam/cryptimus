@@ -66,6 +66,9 @@ pub(crate) struct AgentRuntime {
     pub(crate) alias_error: Option<String>,
     #[cfg(unix)]
     socket_path: Option<std::path::PathBuf>,
+    /// The pipe names the accept tasks hold.
+    #[cfg(windows)]
+    pipes: Vec<String>,
 }
 
 impl AgentRuntime {
@@ -92,7 +95,9 @@ impl AgentRuntime {
     /// the channel always exists). `allow_add` accepts external
     /// ADD/REMOVE into the in-memory roster. `openssh_alias`
     /// additionally serves the standard OpenSSH pipe name when free
-    /// (Windows; ignored elsewhere).
+    /// (Windows; ignored elsewhere). `released` is what
+    /// [`shutdown`](Self::shutdown) returned when this start replaces a
+    /// runtime stopped just now, empty otherwise.
     ///
     /// Returns the bind error (so the toggle can revert) on failure;
     /// an alias-bind problem is NOT fatal and lands in `alias_error`.
@@ -100,6 +105,7 @@ impl AgentRuntime {
         confirm: bool,
         allow_add: bool,
         openssh_alias: bool,
+        released: &[String],
     ) -> Result<(Self, tokio::sync::mpsc::UnboundedReceiver<ConfirmAsk>), String> {
         let source = Arc::new(VaultKeySource::new(allow_add));
 
@@ -114,7 +120,7 @@ impl AgentRuntime {
             // The alias is a Windows concept (there is no fixed agent
             // path on unix; SSH_AUTH_SOCK points wherever the user
             // says); the setting is simply inert here.
-            let _ = openssh_alias;
+            let _ = (openssh_alias, released);
             let socket_path = listener::agent_socket_path();
             let src = source.clone();
             // Bind synchronously enough to surface a busy-socket error:
@@ -154,8 +160,9 @@ impl AgentRuntime {
             // needs, which we already have.
             let name = listener::agent_pipe_name()
                 .ok_or_else(|| "no agent pipe name on this platform".to_string())?;
-            let first = listener::create_first_instance(&name)
+            let first = listener::create_first_instance(&name, released.contains(&name))
                 .map_err(|e| format!("agent pipe unavailable: {e}"))?;
+            let mut pipes = vec![name.clone()];
             let src = source.clone();
             let confirm_main = confirm_mode.clone();
             let mut tasks = vec![tokio::spawn(async move {
@@ -170,8 +177,9 @@ impl AgentRuntime {
             let mut alias_error = None;
             if openssh_alias {
                 let alias = listener::openssh_pipe_name();
-                match listener::create_first_instance(&alias) {
+                match listener::create_first_instance(&alias, released.contains(&alias)) {
                     Ok(first) => {
+                        pipes.push(alias.clone());
                         let src = source.clone();
                         tasks.push(tokio::spawn(async move {
                             if let Err(e) =
@@ -193,6 +201,7 @@ impl AgentRuntime {
                     source,
                     tasks,
                     alias_error,
+                    pipes,
                 },
                 confirm_rx,
             ))
@@ -201,7 +210,7 @@ impl AgentRuntime {
         {
             // No listener transport on this platform; the toggle stays
             // hidden (listener_socket_display returns None).
-            let _ = (source.clone(), confirm_mode, openssh_alias);
+            let _ = (source.clone(), confirm_mode, openssh_alias, released);
             Ok((
                 Self {
                     source,
@@ -214,21 +223,16 @@ impl AgentRuntime {
     }
 
     /// Serve vault `id`'s exposed keys: a dedicated handle on its file
-    /// (`db_path`), unlocked with `master_password` (`None` for a
-    /// passwordless vault, mirroring the sync runtime).
+    /// (`db_path`), opened with the keys the app's own handle holds.
     pub(crate) fn attach(
         &self,
         id: uuid::Uuid,
         label: String,
         db_path: &std::path::Path,
-        master_password: Option<&str>,
+        keys: &oryxis_vault::VaultKeys,
     ) -> Result<(), String> {
-        let mut vault = oryxis_vault::VaultStore::open(db_path)
+        let vault = crate::sync_runtime::open_with_keys(db_path, keys)
             .map_err(|e| format!("open agent vault handle: {e}"))?;
-        match master_password {
-            Some(pw) => vault.unlock(pw).map_err(|e| format!("unlock agent vault handle: {e}"))?,
-            None => vault.open_without_password().map_err(|e| format!("open agent vault handle: {e}"))?,
-        }
         self.source.attach(id, label, vault);
         Ok(())
     }
@@ -243,16 +247,24 @@ impl AgentRuntime {
         self.source.relabel(id, label);
     }
 
-    /// Abort the accept task(s) and remove the socket.
-    pub(crate) fn shutdown(self) {
-        // Drop does the work; `self` is consumed for call-site clarity.
+    /// Abort the accept task(s) and remove the socket. Returns the pipe
+    /// names being let go of, for a [`spawn`](Self::spawn) that follows at
+    /// once (none on unix, where the socket file is gone on return).
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    pub(crate) fn shutdown(mut self) -> Vec<String> {
+        // Drop does the work, on return.
+        #[cfg(windows)]
+        return std::mem::take(&mut self.pipes);
+        #[cfg(not(windows))]
+        Vec::new()
     }
 }
 
 impl Drop for AgentRuntime {
     fn drop(&mut self) {
-        // Aborting the accept task(s) only stops NEW connections. The
-        // per-connection tasks are detached and each holds a clone of
+        // Aborting the accept task(s) stops NEW connections. On unix the
+        // per-connection tasks are detached (on Windows they end with the
+        // accept task, a moment later) and each holds a clone of
         // `source`; without this they would keep listing and signing
         // with vault keys after the feature is toggled off (or a
         // settings restart drops this runtime), invisibly if `confirm`

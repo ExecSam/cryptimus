@@ -497,7 +497,7 @@ async fn round_in(
     };
     let auth = Auth { app: &app, grant, save: &save };
     let target = Target { place: place_for(provider), folder: folder.to_owned() };
-    sync_round(&target, &auth, Arc::clone(vault), SECRET, "test-device").await
+    sync_round(&target, &auth, Arc::clone(vault), SECRET, true, "test-device").await
 }
 
 async fn a_second_vault_reads_what_the_first_wrote(provider: Provider) {

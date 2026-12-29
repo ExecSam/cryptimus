@@ -7,10 +7,9 @@
 //! concurrent handles safe; the `busy_timeout` set in `VaultStore::open`
 //! covers the rare two-writer overlap.
 //!
-//! Known v1 limitation: rotating the vault master password leaves this
-//! handle's derived key stale, so the engine has to be restarted
-//! (toggle sync off then on). The persisted `DeviceIdentity` blob
-//! itself survives rotation via `re_encrypt_sync_device_identity`.
+//! The handle opens with the app's own keys (`VaultStore::keys`), which a
+//! password change leaves alone; a conversion of the file (first password,
+//! password removed) stops the engine and starts it again after.
 
 use std::sync::{Arc, Mutex};
 
@@ -19,7 +18,7 @@ use tokio::sync::mpsc;
 
 use oryxis_sync::crypto::DeviceIdentity;
 use oryxis_sync::{PeerGuard, SyncConfig, SyncEngine, SyncError, SyncEvent, SyncHandle, SyncListener, SyncMode};
-use oryxis_vault::VaultStore;
+use oryxis_vault::{VaultError, VaultKeys, VaultStore};
 
 use crate::app::{SyncMessage, Message, Oryxis};
 
@@ -68,9 +67,30 @@ fn shared_listener(port: u16, vault: &Arc<Mutex<VaultStore>>) -> Result<Arc<Sync
     Ok(listener)
 }
 
+/// The devices each vault opened in this process is paired with, by its
+/// file: for [`peer_guard`], which runs on the engine's threads.
+static SEEN_PEERS: std::sync::LazyLock<Mutex<std::collections::HashMap<std::path::PathBuf, Vec<uuid::Uuid>>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+impl crate::vault_slots::OpenVault {
+    pub(crate) fn reload_sync_peers(&mut self) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        self.sync.peers = store.list_sync_peers().unwrap_or_default();
+        let active = self.sync.peers.iter().filter(|p| p.is_active).map(|p| p.peer_id).collect();
+        SEEN_PEERS
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(store.db_path().to_path_buf(), active);
+    }
+}
+
 /// Refuses pairing a remote identity another registered vault of this
 /// device already paired (read from its file, open or not), so the
-/// shared listener has one vault to route that peer to.
+/// shared listener has one vault to route that peer to. An encrypted
+/// vault's file cannot say: what it held when it was last open here
+/// answers for it ([`SEEN_PEERS`]), and one not opened yet refuses.
 fn peer_guard(own_db: std::path::PathBuf) -> PeerGuard {
     PeerGuard::new(move |peer_id| {
         let Some(device) = oryxis_vault::device::installed() else {
@@ -84,7 +104,14 @@ fn peer_guard(own_db: std::path::PathBuf) -> PeerGuard {
             .iter()
             .map(|v| device.resolve(v))
             .filter(|path| !same(path, &own_db))
-            .any(|path| oryxis_vault::device::file_holds_sync_peer(&path, *peer_id))
+            .any(|path| {
+                oryxis_vault::device::file_holds_sync_peer(&path, *peer_id)
+                    .or_else(|| {
+                        let seen = SEEN_PEERS.lock().unwrap_or_else(|p| p.into_inner());
+                        seen.get(&path).map(|peers| peers.contains(peer_id))
+                    })
+                    .unwrap_or(true)
+            })
     })
 }
 
@@ -92,6 +119,8 @@ fn peer_guard(own_db: std::path::PathBuf) -> PeerGuard {
 pub(crate) struct SyncRuntime {
     engine: SyncEngine,
     handle: SyncHandle,
+    /// The engine's own vault handle, locked by [`Self::stop`].
+    store: Arc<Mutex<VaultStore>>,
 }
 
 /// Result of an off-thread engine spawn: the runtime plus its event
@@ -106,35 +135,22 @@ impl SyncRuntime {
     /// background tasks, and hand back the event receiver so the caller
     /// can pump it into a `Task::stream`.
     ///
-    /// `master_password` is `Some` when the vault has a user password
-    /// (we unlock the second handle with it) and `None` when the vault
-    /// auto-opens without one (mirrors the boot path in `boot.rs`).
+    /// `keys` are the ones the app's own handle holds.
     ///
     /// Must be awaited on the Tokio runtime (`start()` calls
-    /// `tokio::spawn`). The expensive half — SQLite open, the Argon2id
-    /// unlock (deliberately tuned to ~1s) and the device identity — runs
-    /// on a blocking thread: this used to run synchronously on the UI
-    /// thread, freezing the app for the whole derivation every time the
-    /// engine started (transport switch, boot, vault unlock).
+    /// `tokio::spawn`). The SQLite open and the device identity run on a
+    /// blocking thread, not on the UI thread.
     pub(crate) async fn spawn(
         config: SyncConfig,
         device_name: String,
         db_path: std::path::PathBuf,
-        master_password: Option<zeroize::Zeroizing<String>>,
+        keys: VaultKeys,
     ) -> Result<(Self, mpsc::UnboundedReceiver<SyncEvent>), SyncError> {
         let guard = peer_guard(db_path.clone());
         // Dedicated handle on the same SQLite file as the app's vault.
         let (vault, identity) = tokio::task::spawn_blocking(move || {
-            let mut vault = VaultStore::open(&db_path)
+            let vault = open_with_keys(&db_path, &keys)
                 .map_err(|e| SyncError::Vault(format!("open sync vault handle: {e}")))?;
-            match master_password.as_deref() {
-                Some(pw) => vault
-                    .unlock(pw)
-                    .map_err(|e| SyncError::Vault(format!("unlock sync vault handle: {e}")))?,
-                None => vault
-                    .open_without_password()
-                    .map_err(|e| SyncError::Vault(format!("open sync vault handle: {e}")))?,
-            }
             // Persistent device identity, generated + stored on first run.
             let identity = DeviceIdentity::load_or_generate(&vault, &device_name)?;
             Ok::<_, SyncError>((Arc::new(Mutex::new(vault)), identity))
@@ -145,6 +161,7 @@ impl SyncRuntime {
         // One listener for every vault on this device: this engine
         // attaches to it rather than binding a port of its own.
         let listener = shared_listener(config.listen_port, &vault)?;
+        let store = Arc::clone(&vault);
         let mut engine = SyncEngine::new(config, identity, vault)
             .with_listener(listener)
             .with_peer_guard(guard);
@@ -160,7 +177,7 @@ impl SyncRuntime {
         }
         let handle = engine.handle();
 
-        Ok((Self { engine, handle }, event_rx))
+        Ok((Self { engine, handle, store }, event_rx))
     }
 
     /// A cloneable handle for triggering a manual sync off-thread.
@@ -168,10 +185,36 @@ impl SyncRuntime {
         self.handle.clone()
     }
 
-    /// Stop all background tasks. Idempotent.
+    /// Stop all background tasks and lock the engine's own handle: a
+    /// session still unwinding holds a clone of it, and must find neither
+    /// the key nor an open file. Idempotent.
     pub(crate) fn stop(&mut self) {
         self.engine.stop();
+        lock_shared_store(&self.store);
     }
+}
+
+/// A second handle on an open vault's file, for work beside the app's own.
+pub(crate) fn open_with_keys(path: &std::path::Path, keys: &VaultKeys) -> Result<VaultStore, VaultError> {
+    let mut vault = VaultStore::open(path)?;
+    vault.unlock_with_keys(keys)?;
+    Ok(vault)
+}
+
+/// Lock a vault handle others may be using, and close its file (a
+/// conversion of the vault needs every handle gone): at once when it is
+/// free, else as soon as whoever is mid-write lets go, without holding up
+/// the window for it.
+pub(crate) fn lock_shared_store(store: &Arc<Mutex<VaultStore>>) {
+    if let Ok(mut store) = store.try_lock() {
+        store.release();
+        return;
+    }
+    let store = Arc::clone(store);
+    std::thread::spawn(move || match store.lock() {
+        Ok(mut store) => store.release(),
+        Err(poisoned) => poisoned.into_inner().release(),
+    });
 }
 
 impl Drop for SyncRuntime {
@@ -179,7 +222,7 @@ impl Drop for SyncRuntime {
         // Belt-and-braces: an explicit `stop_sync_engine` is the normal
         // path, but a dropped runtime must never leave the QUIC socket
         // and background tasks dangling.
-        self.engine.stop();
+        self.stop();
     }
 }
 
@@ -267,22 +310,18 @@ impl Oryxis {
         if self.vaults.cur().sync.runtime.is_some() || self.vaults.cur().sync.pending_engine.is_some() {
             return Task::none();
         }
-        let Some(vault) = &self.vaults.cur().store else {
+        let Some((db_path, keys)) = self.vaults.cur().second_handle() else {
             return Task::none();
         };
-        let db_path = vault.db_path().to_path_buf();
         let config = self.build_sync_config();
         let device_name = if self.device_prefs.sync_device_name.trim().is_empty() {
             "oryxis-device".to_string()
         } else {
             self.device_prefs.sync_device_name.clone()
         };
-        let master_password = self.vaults.cur().master_password.clone();
 
-        // The spawn unlocks the vault (Argon2id, ~1s) and binds QUIC /
-        // mDNS; it must not run on the UI thread (it used to, and
-        // selecting P2P froze the app for the whole derivation). The
-        // runtime and its event receiver aren't Clone, so they come
+        // The spawn opens the vault and binds QUIC / mDNS; it must not
+        // run on the UI thread. The runtime and its event receiver aren't Clone, so they come
         // back through a oneshot and a signal message; the handler
         // stores the runtime and pumps the event stream.
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -290,7 +329,7 @@ impl Oryxis {
         Task::perform(
             async move {
                 let result =
-                    SyncRuntime::spawn(config, device_name, db_path, master_password).await;
+                    SyncRuntime::spawn(config, device_name, db_path, keys).await;
                 let _ = tx.send(result);
                 Message::Sync(SyncMessage::EngineSpawned)
             },
@@ -309,4 +348,12 @@ impl Oryxis {
         self.vaults.cur_mut().sync.pending_engine = None;
         self.vaults.cur_mut().sync.engine_running = false;
     }
+}
+
+/// The keys of the vault at `path`, for a test's round.
+#[cfg(test)]
+pub(crate) fn keys_of(path: &std::path::Path, password: &str) -> VaultKeys {
+    let mut store = VaultStore::open(path).unwrap();
+    store.unlock(password).unwrap();
+    store.keys().unwrap()
 }

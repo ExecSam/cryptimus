@@ -45,6 +45,58 @@ fn step_glyph(step: ConnectionStep, color: Color) -> Element<'static, Message> {
     }
 }
 
+/// The dial as a line between two round ends, plug to prompt, filled up
+/// to the step it has reached.
+fn progress_line<'a>(fraction: f32, failed: bool, pulse: f32) -> Element<'a, Message> {
+    use crate::ui_icons::Ico;
+    const END: f32 = 24.0;
+    const HALO: f32 = 30.0;
+    let c = OryxisColors::t();
+    let color = if failed { c.error } else { c.accent };
+    let bar = |portion: f32, color: Color| {
+        container(Space::new())
+            .width(Length::FillPortion((portion * 1000.0) as u16))
+            .height(Length::Fixed(4.0))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(color)),
+                ..Default::default()
+            })
+            .boxed()
+    };
+    let track = crate::theme::mix(c.text_muted, crate::theme::titlebar_bg(), 0.2);
+    let end = |glyph: Element<'a, Message>, halo: f32| {
+        let dot = container(glyph)
+            .center_x(Length::Fixed(END))
+            .center_y(Length::Fixed(END))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(color)),
+                border: Border { radius: Radius::from(END / 2.0), ..Default::default() },
+                ..Default::default()
+            });
+        container(dot)
+            .center_x(Length::Fixed(HALO))
+            .center_y(Length::Fixed(HALO))
+            .style(move |_| container::Style {
+                background: Some(Background::Color(Color { a: halo, ..color })),
+                border: Border { radius: Radius::from(HALO / 2.0), ..Default::default() },
+                ..Default::default()
+            })
+            .boxed()
+    };
+    let bars = crate::widgets::dir_row(vec![bar(fraction, color), bar(1.0 - fraction, track)]);
+    iced::widget::stack![
+        container(bars)
+            .padding(Padding { top: 0.0, right: 12.0, bottom: 0.0, left: 12.0 })
+            .center_y(Length::Fixed(HALO)),
+        crate::widgets::dir_row(vec![
+            end(Ico::Plug.view(12.0, Color::WHITE), if failed { 0.0 } else { 0.12 + pulse * 0.2 }),
+            Space::new().width(Length::Fill).boxed(),
+            end(iced_fonts::lucide::terminal().size(13).color(Color::WHITE).boxed(), 0.0),
+        ]),
+    ]
+    .boxed()
+}
+
 impl Oryxis {
     /// Resolve the `Connection` a progress screen is connecting to. Saved
     /// hosts resolve by stored index first (set at connect time), guarded
@@ -156,7 +208,7 @@ impl Oryxis {
             conn.and_then(|c| c.custom_icon.as_deref()),
             conn.and_then(|c| c.custom_color.as_deref()),
             username.as_deref(),
-            OryxisColors::t().accent,
+            crate::theme::tile_bg(),
         );
         let badge_color = conn
             .and_then(|c| c.custom_color.as_deref().or(c.color.as_deref()))
@@ -167,19 +219,18 @@ impl Oryxis {
 
         let mut header_children: Vec<Element<'_, Message>> = vec![
             badge,
-            Space::new().width(14).boxed(),
+            Space::new().width(17).boxed(),
             column![
-                // A quick-connect label embeds `user@host`, so the label
-                // is redacted like every other string on this screen.
-                // Both lines break inside a word: a long hostname or an
-                // IPv6 literal is one unbreakable token, and it would
-                // run over the trailing "Edit Host" instead of wrapping.
                 text(self.redact_progress(progress, &progress.label))
-                    .size(16).color(OryxisColors::t().text_primary)
+                    .size(14)
+                    .line_height(iced::Pixels(19.0))
+                    .font(crate::theme::system_ui_medium())
+                    .color(OryxisColors::t().text_primary)
                     .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                Space::new().height(2),
                 text(self.redact_progress(progress, &progress.hostname))
-                    .size(12).color(OryxisColors::t().text_muted)
+                    .size(13)
+                    .line_height(iced::Pixels(19.0))
+                    .color(OryxisColors::t().text_secondary)
                     .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
             ]
             .width(Length::Fill)
@@ -211,31 +262,42 @@ impl Oryxis {
             if self.progress_privacy_on(progress) {
                 header_children.push(Space::new().width(8).boxed());
             }
-            let edit_btn: Element<'_, Message> = button(
-                container(text(crate::i18n::t("edit_host")).size(13).color(OryxisColors::t().text_primary))
-                    .padding(Padding { top: 8.0, right: 16.0, bottom: 8.0, left: 16.0 }),
-            )
-            .on_press(Message::Ssh(SshMessage::SshEditFromProgress))
-            .style(|_, status| button::Style {
-                background: Some(Background::Color(match status {
-                    button::Status::Hovered | button::Status::Pressed => OryxisColors::t().bg_hover,
-                    _ => OryxisColors::t().bg_surface,
-                })),
-                border: Border { radius: Radius::from(8.0), ..Default::default() },
-                ..Default::default()
-            })
-            .boxed();
+            let edit_btn = crate::widgets::soft_button(
+                crate::i18n::t("edit_host").to_string(),
+                Message::Ssh(SshMessage::SshEditFromProgress),
+            );
             header_children.push(self.progress_slot(
                 owned,
                 Message::Ssh(SshMessage::SshEditFromProgress),
-                8.0,
+                10.0,
                 false,
                 edit_btn,
             ));
         }
+        // A prompt or a failure takes the page's body; until then the log
+        // is folded behind this button.
+        let prompting = self.pending_legacy_algo.is_some()
+            || self.pending_kbi_prompt.is_some()
+            || self.pending_proxy_command.is_some()
+            || self.pending_host_key.is_some();
+        let log_open = failed || progress.show_logs;
+        if !failed && !prompting {
+            let toggle = Message::Ssh(SshMessage::SshToggleProgressLogs);
+            let label = crate::i18n::t(if log_open { "hide_logs" } else { "show_logs" });
+            if is_quick_origin || self.progress_privacy_on(progress) {
+                header_children.push(Space::new().width(8).boxed());
+            }
+            header_children.push(self.progress_slot(
+                owned,
+                toggle.clone(),
+                10.0,
+                false,
+                crate::widgets::soft_button(label.to_string(), toggle),
+            ));
+        }
 
         let header = container(crate::widgets::dir_row(header_children).align_y(iced::Alignment::Center))
-            .padding(Padding { top: 24.0, right: 0.0, bottom: 16.0, left: 0.0 });
+            .padding(Padding { top: 0.0, right: 0.0, bottom: 26.0, left: 0.0 });
 
         // Pre-auth banner (RFC 4252 §5.4): legal notices / MFA
         // instructions the server sent before authentication. Rendered
@@ -606,30 +668,25 @@ impl Oryxis {
             // answers the state at a glance (and keeps the screen alive
             // while dialing); the vertical timeline below stays the
             // detailed log.
-            let status_text = if failed {
-                crate::i18n::t("connection_failed_log")
+            let status: Element<'_, Message> = if failed {
+                column![
+                    Space::new().height(18),
+                    text(crate::i18n::t("connection_failed_log"))
+                        .size(14)
+                        .font(crate::theme::system_ui_medium())
+                        .color(OryxisColors::t().error),
+                ]
+                .boxed()
             } else {
-                crate::i18n::t("connecting_status")
+                Space::new().boxed()
             };
-            let status_color = if failed { OryxisColors::t().error } else { OryxisColors::t().text_secondary };
-            let title = container(
-                text(status_text)
-                    .size(15)
-                    .font(iced::Font {
-                        weight: iced::font::Weight::Semibold,
-                        ..iced::Font::new(crate::theme::ui_family())
-                    })
-                    .color(status_color),
-            )
-            .width(Length::Fill)
-            .align_x(Horizontal::Center);
-            let status: Element<'_, Message> = column![
-                Space::new().height(8),
-                title,
-                Space::new().height(4),
-            ].boxed();
 
-            (status, self.view_connection_log_timeline(progress, failed, pulse), self.view_connection_log_buttons(progress, failed, owned))
+            let timeline = if log_open {
+                self.view_connection_log_timeline(progress, failed, pulse)
+            } else {
+                Space::new().height(Length::Fill).boxed()
+            };
+            (status, timeline, self.view_connection_log_buttons(progress, failed, owned))
         };
 
         let bottom: Element<'_, Message> = match batch_row {
@@ -642,6 +699,7 @@ impl Oryxis {
         container(
             column![
                 header,
+                progress_line(progress.step.fraction(), failed, pulse),
                 status_widget,
                 banner_block,
                 proxy_block,
@@ -650,14 +708,14 @@ impl Oryxis {
                 Space::new().height(16),
                 bottom,
             ]
-            .padding(32)
-            .width(500)
+            .padding(Padding { top: 92.0, right: 0.0, bottom: 32.0, left: 0.0 })
+            .width(if prompting || log_open { 460.0 } else { 380.0 })
             .height(Length::Fill),
         )
         .center_x(Length::Fill)
         .height(Length::Fill)
         .style(|_| container::Style {
-            background: Some(Background::Color(OryxisColors::t().bg_primary)),
+            background: Some(Background::Color(crate::theme::titlebar_bg())),
             ..Default::default()
         })
         .boxed()
@@ -975,87 +1033,45 @@ impl Oryxis {
             payload.push('\n');
         }
 
-        let copy_btn = button(
-            container(
-                row![
-                    iced_fonts::lucide::copy().size(13).color(OryxisColors::t().text_secondary),
-                    Space::new().width(8),
-                    text(crate::i18n::t("copy_logs")).size(13).color(OryxisColors::t().text_primary),
-                ]
-                .align_y(iced::Alignment::Center),
-            )
-            .padding(Padding { top: 10.0, right: 18.0, bottom: 10.0, left: 18.0 }),
+        let copy_btn = crate::widgets::soft_button(
+            crate::i18n::t("copy_logs").to_string(),
+            Message::CopyToClipboard(payload.clone()),
+        );
+        let close_btn = crate::widgets::soft_button(
+            crate::i18n::t("close").to_string(),
+            Message::Ssh(SshMessage::SshCloseProgress),
+        );
+        let start_over_btn = button(
+            text(crate::i18n::t("start_over"))
+                .size(14)
+                .line_height(1.0)
+                .font(crate::theme::system_ui_bold())
+                .color(OryxisColors::t().button_text),
         )
-        .on_press(Message::CopyToClipboard(payload.clone()))
+        .padding(Padding { top: 11.0, right: 16.0, bottom: 11.0, left: 16.0 })
+        .on_press(Message::Ssh(SshMessage::SshRetry))
         .style(|_, status| button::Style {
             background: Some(Background::Color(match status {
-                button::Status::Hovered | button::Status::Pressed => OryxisColors::t().bg_hover,
-                _ => OryxisColors::t().bg_surface,
+                button::Status::Hovered | button::Status::Pressed => OryxisColors::t().button_bg_hover,
+                _ => OryxisColors::t().button_bg,
             })),
-            border: Border { radius: Radius::from(8.0), ..Default::default() },
+            border: Border { radius: Radius::from(10.0), ..Default::default() },
             ..Default::default()
         });
 
-        let close_btn = button(
-            container(text(crate::i18n::t("close")).size(13).color(OryxisColors::t().text_primary))
-                .padding(Padding { top: 10.0, right: 24.0, bottom: 10.0, left: 24.0 }),
-        )
-        .on_press(Message::Ssh(SshMessage::SshCloseProgress))
-        .style(|_, status| button::Style {
-            background: Some(Background::Color(match status {
-                button::Status::Hovered | button::Status::Pressed => OryxisColors::t().bg_hover,
-                _ => OryxisColors::t().bg_surface,
-            })),
-            border: Border { radius: Radius::from(8.0), ..Default::default() },
-            ..Default::default()
-        });
-
-        let start_over_btn = {
-            let fg = crate::theme::contrast_text_for(OryxisColors::t().success);
-            button(
-                container(
-                    text(crate::i18n::t("start_over"))
-                        .size(13)
-                        .font(iced::Font {
-                            weight: iced::font::Weight::Semibold,
-                            ..iced::Font::new(crate::theme::ui_family())
-                        })
-                        .color(fg),
-                )
-                .padding(Padding { top: 10.0, right: 24.0, bottom: 10.0, left: 24.0 }),
-            )
-            .on_press(Message::Ssh(SshMessage::SshRetry))
-            .style(|_, status| button::Style {
-                background: Some(Background::Color(match status {
-                    // No dedicated hover tone in the palette; nudge the fill
-                    // toward the text colour, as the host-key buttons do.
-                    button::Status::Hovered | button::Status::Pressed => crate::theme::mix(
-                        OryxisColors::t().success,
-                        OryxisColors::t().text_primary,
-                        0.15,
-                    ),
-                    _ => OryxisColors::t().success,
-                })),
-                border: Border { radius: Radius::from(8.0), ..Default::default() },
-                ..Default::default()
-            })
-        };
-
-        // Recorded in reading order (Copy, Close, Start over), the same
-        // logical order `dir_row` lays out and mirrors under RTL.
         let copy_btn = self.progress_slot(
             owned,
             Message::CopyToClipboard(payload),
             8.0,
             false,
-            copy_btn.boxed(),
+            copy_btn,
         );
         let close_btn = self.progress_slot(
             owned,
             Message::Ssh(SshMessage::SshCloseProgress),
             8.0,
             false,
-            close_btn.boxed(),
+            close_btn,
         );
         let start_over_btn = self.progress_slot(
             owned,

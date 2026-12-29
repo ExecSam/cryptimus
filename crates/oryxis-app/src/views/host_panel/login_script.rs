@@ -141,7 +141,7 @@ impl Oryxis {
                                 v,
                             ))
                         })
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style),
                 ]
                 .width(Length::Fill);
@@ -239,7 +239,7 @@ impl Oryxis {
                 text_input(placeholder, value).size(crate::widgets::FIELD_TEXT_SIZE)
                     .id(wid)
                     .on_input(on_input)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style)
                     .boxed(),
             )

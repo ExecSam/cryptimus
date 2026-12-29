@@ -24,12 +24,15 @@ mode: Zen
 # viewport (tall enough to show it under the preset selector) with the
 # list at the top (the "Connect in New Window" row
 # above them carries its factory Ctrl+Enter).
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle 250
-# Toolbar gear (icon only, no text selector).
-click (1175, 64)
+# Settings, from the burger menu (icon only, no text selector).
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 settle
 click "Shortcuts"
 settle
@@ -46,12 +49,15 @@ expect "Clear Scrollback"
 expect "Lock Vault"
 expect "(unbound)"
 # Bind Ctrl+Alt+M to "Move tab to new window", then take it back.
-click (251, 784)
+click (245, 814)
 settle 250
 expect "Press a key or mouse button…"
 type ctrl+alt+m
 settle 250
 expect "Reset"
+# The table shows the override on the "Move tab to new window" row, not
+# on the unbound row above it ("Duplicate in New Window").
+order "Move tab to new window" "Reset" "Rename Tab"
 click "Reset"
 settle 250
 # Unbound again: on a shell tab the chord moves nothing.
@@ -72,12 +78,13 @@ expect "bash (default)"
 # Bound again: the chord is the tab menu's "Move to New Window".
 click "Settings"
 settle 250
-click (251, 784)
+click (245, 814)
 settle 250
 expect "Press a key or mouse button…"
 type ctrl+alt+m
 settle 250
 expect "Reset"
+order "Move tab to new window" "Reset" "Rename Tab"
 click "bash (default)"
 settle 250
 type ctrl+alt+m

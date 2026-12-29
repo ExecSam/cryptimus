@@ -39,6 +39,9 @@ pub enum ZmodemMessage {
         staying: std::path::PathBuf,
         err: String,
     },
+    /// The folder was picked after a lock had put the files away. Behind
+    /// the lock screen nothing is said: the unlock offers them.
+    ZmodemPutAway,
     /// The session completed on the wire after the user had declined
     /// the folder dialog: tears the divert down like a completion
     /// (`trailing` goes back to the terminal) but reports a cancel,

@@ -412,6 +412,9 @@ pub enum CloudError {
     /// The snapshot did not merge (a wrong passphrase, a damaged file),
     /// or the vault failed.
     Sync(String),
+    /// There is no snapshot yet, and the passphrase is too short to seal
+    /// the first one.
+    ShortPassphrase,
     /// A renewed grant could not be saved in the vault.
     Save(String),
 }
@@ -425,6 +428,7 @@ impl fmt::Display for CloudError {
             CloudError::Network(text) => write!(f, "unreachable: {text}"),
             CloudError::NoAccess => f.write_str("the repository is gone or out of reach"),
             CloudError::Busy => f.write_str("another device kept writing"),
+            CloudError::ShortPassphrase => f.write_str("the passphrase is too short for a new sync group"),
             CloudError::Service(text) | CloudError::Sync(text) | CloudError::Save(text) => f.write_str(text),
         }
     }
@@ -640,12 +644,14 @@ pub(crate) enum Wrote {
 
 /// One round: read, merge, and write back under a precondition when
 /// the vault holds something the remote does not. Returns how many
-/// records the remote snapshot carried.
+/// records the remote snapshot carried. Without `may_start_group` it joins
+/// a snapshot that is there and never writes the first one.
 pub async fn sync_round(
     target: &Target,
     auth: &Auth<'_>,
     vault: Arc<Mutex<VaultStore>>,
     secret: [u8; 32],
+    may_start_group: bool,
     device: &str,
 ) -> Result<usize, CloudError> {
     let provider = auth.app.provider;
@@ -669,6 +675,9 @@ pub async fn sync_round(
             })
             .await?;
 
+        if remote.snapshot.is_none() && !may_start_group {
+            return Err(CloudError::ShortPassphrase);
+        }
         let handle = Arc::clone(&vault);
         let blob = remote.snapshot.clone();
         let (pulled, signature) = tokio::task::spawn_blocking(move || {

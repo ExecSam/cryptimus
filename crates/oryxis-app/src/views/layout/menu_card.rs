@@ -86,6 +86,11 @@ impl Oryxis {
             .padding(Padding { top: 4.0, right: 12.0, bottom: 2.0, left: 12.0 })
             .width(Length::Fill).boxed(),
         );
+        col = col.push(
+            container(crate::widgets::plain_file_note())
+                .padding(Padding { top: 2.0, right: 12.0, bottom: 2.0, left: 12.0 })
+                .width(Length::Fill).boxed(),
+        );
         col.boxed()
     }
 

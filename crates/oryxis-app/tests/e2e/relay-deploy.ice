@@ -16,7 +16,7 @@ mode: Zen
 # Tall viewport on purpose: the wizard card sits below the fold of the
 # Sync page and the emulator's wheel does not reach the settings
 # scrollable.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -24,7 +24,7 @@ click "Continue"
 expect "New Host"
 click "IP or Hostname"
 type "127.0.0.1"
-click (1190.00, 219.00)
+click #editor-label
 type "RelayHost"
 click "Save"
 settle 500
@@ -32,19 +32,19 @@ expect "RelayHost"
 # Sync is a feature toggle: enable it on the Plugins screen before the
 # Sync section exists in the sidebar (toggle column pinned right, fixed
 # row height).
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 click "Features & Plugins"
 settle
-click (1338, 207)
+click (1346, 223)
 # The engine keeps running from here on: cap the per-instruction wait.
 # 1.5 s is what the probe's refusal and the picker need between two
 # instructions (82s -> 43s from 5 s, two clean local passes, 2026-10-20).
 timeout 1500
 settle
-click (60, 487)
+click (62, 496)
 settle
 # A vault's first visit to Sync opens the setup assistant: skipped here.
 click "Skip setup"

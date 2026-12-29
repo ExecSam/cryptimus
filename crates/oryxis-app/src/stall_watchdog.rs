@@ -55,6 +55,8 @@ const RECENT_CAP: usize = 24;
 /// Budget for one formatted message name; payloads (PTY chunks!) must
 /// never bloat the ring.
 const NAME_BUDGET: usize = 96;
+/// How much of a message's `Debug` is walked to find it.
+const RAW_BUDGET: usize = 512;
 /// A second with at least this many messages (outermost `update()`
 /// passes) counts toward a storm. Measured 2026-10-26 with opencode
 /// 1.19.4 streaming its thinking over SSH, the heaviest TUI load we have:
@@ -125,9 +127,11 @@ fn lock<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// `{message:?}` cut at [`NAME_BUDGET`] bytes. The `fmt::Write` error
-/// aborts the Debug walk early, so a 64 KB PTY chunk costs nothing past
-/// the budget.
+/// What `{message:?}` says of the message's kind, never of its payload:
+/// names of variants alone ([`without_payload`]). The payload is what the
+/// user typed, a host, a path, and the log is a plain file that outlives the
+/// lock. The `fmt::Write` error aborts the Debug walk early, so a 64 KB PTY
+/// chunk costs nothing past [`RAW_BUDGET`].
 fn message_name(message: &crate::app::Message) -> String {
     struct Truncate {
         buf: String,
@@ -135,8 +139,7 @@ fn message_name(message: &crate::app::Message) -> String {
     impl std::fmt::Write for Truncate {
         fn write_str(&mut self, s: &str) -> std::fmt::Result {
             for ch in s.chars() {
-                if self.buf.len() + ch.len_utf8() > NAME_BUDGET {
-                    self.buf.push('…');
+                if self.buf.len() + ch.len_utf8() > RAW_BUDGET {
                     return Err(std::fmt::Error);
                 }
                 self.buf.push(ch);
@@ -144,19 +147,27 @@ fn message_name(message: &crate::app::Message) -> String {
             Ok(())
         }
     }
-    let mut t = Truncate { buf: String::with_capacity(NAME_BUDGET + 4) };
-    let _ = write!(t, "{message:?}");
-    t.buf
+    let mut t = Truncate { buf: String::with_capacity(NAME_BUDGET) };
+    let cut = write!(t, "{message:?}").is_err();
+    let mut name = without_payload(&t.buf, NAME_BUDGET, true);
+    if cut {
+        name.push('…');
+    }
+    name
 }
 
 /// A message's KIND for the storm tally: its formatted name with the
 /// payload taken out, so `PtyOutput(<pane id>, [27, 91, ...])` from two
-/// panes and two batches counts as one kind. Payload is a string
-/// literal, anything inside `[...]`, and any token that is a number or
-/// an id (hex digits, dashes, dots, with at least one digit). Cut at 64
-/// bytes.
+/// panes and two batches counts as one kind. Cut at 64 bytes.
 fn message_key(name: &str) -> String {
-    const CAP: usize = 64;
+    without_payload(name, 64, false)
+}
+
+/// `name`, a `Debug` print, without its payload: a string or character
+/// literal, anything inside `[...]` (and `{...}` when `fields` go too), and
+/// any token that is a number or an id (hex digits, dashes, dots, with at
+/// least one digit). Cut at `cap` bytes.
+fn without_payload(name: &str, cap: usize, fields: bool) -> String {
     fn flush(token: &mut String, out: &mut String) {
         let payload = token.chars().any(|c| c.is_ascii_digit())
             && token
@@ -167,36 +178,37 @@ fn message_key(name: &str) -> String {
         }
         token.clear();
     }
-    let mut out = String::with_capacity(CAP);
+    let mut out = String::with_capacity(cap);
     let mut token = String::new();
-    let mut in_string = false;
+    let mut quote: Option<char> = None;
     let mut escaped = false;
     let mut depth = 0u32;
     for ch in name.chars() {
-        if in_string {
+        if let Some(open) = quote {
             if escaped {
                 escaped = false;
             } else if ch == '\\' {
                 escaped = true;
-            } else if ch == '"' {
-                in_string = false;
+            } else if ch == open {
+                quote = None;
             }
             continue;
         }
         if depth > 0 {
             match ch {
-                '[' => depth += 1,
-                ']' => depth -= 1,
+                '"' | '\'' => quote = Some(ch),
+                '[' | '{' => depth += 1,
+                ']' | '}' => depth -= 1,
                 _ => {}
             }
             continue;
         }
         match ch {
-            '"' => {
+            '"' | '\'' => {
                 flush(&mut token, &mut out);
-                in_string = true;
+                quote = Some(ch);
             }
-            '[' => {
+            _ if ch == '[' || (fields && ch == '{') => {
                 flush(&mut token, &mut out);
                 depth = 1;
             }
@@ -208,13 +220,13 @@ fn message_key(name: &str) -> String {
                 out.push(c);
             }
         }
-        if out.len() >= CAP {
+        if out.len() >= cap {
             break;
         }
     }
     flush(&mut token, &mut out);
-    if out.len() > CAP {
-        let mut cut = CAP;
+    if out.len() > cap {
+        let mut cut = cap;
         while !out.is_char_boundary(cut) {
             cut -= 1;
         }
@@ -341,7 +353,7 @@ fn silent_loop_location(now: u64) -> String {
         Some((oryxis_terminal::diag::Phase::Event, held)) => {
             format!("inside the terminal widget's event handling for {} ms", held.as_millis())
         }
-        None => "outside Oryxis code (iced layout / draw / present, the driver or the compositor)"
+        None => "outside Cryptimus code (iced layout / draw / present, the driver or the compositor)"
             .to_string(),
     }
 }
@@ -763,6 +775,20 @@ mod tests {
         assert!(!name.contains("hunter2"), "{name}");
     }
 
+    /// Nor what is no secret by type and still nobody's business: an
+    /// address, a path, a typed letter.
+    #[test]
+    fn message_name_says_the_kind_and_nothing_of_the_payload() {
+        use crate::app::{Message, SftpMessage};
+        let url = message_name(&Message::OpenUrl("https://db01.example/x".into()));
+        assert_eq!(url, "OpenUrl()");
+        let dropped = message_name(&Message::Sftp(SftpMessage::SftpFileDropped("/srv/plan.txt".into())));
+        assert_eq!(dropped, "Sftp(SftpFileDropped())");
+        let key = r#"Terminal(KeyboardEvent(KeyPressed { key: Character("p"), physical_key: Code(KeyP) }))"#;
+        assert_eq!(without_payload(key, NAME_BUDGET, true), "Terminal(KeyboardEvent(KeyPressed ))");
+        assert_eq!(without_payload("Bell('p', '\\'', Some(true))", 96, true), "Bell(, , Some(true))");
+    }
+
     #[test]
     fn message_name_keeps_short_names_whole() {
         let name = message_name(&crate::app::Message::NoOp);
@@ -914,7 +940,7 @@ mod tests {
         let inside = silent_loop_location(now + 4_000);
         IN_VIEW_SINCE.store(NOT_IN_VIEW, Ordering::Relaxed);
         assert_eq!(inside, "inside view() for 4000 ms");
-        assert!(silent_loop_location(now).starts_with("outside Oryxis code"));
+        assert!(silent_loop_location(now).starts_with("outside Cryptimus code"));
     }
 
     /// Live read on Linux: the summary of a real thread parses, whatever

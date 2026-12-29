@@ -8,7 +8,7 @@ mode: Zen
 # the crate's tests; here the pane comes up connected, draws (see the
 # screenshot), takes keys and the mouse, and closing it ends the session.
 # Run by the `rdp` CI job, not the E2E shards: it needs the server built.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"

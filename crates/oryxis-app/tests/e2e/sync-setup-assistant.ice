@@ -8,24 +8,24 @@ mode: Zen
 # went through; Finish lands on the page, whose "Set up again" opens
 # the assistant from its first step. Joining a place that holds nothing
 # says so instead of a bare "Synced".
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle
 # Sync is a feature toggle on the Plugins screen (same coordinates as
 # sync-passphrase-reopen.ice).
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 click "Features & Plugins"
 settle
-click (1338, 207)
+click (1340, 223)
 # The engine keeps running from here on: each instruction waits out the
 # per-instruction timeout instead of reporting done.
 timeout 1500
 settle
-click (60, 487)
+click "Sync"
 settle
 expect "Set up sync for “Personal”"
 expect "Step 1 of 5"

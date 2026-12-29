@@ -7,14 +7,58 @@ use super::*;
 /// right side under RTL instead of pinning to physical left.
 pub(crate) fn panel_section<'a>(content: iced::widget::Column<iced::Element<'a, Message>>) -> Element<'a, Message> {
     container(content.width(Length::Fill).align_x(dir_align_x()))
-        .padding(16)
+        .padding(15)
         .width(Length::Fill)
         .style(|_| container::Style {
-            background: Some(Background::Color(OryxisColors::t().bg_hover)),
-            border: Border { radius: Radius::from(8.0), color: OryxisColors::t().border, width: 1.0 },
+            background: Some(Background::Color(OryxisColors::t().bg_surface)),
+            border: Border { radius: Radius::from(10.0), ..Default::default() },
             ..Default::default()
         })
         .boxed()
+}
+
+/// Height of a side panel's title band.
+const PANEL_HEADER_H: f32 = 56.0;
+
+/// The title band every side panel opens with: its name on the leading
+/// edge, any extra buttons, then the button that folds the panel away.
+pub(crate) fn panel_header<'a>(
+    title: impl Into<String>,
+    extra: Vec<Element<'a, Message>>,
+    close: Message,
+) -> Element<'a, Message> {
+    let c = OryxisColors::t();
+    let mut row: Vec<Element<'a, Message>> = vec![
+        text(title.into())
+            .size(PANEL_TITLE_SIZE)
+            .font(crate::theme::system_ui_bold())
+            .color(c.text_primary)
+            .boxed(),
+        Space::new().width(Length::Fill).boxed(),
+    ];
+    row.extend(extra);
+    row.push(crate::views::terminal::icon_tooltip(
+        crate::widgets::header_glyph(
+            crate::ui_icons::Ico::CollapseRight.view(18.0, c.text_primary),
+            close,
+            false,
+        ),
+        crate::i18n::t("close"),
+    ));
+    iced::widget::column![
+        container(dir_row(row).align_y(iced::Alignment::Center))
+            .center_y(Length::Fixed(PANEL_HEADER_H))
+            .padding(Padding { top: 0.0, right: 6.0, bottom: 0.0, left: 16.0 })
+            .width(Length::Fill)
+            .style(crate::widgets::header_band),
+        container(Space::new().height(1)).width(Length::Fill).style(|_| container::Style {
+            background: Some(Background::Color(crate::theme::titlebar_bg())),
+            ..Default::default()
+        }),
+        Space::new().height(15),
+    ]
+    .width(Length::Fill)
+    .boxed()
 }
 
 /// A labeled form field inside a section. Column aligned to the leading
@@ -97,7 +141,10 @@ pub(crate) fn password_placeholder(has_existing: bool, touched: bool, empty_hint
 /// that chose its own size (a search bar, a terminal-facing input) keeps
 /// it; one that chose none would get iced's 16 px, which is what this
 /// replaces. Pass it at the field, never a bare number.
-pub(crate) const FIELD_TEXT_SIZE: f32 = 13.0;
+/// Padding that makes a one-line field 36px tall at [`FIELD_TEXT_SIZE`].
+pub(crate) const FIELD_PADDING: Padding = Padding { top: 8.5, right: 10.0, bottom: 8.5, left: 10.0 };
+
+pub(crate) const FIELD_TEXT_SIZE: f32 = 14.0;
 
 /// A hero field's text (the lock screen, first-run setup): the size
 /// iced's default gave every field before [`FIELD_TEXT_SIZE`].
@@ -109,8 +156,8 @@ pub(crate) const HERO_FIELD_PADDING: f32 = 12.0;
 
 /// The title of every side panel's header (host, group, key, identity,
 /// snippet, proxy, port forward, cloud account, session group panels),
-/// beside its [`panel_close_button`](crate::widgets::panel_close_button).
-pub(crate) const PANEL_TITLE_SIZE: f32 = 16.0;
+/// in its [`panel_header`].
+pub(crate) const PANEL_TITLE_SIZE: f32 = 14.0;
 
 /// THE Cancel button, in every dialog, form, confirm and prompt: the
 /// outlined secondary button (no fill, a hairline border, hover and press
@@ -156,7 +203,7 @@ pub(crate) fn form_footer<'a>(
         dir_row(vec![cancel, Space::new().width(8).boxed(), save])
             .align_y(iced::Alignment::Center),
     )
-    .padding(Padding { top: 8.0, right: 16.0, bottom: 16.0, left: 16.0 })
+    .padding(Padding { top: 12.0, right: 15.0, bottom: 20.0, left: 15.0 })
     .boxed()
 }
 
@@ -244,6 +291,12 @@ pub(crate) fn setting_label<'a>(label: &'a str, size: f32, color: Color) -> Elem
         .boxed()
 }
 
+/// Under a switch or a button that writes outside the vault: what lands in
+/// that file is not behind the password.
+pub(crate) fn plain_file_note<'a>() -> Element<'a, Message> {
+    text(crate::i18n::t("plain_file_note")).size(11).color(OryxisColors::t().text_muted).boxed()
+}
+
 /// The "this device" badge: an icon, its tooltip saying what it means.
 pub(crate) fn device_badge<'a>() -> Element<'a, Message> {
     crate::views::terminal::icon_tooltip(
@@ -319,18 +372,51 @@ pub(crate) fn panel_option_row<'a>(
     label: &'a str,
     control: Element<'a, Message>,
 ) -> Element<'a, Message> {
+    let c = OryxisColors::t();
     container(
         dir_row(vec![
-            icon_widget.size(13).color(OryxisColors::t().text_muted).boxed(),
-            Space::new().width(10).boxed(),
-            text(label).size(13).color(OryxisColors::t().text_secondary).boxed(),
-            Space::new().width(Length::Fill).boxed(),
+            icon_widget.size(14).color(c.text_muted).boxed(),
+            Space::new().width(7).boxed(),
+            text(label).size(FIELD_TEXT_SIZE).color(c.text_secondary).width(Length::Fill).boxed(),
+            Space::new().width(6).boxed(),
             control,
         ])
         .align_y(iced::Alignment::Center),
     )
-    .padding(Padding { top: 4.0, right: 0.0, bottom: 4.0, left: 0.0 })
+    .padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 10.0 })
+    .center_y(Length::Shrink.min(36.0))
+    .style(|_| container::Style {
+        border: Border {
+            radius: Radius::from(crate::widgets::INPUT_RADIUS),
+            color: OryxisColors::t().bg_selected,
+            width: 1.0,
+        },
+        ..Default::default()
+    })
     .boxed()
+}
+
+/// Padding of a field that carries a [`field_icon`].
+pub(crate) fn field_icon_padding() -> Padding {
+    let (left, right) = if crate::i18n::is_rtl_layout() { (10.0, 30.0) } else { (30.0, 10.0) };
+    Padding { top: 8.5, right, bottom: 8.5, left }
+}
+
+/// A field with a quiet glyph in its leading edge. The field itself
+/// leaves the room with [`field_icon_padding`]; the glyph takes no clicks.
+pub(crate) fn field_icon<'a>(icon: crate::ui_icons::Ico, field: Element<'a, Message>) -> Element<'a, Message> {
+    let rtl = crate::i18n::is_rtl_layout();
+    let glyph = container(icon.view(14.0, crate::theme::faint_text()))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(if rtl { iced::alignment::Horizontal::Right } else { iced::alignment::Horizontal::Left })
+        .align_y(iced::alignment::Vertical::Center)
+        .padding(Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 10.0 });
+    Stack::<iced::Element<'_, _>>::new()
+        .push(field)
+        .push(glyph.boxed())
+        .width(Length::Fill)
+        .boxed()
 }
 
 pub(crate) fn settings_row<'a>(label: &'static str, value: String) -> Element<'a, Message> {
@@ -422,30 +508,38 @@ pub(crate) fn settings_row_nav<'a>(
 /// edge; those chrome lines already bound the other three sides. Under
 /// RTL the panel sits on the leading (left) side, and `dir_row` mirrors
 /// the handle onto the panel's content-facing edge automatically.
-pub(crate) fn side_panel_frame(
-    content: Element<'_, Message>,
-    background: iced::Color,
-    width: f32,
-) -> Element<'_, Message> {
-    let handle = iced::widget::MouseArea::new(
-        container(Space::new().width(Length::Fixed(4.0)).height(Length::Fill))
-            .width(Length::Fixed(4.0))
-            .height(Length::Fill)
-            .style(|_| container::Style {
-                background: Some(Background::Color(OryxisColors::t().border)),
-                ..Default::default()
-            }),
-    )
-    .on_press(Message::Tabs(crate::app::TabsMessage::SidePanelResizeStart))
-    .interaction(iced::mouse::Interaction::ResizingHorizontally);
-    let body = container(content)
-        .width(width - 4.0)
-        .height(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(Background::Color(background)),
+pub(crate) fn side_panel_frame(content: Element<'_, Message>, width: f32) -> Element<'_, Message> {
+    let rtl = crate::i18n::is_rtl_layout();
+    let line = container(Space::new().width(Length::Fixed(1.0)).height(Length::Fill)).style(|_| {
+        container::Style {
+            background: Some(Background::Color(crate::theme::titlebar_bg())),
             ..Default::default()
-        });
-    dir_row(vec![handle.boxed(), body.boxed()])
+        }
+    });
+    // The grab strip lies over the panel's edge: only the line shows.
+    let edge = dir_row(vec![line.boxed(), Space::new().width(Length::Fixed(4.0)).boxed()])
+        .height(Length::Fill);
+    let handle = iced::widget::MouseArea::new(edge)
+        .on_press(Message::Tabs(crate::app::TabsMessage::SidePanelResizeStart))
+        .interaction(iced::mouse::Interaction::ResizingHorizontally);
+    let body = container(content).width(width).height(Length::Fill).style(|_| container::Style {
+        background: Some(Background::Color(OryxisColors::t().bg_primary)),
+        ..Default::default()
+    });
+    Stack::<iced::Element<'_, _>>::new()
+        .push(body.boxed())
+        .push(
+            container(handle)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(if rtl {
+                    iced::alignment::Horizontal::Right
+                } else {
+                    iced::alignment::Horizontal::Left
+                })
+                .boxed(),
+        )
+        .width(width)
         .height(Length::Fill)
         .boxed()
 }

@@ -24,9 +24,34 @@ impl Oryxis {
                 col,
             )
         };
+        self.settle_sftp_columns(side);
         self.sftp.pane_mut(side).columns.width.set_autofit(col, target);
         self.sftp_chrome.columns_template = self.cur_sftp().pane(side).columns.clone();
         self.persist_sftp_columns();
+    }
+
+    /// Write the widths on screen into the pane, so sizing one column
+    /// starts from what is drawn and leaves its neighbours alone.
+    fn settle_sftp_columns(&mut self, side: SftpPaneSide) {
+        let avail = self.sftp_pane_width(side);
+        let columns = &mut self.sftp.pane_mut(side).columns;
+        columns.width = columns.width.spread(&columns.ordered_visible(), avail);
+    }
+
+    /// Step a pane back or forward through the directories it has shown.
+    /// Nothing happens at either end.
+    pub(crate) fn sftp_nav_step(&mut self, side: SftpPaneSide, back: bool) -> Task<Message> {
+        let pane = self.sftp.pane_mut(side);
+        let current = pane.nav_here();
+        let target = if back { pane.nav_go_back(current) } else { pane.nav_go_forward(current) };
+        let Some(target) = target else {
+            return Task::none();
+        };
+        Task::done(Message::Sftp(if pane.is_remote {
+            SftpMessage::SftpNavigateRemote(side, target)
+        } else {
+            SftpMessage::SftpNavigateLocal(side, std::path::PathBuf::from(target))
+        }))
     }
 
     pub(super) fn handle_sftp_layout(
@@ -63,10 +88,12 @@ impl Oryxis {
                 self.persist_sftp_columns();
             }
             SftpMessage::SftpColResizeStart(side, col) => {
+                self.settle_sftp_columns(side);
                 let start_w = self.cur_sftp().pane(side).columns.width.get(col);
                 self.sftp_chrome.col_resize = Some((side, col, self.cur_mouse().x, start_w));
                 self.sftp.close_menus();
             }
+            SftpMessage::SftpNavStep(side, back) => return Ok(self.sftp_nav_step(side, back)),
             SftpMessage::SftpColAutoFit(side, col) => {
                 self.autofit_sftp_column(side, col);
             }

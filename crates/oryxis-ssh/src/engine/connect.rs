@@ -40,7 +40,7 @@ impl SshEngine {
 
         tracing::info!(
             "SSH connecting to {} (timeout: {}s)",
-            addr,
+            oryxis_core::redact::tag(&addr),
             connect_timeout.as_secs()
         );
 
@@ -313,7 +313,7 @@ impl SshEngine {
         );
         tracing::info!(
             "forward(-L ephemeral) 127.0.0.1:{} -> {}:{} up",
-            local_port, target_host, target_port
+            local_port, oryxis_core::redact::tag(target_host), target_port
         );
         Ok((
             ForwardSession {
@@ -397,7 +397,7 @@ impl SshEngine {
     ) -> Result<client::Handle<ClientHandler>, SshError> {
         let (target_host, target_port) = (dial.host, dial.port);
         let proxy_addr = oryxis_core::net::host_port(&proxy.host, proxy.port);
-        tracing::info!("Connecting via {:?} proxy at {}", proxy.proxy_type, proxy_addr);
+        tracing::info!("Connecting via {:?} proxy at {}", proxy.proxy_type, oryxis_core::redact::tag(&proxy_addr));
 
         match &proxy.proxy_type {
             ProxyType::Socks5 => {
@@ -603,12 +603,12 @@ impl SshEngine {
         // The line itself never reaches the log: it is user-authored and
         // can embed credentials, which is why the connect progress card
         // announces only that a command proxy is in play.
-        tracing::info!("ProxyCommand for {}:{}", target_host, target_port);
+        tracing::info!("ProxyCommand for {}:{}", oryxis_core::redact::tag(target_host), target_port);
 
         let Some(ref tx) = self.proxy_cmd_ask_tx else {
             tracing::warn!(
                 "refusing command proxy for {}:{}: no approval channel on this engine",
-                target_host,
+                oryxis_core::redact::tag(target_host),
                 target_port
             );
             return Err(SshError::ProxyCommandNotApproved);
@@ -717,7 +717,7 @@ impl SshEngine {
         let mut current_handle = if let Some(first_proxy) = resolver.proxies.get(&first_jump_id) {
             tracing::info!(
                 "First jump host {} sits behind {:?} proxy",
-                first_addr,
+                oryxis_core::redact::tag(&first_addr),
                 first_proxy.proxy_type
             );
             first_engine

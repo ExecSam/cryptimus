@@ -223,6 +223,15 @@ impl PaneState {
         Some(target)
     }
 
+    /// The directory this pane shows, as the nav stacks spell it.
+    pub fn nav_here(&self) -> String {
+        if self.is_remote {
+            self.remote_path.clone()
+        } else {
+            self.local_path.display().to_string()
+        }
+    }
+
     /// The mirror of [`Self::nav_go_back`].
     pub fn nav_go_forward(&mut self, current: String) -> Option<String> {
         let target = self.nav_fwd.pop()?;
@@ -1528,9 +1537,9 @@ impl SftpColumn {
         match self {
             // The Name cell holds the icon + filename, so it defaults wider.
             SftpColumn::Name => SFTP_NAME_DEFAULT_W,
-            SftpColumn::Modified => 140.0,
-            SftpColumn::Size => 80.0,
-            SftpColumn::Kind => 160.0,
+            SftpColumn::Modified => 146.0,
+            SftpColumn::Size => 97.0,
+            SftpColumn::Kind => 97.0,
             SftpColumn::Permissions => 116.0,
             SftpColumn::Owner => 120.0,
         }
@@ -1573,12 +1582,11 @@ pub(crate) struct SftpColumns {
 
 impl Default for SftpColumns {
     fn default() -> Self {
-        // Name / Modified / Size on (today's layout); Type / Permissions /
-        // Owner off so the default view is unchanged.
+        // Name / Date modified / Size / Kind on, Permissions / Owner off.
         Self {
             size: true,
             modified: true,
-            kind: false,
+            kind: true,
             permissions: false,
             owner: false,
         }
@@ -1634,7 +1642,7 @@ impl SftpColumns {
 
 /// Per-column widths, in pixels. The Name width spans the whole leading cell
 /// (file icon + filename), so it keeps a wider clamp than the data columns.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct SftpColWidths {
     pub name: f32,
     pub modified: f32,
@@ -1658,6 +1666,21 @@ impl Default for SftpColWidths {
 }
 
 impl SftpColWidths {
+    /// The widths to draw in a pane `avail` px wide: untouched defaults
+    /// spread over the whole pane in proportion, and a layout the user
+    /// has sized stays as they left it.
+    pub fn spread(self, visible: &[SftpColumn], avail: f32) -> Self {
+        let total: f32 = visible.iter().map(|c| self.get(*c)).sum();
+        if self != Self::default() || total <= 0.0 || total >= avail {
+            return self;
+        }
+        let mut out = self;
+        for col in visible {
+            out.put(*col, (self.get(*col) * avail / total).floor());
+        }
+        out
+    }
+
     pub fn get(self, col: SftpColumn) -> f32 {
         match col {
             SftpColumn::Name => self.name,

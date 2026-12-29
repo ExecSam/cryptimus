@@ -13,22 +13,22 @@ click "Continue without password"
 expect "Create host"
 click "Continue"
 expect "New Host"
-click (990, 220)
+click #editor-label
 type "Box304"
-click (1010, 455)
+click "IP or Hostname"
 type "10.9.9.9"
 click "Save"
 settle 400
 expect "Box304"
 # A second vault, "Work", with a master password.
-click (134, 21)
+click (170, 26)
 settle 300
 click "New vault…"
 settle 300
 type "Work"
 type enter
 settle 600
-click (600, 477)
+click "Master password (optional)..."
 type "work-pass-304"
 click "Create Vault"
 settle 800
@@ -36,18 +36,18 @@ wait 1500
 settle 400
 expect "Create host"
 # Back to Personal, and Work locked from Settings > Vaults.
-click (113, 21)
+click (170, 26)
 settle 300
 click "Personal"
 settle 600
 expect "Box304"
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 click "Vaults"
 settle 300
-click (712, 457)
+click "Lock"
 settle 400
 expect "Locked"
 click "Personal"
@@ -65,7 +65,7 @@ wait 3000
 settle 300
 expect "Wrong master password for that vault."
 expect "Box304"
-click (600, 405)
+click (600, 390)
 type ctrl+a
 type "work-pass-304"
 type enter
@@ -74,7 +74,7 @@ settle 400
 absent "Move to another vault"
 absent "Box304"
 # Work holds it once unlocked.
-click (134, 21)
+click (170, 26)
 settle 300
 click "Work"
 settle 600
@@ -94,7 +94,7 @@ click "Copy"
 settle 500
 absent "Copy to another vault"
 expect "Box304"
-click (113, 21)
+click (170, 26)
 settle 300
 click "Personal"
 settle 600

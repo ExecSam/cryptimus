@@ -44,35 +44,24 @@ impl Oryxis {
                 self.persist_setting("manual_lock_action", normalized);
             }
             SettingsMessage::AutoLockTick => {
-                // Idle check, per open vault: each against its own
-                // threshold and the input in ITS windows, so a vault
-                // nobody is looking at locks on time while the user
-                // works in another. Guarded on Unlocked so a tick racing
-                // the lock is a no-op, and on a parseable non-zero
-                // threshold (the subscription only mounts then, but the
-                // setting can change between mount and fire).
-                let idle: Vec<uuid::Uuid> = self
-                    .vaults
-                    .all()
-                    .filter(|v| v.auto_lock_due())
-                    .map(|v| v.id)
-                    .collect();
-                // Delivered in a window showing the vault when one does,
-                // so the lock's sweep of that window's own surface (its
-                // SFTP buffer, its floats) runs with that window in the
-                // fields; a vault no window shows locks as the resident.
-                let locks: Vec<Message> = idle
-                    .into_iter()
-                    .map(|vault| {
-                        tracing::info!(%vault, "vault auto-lock after its idle threshold");
-                        let lock = Message::ForVault(vault, Box::new(Message::Vault(VaultMessage::SoftLockVault)));
-                        match self.window_on_vault(vault) {
-                            Some(Some(window)) => Message::InWindow(window, Box::new(lock)),
-                            _ => lock,
-                        }
-                    })
-                    .collect();
-                return Ok(Task::batch(locks.into_iter().map(Task::done)));
+                // The check runs before every message (`update`); the tick
+                // makes sure one comes by while nobody touches the app.
+                return Ok(self.lock_overdue_vaults().unwrap_or_else(Task::none));
+            }
+            SettingsMessage::OsLocked => {
+                // The Windows session locked, or the machine goes to sleep:
+                // whoever comes back is asked for the password. A vault whose
+                // auto-lock is off keeps that choice here too. One being
+                // converted locks when that ends (`lock_after_conversion`);
+                // before its first unlock its choice is not known yet, and
+                // it locks then.
+                let converting = |v: &crate::vault_slots::OpenVault| {
+                    v.vault_ui.state == crate::state::VaultState::Converting && v.auto_lock_after().is_some()
+                };
+                let armed: Vec<uuid::Uuid> =
+                    self.vaults.all().filter(|v| v.auto_lock_armed() || converting(v)).map(|v| v.id).collect();
+                tracing::info!(vaults = armed.len(), "locking with the OS session");
+                return Ok(self.soft_lock_vaults(armed));
             }
             SettingsMessage::ConnectAnimTick => {
                 self.connect_anim_tick = self.connect_anim_tick.wrapping_add(1);
@@ -129,6 +118,55 @@ impl Oryxis {
         Ok(Task::none())
     }
 
+    /// Lock every vault idle past its threshold, each against its own and
+    /// the input in ITS windows, so a vault nobody is looking at locks on
+    /// time while the user works in another. `None` when none is.
+    ///
+    /// Runs before a message is handled, and that order is the point: a
+    /// machine that slept through the threshold wakes to a key press or a
+    /// mouse move before any timer, and that input would restart the idle
+    /// clock of a vault that is already overdue.
+    pub(crate) fn lock_overdue_vaults(&mut self) -> Option<Task<Message>> {
+        // Inside another window's turn no window can be entered; the outer
+        // `update` has already been here.
+        if self.window_ctx.is_some() {
+            return None;
+        }
+        let slept = time_asleep();
+        if !slept.is_zero() {
+            self.vaults.count_sleep(slept);
+        }
+        let idle: Vec<uuid::Uuid> = self.vaults.all().filter(|v| v.auto_lock_due()).map(|v| v.id).collect();
+        if idle.is_empty() {
+            return None;
+        }
+        tracing::info!(vaults = idle.len(), "auto-lock after the idle threshold");
+        Some(self.soft_lock_vaults(idle))
+    }
+
+    /// Soft-lock these vaults now, each in a window showing it when one
+    /// does, so the lock's sweep of that window's own surface (its SFTP
+    /// buffer, its floats) runs with that window in the fields; a vault no
+    /// window shows locks as the resident.
+    fn soft_lock_vaults(&mut self, vaults: Vec<uuid::Uuid>) -> Task<Message> {
+        // The locks go through `update`, which asks `lock_overdue_vaults`
+        // again: none of these is overdue any more.
+        self.vaults.restart_idle(&vaults, std::time::Instant::now());
+        Task::batch(
+            vaults
+                .into_iter()
+                .map(|vault| {
+                    let lock = Message::ForVault(vault, Box::new(Message::Vault(VaultMessage::SoftLockVault)));
+                    let lock = match self.window_on_vault(vault) {
+                        Some(Some(window)) => Message::InWindow(window, Box::new(lock)),
+                        _ => lock,
+                    };
+                    self.update(lock)
+                })
+                .collect::<Vec<_>>(),
+        )
+    }
+
     /// The acting vault's next auto-reconnect, as the message to send:
     /// the first of its disconnected SSH tabs whose host is under the
     /// attempt limit, one per tick to avoid thrashing (the next tick
@@ -182,5 +220,45 @@ impl Oryxis {
         // dial raises floats where the tab is.
         let pane = self.tabs[tab_idx].active().id;
         Some(Message::ForPane(pane, Box::new(Message::Tabs(TabsMessage::ReconnectTab(tab_idx)))))
+    }
+}
+
+/// How long the machine slept since the last call. The idle clock is an
+/// `Instant`, which stands still through a suspend on Linux and macOS, so
+/// hours with the lid closed would count as none; the wall clock went on.
+/// A clock set forward reads as sleep too, and at worst locks early.
+fn time_asleep() -> std::time::Duration {
+    static LAST: std::sync::Mutex<Option<(std::time::Instant, std::time::SystemTime)>> = std::sync::Mutex::new(None);
+    let now = (std::time::Instant::now(), std::time::SystemTime::now());
+    let before = LAST.lock().unwrap_or_else(|e| e.into_inner()).replace(now);
+    before.map_or(std::time::Duration::ZERO, |before| asleep_between(before, now))
+}
+
+fn asleep_between(
+    before: (std::time::Instant, std::time::SystemTime),
+    now: (std::time::Instant, std::time::SystemTime),
+) -> std::time::Duration {
+    /// Ordinary drift between the two clocks, and an NTP correction.
+    const NOISE: std::time::Duration = std::time::Duration::from_secs(10);
+    let awake = now.0.saturating_duration_since(before.0);
+    let passed = now.1.duration_since(before.1).unwrap_or_default();
+    passed.checked_sub(awake).filter(|slept| *slept > NOISE).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asleep_between;
+    use std::time::{Duration, Instant, SystemTime};
+
+    #[test]
+    fn a_suspend_is_the_wall_time_the_idle_clock_missed() {
+        let (mono, wall) = (Instant::now(), SystemTime::now());
+        let sec = Duration::from_secs;
+        // Awake: both clocks went the same way, give or take.
+        assert_eq!(asleep_between((mono, wall), (mono + sec(30), wall + sec(31))), Duration::ZERO);
+        // An hour asleep between two messages 30 s of running apart.
+        assert_eq!(asleep_between((mono, wall), (mono + sec(30), wall + sec(3630))), sec(3600));
+        // The wall clock set back is not sleep.
+        assert_eq!(asleep_between((mono, wall), (mono + sec(30), wall - sec(60))), Duration::ZERO);
     }
 }

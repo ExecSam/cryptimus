@@ -148,7 +148,7 @@ impl VaultStore {
                 params![id.to_string()],
                 |row| row.get(0),
             )
-            .map_err(|_| VaultError::NotFound(format!("Key {}", id)))?;
+            .map_err(VaultError::not_found_or(|| format!("Key {}", id)))?;
 
         match data {
             Some(encrypted) => Ok(Some(self.decrypt_field(&encrypted)?)),

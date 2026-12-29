@@ -101,9 +101,9 @@ pub(crate) fn focus_other_of_pair<T: Send + 'static>(
 pub fn rounded_input_style(_theme: &Theme, status: text_input::Status) -> text_input::Style {
     let c = OryxisColors::t();
     let (border_color, border_width) = match status {
-        text_input::Status::Focused { .. } => (c.accent, 1.5),
-        text_input::Status::Disabled => (c.border, 1.0),
-        _ => (c.border, 1.0),
+        text_input::Status::Focused { .. } => (c.border_focus, 1.0),
+        text_input::Status::Disabled => (c.bg_selected, 1.0),
+        _ => (c.bg_selected, 1.0),
     };
     text_input::Style {
         background: Background::Color(c.bg_surface),
@@ -112,7 +112,7 @@ pub fn rounded_input_style(_theme: &Theme, status: text_input::Status) -> text_i
             width: border_width,
             color: border_color,
         },
-        placeholder: c.text_muted,
+        placeholder: crate::theme::faint_text(),
         value: c.text_primary,
         selection: c.accent,
     }
@@ -127,8 +127,8 @@ pub fn rounded_text_editor_style(
 ) -> iced::widget::text_editor::Style {
     let c = OryxisColors::t();
     let (border_color, border_width) = match status {
-        iced::widget::text_editor::Status::Focused { .. } => (c.accent, 1.5),
-        _ => (c.border, 1.0),
+        iced::widget::text_editor::Status::Focused { .. } => (c.border_focus, 1.0),
+        _ => (c.bg_selected, 1.0),
     };
     iced::widget::text_editor::Style {
         background: Background::Color(c.bg_surface),
@@ -137,7 +137,7 @@ pub fn rounded_text_editor_style(
             width: border_width,
             color: border_color,
         },
-        placeholder: c.text_muted,
+        placeholder: crate::theme::faint_text(),
         value: c.text_primary,
         selection: c.accent,
     }
@@ -168,8 +168,8 @@ pub fn combo_menu_style(_theme: &Theme) -> iced::widget::overlay::menu::Style {
 pub fn rounded_editor_style(_theme: &Theme, status: text_editor::Status) -> text_editor::Style {
     let c = OryxisColors::t();
     let (border_color, border_width) = match status {
-        text_editor::Status::Focused { .. } => (c.accent, 1.5),
-        _ => (c.border, 1.0),
+        text_editor::Status::Focused { .. } => (c.border_focus, 1.0),
+        _ => (c.bg_selected, 1.0),
     };
     text_editor::Style {
         background: Background::Color(c.bg_surface),
@@ -178,7 +178,7 @@ pub fn rounded_editor_style(_theme: &Theme, status: text_editor::Status) -> text
             width: border_width,
             color: border_color,
         },
-        placeholder: c.text_muted,
+        placeholder: crate::theme::faint_text(),
         value: c.text_primary,
         selection: c.accent,
     }
@@ -246,6 +246,10 @@ where
     )
 }
 
+/// `inner_padding` of a password field drawn under a
+/// [`field_icon`](crate::widgets::field_icon).
+pub(crate) const ICON_FIELD: f32 = -1.0;
+
 /// `password_input_with_eye_id` whose eye button is wrapped by the
 /// caller's keynav slot (`wrap_eye`), making the toggle a stop of the
 /// surface's keyboard walk right after the field itself. The closure
@@ -272,11 +276,15 @@ where
     // Reserve ~32 px on the trailing edge so the eye icon doesn't overlap
     // typed text. Leading edge keeps the requested inner padding.
     let trailing = 32.0;
-    let (pad_left, pad_right) = if rtl {
-        (trailing, inner_padding)
+    // `ICON_FIELD` leaves the room a `field_icon` glyph needs.
+    let (inner_padding, lead) = if inner_padding == ICON_FIELD {
+        (8.5, 30.0)
+    } else if inner_padding == 10.0 {
+        (8.5, 10.0)
     } else {
-        (inner_padding, trailing)
+        (inner_padding, inner_padding)
     };
+    let (pad_left, pad_right) = if rtl { (trailing, lead) } else { (lead, trailing) };
     // A hero field (the lock screen's, the first-run setup's, padded
     // for it) keeps the large text; every form field takes the one size.
     let size = if inner_padding >= HERO_FIELD_PADDING {
@@ -381,12 +389,12 @@ where
 pub fn rounded_pick_list_style(_theme: &Theme, status: pick_list::Status) -> pick_list::Style {
     let c = OryxisColors::t();
     let border_color = match status {
-        pick_list::Status::Opened { .. } => c.accent,
+        pick_list::Status::Opened { .. } => c.border_focus,
         // Keyboard focus reads like an open-ready state: full accent,
         // matching the focused text_input border.
-        pick_list::Status::Focused { .. } => c.accent,
-        pick_list::Status::Hovered => c.accent_hover,
-        _ => c.border,
+        pick_list::Status::Focused { .. } => c.border_focus,
+        pick_list::Status::Hovered => c.text_muted,
+        _ => c.bg_selected,
     };
     pick_list::Style {
         text_color: c.text_primary,

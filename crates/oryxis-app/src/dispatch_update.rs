@@ -349,7 +349,7 @@ impl Oryxis {
     /// not stop the download, which ends by asking to restart. The app
     /// must not vanish out from under a user reading something else.
     pub(crate) fn update_modal_shown(&self) -> bool {
-        self.pending_update.is_some() && (self.update_downloading || self.error_dialog.is_none())
+        self.pending_update.is_some() && (self.update_downloading || !self.error_dialog_shown())
     }
 
     /// The downloaded update is ready: install it now, or wait for the
@@ -411,9 +411,6 @@ impl Oryxis {
         }
         self.pending_update = None;
         self.update_ready = None;
-        self.persist_before_exit();
-        self.drain_plugins_before_exit().then(|_| {
-            iced::exit()
-        })
+        self.exit_app()
     }
 }

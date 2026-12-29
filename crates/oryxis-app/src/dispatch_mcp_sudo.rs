@@ -86,8 +86,8 @@ impl Oryxis {
             tracing::info!(
                 target = "oryxis::mcp",
                 request = %claimed.request.id,
-                host = %claimed.request.host_label,
-                vault = %claimed.request.vault_label,
+                host = %oryxis_core::redact::tag(&claimed.request.host_label),
+                vault = %claimed.request.vault_id,
                 "sudo approval asked"
             );
             // Raised in that window, so the floating layer is its own
@@ -158,7 +158,7 @@ impl Oryxis {
         tracing::info!(
             target = "oryxis::mcp",
             request = %request.id,
-            host = %request.host_label,
+            host = %oryxis_core::redact::tag(&request.host_label),
             decision = ?answer.decision,
             reason = ?answer.reason,
             "sudo approval answered"
@@ -306,6 +306,12 @@ impl Oryxis {
         for card in self.mcp_sudo.remove_where(|r| r.vault_id == vault) {
             self.mcp_sudo_answer(&card, Decision::Deny, Some(DenyReason::Locked));
         }
+    }
+
+    /// A claim that arrived after its vault locked: refused as the ones
+    /// up at the lock were.
+    pub(crate) fn mcp_sudo_refuse_locked(&mut self, claimed: mcp_consent::Claimed) {
+        self.mcp_sudo_answer(&McpSudoCard::new(claimed), Decision::Deny, Some(DenyReason::Locked));
     }
 
     /// The app is quitting or hiding to the tray (`persist_before_exit`):

@@ -81,6 +81,7 @@ impl Oryxis {
     pub(crate) fn embedded_desktop_event(&mut self, pane_id: Uuid, seq: u64, event: oryxis_rdp::RdpEvent) -> Task<Message> {
         // The pane's vault acts (a `ForPane` message): its bell setting.
         let bell_mode = self.vaults.cur().prefs.bell_mode;
+        let locked = !self.vaults.cur().unlocked();
         let Some(desktop) = self.pane_by_id_mut(pane_id).and_then(|p| p.desktop_mut()) else {
             return Task::none();
         };
@@ -123,8 +124,9 @@ impl Oryxis {
             }
             // The desktop copied text: this machine's clipboard takes it,
             // through the runtime like every clipboard write.
+            // Not behind the lock screen, in either direction.
             oryxis_rdp::RdpEvent::RemoteClipboard(text) => {
-                if desktop.clipboard {
+                if desktop.clipboard && !locked {
                     return crate::dispatch_global::write_clipboard_text(text);
                 }
             }
@@ -136,7 +138,7 @@ impl Oryxis {
                 desktop.relative_pointer = relative;
             }
             oryxis_rdp::RdpEvent::Redirected { host, port } => {
-                tracing::info!(%pane_id, %host, port, "vnc: the server sent the session elsewhere");
+                tracing::info!(%pane_id, host = %oryxis_core::redact::tag(&host), port, "vnc: the server sent the session elsewhere");
             }
             oryxis_rdp::RdpEvent::PowerRefused => {
                 return self.show_toast_secs(crate::i18n::t("remote_desktop_power_refused").to_string(), 6);
@@ -183,7 +185,7 @@ impl Oryxis {
             self.rdp_clip_synced = None;
         }
         let window = self.cur_window();
-        if !self.cur_focused() {
+        if !self.cur_focused() || !self.vault_shown_outside(self.vaults.window_id()) {
             // The keyboard went to another program (or another window):
             // the clipboard may change there.
             if self.rdp_clip_synced.is_some_and(|(w, ..)| w == window) {

@@ -35,13 +35,13 @@ pub(crate) enum StripEntry {
     Panel(crate::state::PanelKind),
 }
 
-pub(crate) const TAB_HEIGHT: f32 = 26.0;
+pub(crate) const TAB_HEIGHT: f32 = 20.0;
 /// Height a tab chip actually RENDERS at: the `TAB_HEIGHT` content box
 /// plus the button's default 5 px top/bottom padding. Anything that
 /// wraps a chip (the `Stack` overlays for the progress border and the
 /// underline rule) or measures a strip row (the vertical strip's row
 /// pitch, its overflow math) must use this, not `TAB_HEIGHT`: a `Stack`
-/// sized to the content box squeezes the button back down to 26 px, so
+/// sized to the content box squeezes the button back down to 20 px, so
 /// the chip silently loses its padding and every row-height estimate
 /// drifts by 10 px.
 pub(crate) const TAB_ROW_HEIGHT: f32 = TAB_HEIGHT + 10.0;
@@ -70,32 +70,38 @@ pub(crate) const TAB_NATURAL_WIDTH: f32 = 240.0;
 pub(crate) const TAB_MIN_WIDTH: f32 = 110.0;
 
 /// Approximate per-character width at the tab label's font/size combo
-/// (12 px SemiBold). Used to figure out how many chars fit in a compact
+/// (14 px Medium). Used to figure out how many chars fit in a compact
 /// tab before the truncation kicks in.
-pub(crate) const TAB_CHAR_WIDTH: f32 = 7.0;
+pub(crate) const TAB_CHAR_WIDTH: f32 = 8.2;
+/// Size of a tab's label.
+pub(crate) const TAB_LABEL_SIZE: f32 = 14.0;
 
 /// Spacing between tabs, extracted into a constant so the width math
 /// can subtract it without drifting from the actual `row.spacing()`.
-// Tabs separate by their own internal padding; the strip adds only a hairline
-// gap so adjacent hover/active fills don't visually merge. (padding + 6px gap +
-// padding read as too much space, especially between compact pinned chips.)
-pub(crate) const TAB_SPACING: f32 = 1.0;
+// Every tab is a filled pill, so the gap is what tells two apart.
+pub(crate) const TAB_SPACING: f32 = 5.0;
 
 /// Total height of the tab bar. Sized to comfortably fit a session tab
 /// (whose inner row already includes the OS-icon badge at 18 px plus
 /// padding) without feeling cramped, and tall enough that the chrome
 /// buttons read as proper hit targets when filled corner-to-corner.
-pub(crate) const BAR_HEIGHT: f32 = 40.0;
+pub(crate) const BAR_HEIGHT: f32 = 50.0;
 
 pub(crate) const SIDEBAR_TOGGLE_WIDTH: f32 = 28.0;
 // `+` and `⋯` (jump-to) live in the right cluster next to the chrome
 // buttons, so they share the chrome width, gives the whole strip a
-// uniform 46×BAR_HEIGHT cell rhythm.
-pub(crate) const PLUS_BUTTON_WIDTH: f32 = 46.0;
-pub(crate) const DOTS_BUTTON_WIDTH: f32 = 46.0;
-pub(crate) const SIDEBAR_BUTTON_WIDTH: f32 = 46.0;
-pub(crate) const CHROME_BUTTON_WIDTH: f32 = 46.0;
-pub(crate) const CHROME_TOTAL_WIDTH: f32 = CHROME_BUTTON_WIDTH * 3.0;
+// uniform cell rhythm.
+pub(crate) const PLUS_BUTTON_WIDTH: f32 = 35.0;
+pub(crate) const DOTS_BUTTON_WIDTH: f32 = 35.0;
+pub(crate) const SIDEBAR_BUTTON_WIDTH: f32 = 35.0;
+pub(crate) const CHROME_BUTTON_WIDTH: f32 = 35.0;
+/// Air between the close button and the window's edge.
+pub(crate) const CHROME_TRAILING: f32 = 6.0;
+pub(crate) const CHROME_TOTAL_WIDTH: f32 = CHROME_BUTTON_WIDTH * 3.0 + CHROME_TRAILING;
+/// The fixed area pills ("Vaults", "SFTP"): their width, and what the
+/// vault's one adds while it is active (the sync glyph and the switcher).
+pub(crate) const AREA_PILL_W: f32 = 80.0;
+pub(crate) const VAULT_PILL_EXTRA_W: f32 = 60.0;
 /// The window-drag handle reserved between the tab strip and the `⋯` /
 /// chrome cluster (issue #226). The strip's own empty area drags the
 /// window, but once the tabs overflow the hidden-scrollbar scrollable
@@ -111,14 +117,14 @@ impl Oryxis {
     /// The default top bar: burger + tab strip + `+`/`⋯` + side-panel
     /// toggle + window chrome, all in one row.
     pub(crate) fn view_tab_bar(&self) -> Element<'_, Message> {
-        self.tab_strip_bar(false)
+        with_chrome_look(self.title_bar_look(), || self.tab_strip_bar(false))
     }
 
     /// Bottom-docked variant of the strip (Settings -> Interface -> Tab
     /// bar position): just the tabs, the `+` and the `⋯` jump button.
     /// The window chrome stays in `view_top_chrome_bar`.
     pub(crate) fn view_bottom_tab_strip(&self) -> Element<'_, Message> {
-        self.tab_strip_bar(true)
+        with_chrome_look(self.title_bar_look(), || self.tab_strip_bar(true))
     }
 
     /// Slim top bar for the docked layouts: burger, an empty
@@ -131,9 +137,11 @@ impl Oryxis {
     /// `pinned_tabs_top_bar` the pinned tabs dock here too, their strip
     /// doubling as the drag area like the horizontal tab strip does.
     pub(crate) fn view_top_chrome_bar(&self) -> Element<'_, Message> {
+        with_chrome_look(self.title_bar_look(), || self.top_chrome_bar())
+    }
+
+    fn top_chrome_bar(&self) -> Element<'_, Message> {
         let side = tab_bar_pos().is_side();
-        let solid_fill =
-            self.vaults.cur().prefs.tab_fill_style == "solid" || self.vaults.cur().prefs.performance_mode;
         let pins_here = side && self.vaults.cur().prefs.pinned_tabs_top_bar;
 
         let mut cluster_items: Vec<Element<'_, Message>> = Vec::new();
@@ -153,7 +161,7 @@ impl Oryxis {
             Space::new().width(1).height(TAB_HEIGHT).boxed(),
         ];
         if side {
-            leading.push(self.home_area_tab(solid_fill, false));
+            leading.push(self.home_area_tab(false));
         }
         // The middle Fill slot: the pinned-tab strip (which keeps the
         // window-drag / double-click contract on its empty area) or the
@@ -356,7 +364,7 @@ impl Oryxis {
         MouseArea::new(
             container(strip)
                 .width(Length::Fill)
-                .padding(Padding { top: 4.0, right: 0.0, bottom: 4.0, left: 4.0 }),
+                .padding(Padding { top: 10.0, right: 0.0, bottom: 0.0, left: 4.0 }),
         )
         .on_press(Message::Tabs(TabsMessage::WindowDrag))
         .on_double_click(Message::Tabs(TabsMessage::WindowMaximizeToggle))
@@ -386,18 +394,19 @@ impl Oryxis {
         } else {
             iced_fonts::codicon::chrome_maximize()
         };
+        let trailing = if cell_h == BAR_HEIGHT { CHROME_TRAILING } else { 0.0 };
         crate::widgets::dir_row(vec![
             window_btn(
                 iced_fonts::codicon::chrome_minimize(),
                 Message::Tabs(TabsMessage::WindowMinimize),
-                OryxisColors::t().text_secondary,
+                chrome_look().icon,
                 cell_w,
                 cell_h,
             ),
             window_btn(
                 max_icon,
                 Message::Tabs(TabsMessage::WindowMaximizeToggle),
-                OryxisColors::t().text_secondary,
+                chrome_look().icon,
                 cell_w,
                 cell_h,
             ),
@@ -408,6 +417,7 @@ impl Oryxis {
                 cell_w,
                 cell_h,
             ),
+            Space::new().width(trailing).boxed(),
         ])
         .align_y(iced::Alignment::Center)
     }
@@ -417,7 +427,7 @@ impl Oryxis {
     /// Used by the combined top bar, the slim chrome bar and the
     /// bottom-docked strip so the chrome reads as one material.
     fn tab_bar_background(&self) -> Background {
-        let bar_base = OryxisColors::t().bg_sidebar;
+        let bar_base = chrome_look().bg;
         if self.vaults.cur().prefs.tab_accent_wash {
             let washed = crate::theme::mix(bar_base, self.top_accent_tint(), 0.16);
             Background::Gradient(iced::Gradient::Linear(
@@ -447,14 +457,12 @@ impl Oryxis {
             0
         };
         // Workspace mode prepends area tabs (Hosts, SFTP) that consume
-        // strip width before the connection tabs even start. Each is
-        // roughly icon(16) + gap(6) + label(~50) + padding(20) ~= 90 px.
-        let area_tab_count = 1 + (self.vaults.cur().sftp_enabled as u32);
-        const AREA_TAB_APPROX_WIDTH: f32 = 100.0;
-        // The Home tab carrying a long vault name can outgrow the flat
-        // estimate; the budget takes whichever is wider.
-        let area_tabs_total = area_tab_count as f32 * (AREA_TAB_APPROX_WIDTH + TAB_SPACING)
-            + (self.home_area_tab_width() - AREA_TAB_APPROX_WIDTH).max(0.0);
+        // strip width before the connection tabs even start.
+        let area_tabs_total = self.home_area_tab_width()
+            + TAB_SPACING
+            + if self.vaults.cur().sftp_enabled { self.sftp_area_tab_width() + TAB_SPACING } else { 0.0 }
+            + TAB_SPACING
+            + 1.0;
         let reserved = strip_reserved_width(
             bottom,
             toggle_count,
@@ -590,8 +598,13 @@ impl Oryxis {
             number_px,
         };
         for (slot, entry) in self.strip_order().into_iter().enumerate() {
+            // The first SFTP tab is the fixed "SFTP" pill.
+            if entry == StripEntry::Sftp(0) {
+                continue;
+            }
             tab_items.push(self.strip_tab_element(&ctx, entry, slot));
         }
+        let has_tabs = !tab_items.is_empty();
         // "+" trails the last tab, browser-style (issue #38). Only when
         // the strip TRULY overflows (tabs at min width still don't fit,
         // so the scrollable scrolls) it docks at the strip's trailing
@@ -655,13 +668,12 @@ impl Oryxis {
 
         // No leading padding in either mode: the burger (top) or the
         // Home tab's own gutter (bottom) already claims the leading
-        // edge out in the fixed row. Bottom mode keeps one extra px on
-        // top so the tabs don't hug the accent hairline that sits
-        // directly above them.
-        let strip_padding = if bottom {
-            Padding { top: 5.0, right: 0.0, bottom: 4.0, left: 0.0 }
-        } else {
-            Padding { top: 4.0, right: 0.0, bottom: 4.0, left: 0.0 }
+        // edge out in the fixed row.
+        let strip_padding = Padding {
+            top: (BAR_HEIGHT - TAB_ROW_HEIGHT) / 2.0,
+            right: 0.0,
+            bottom: 0.0,
+            left: 0.0,
         };
         let tab_strip: Element<'_, Message> = MouseArea::new(
             container(tab_strip_inner)
@@ -724,8 +736,16 @@ impl Oryxis {
         // scrollable connection strip (see `home_area_tab` for the
         // selection family and why Settings stays out), so Home stays
         // reachable no matter how far the strip overflows.
-        leading.push(self.home_area_tab(solid_fill, false));
+        leading.push(self.home_area_tab(false));
         leading.push(Space::new().width(TAB_SPACING).height(TAB_HEIGHT).boxed());
+        if self.vaults.cur().sftp_enabled {
+            leading.push(self.sftp_area_tab());
+            leading.push(Space::new().width(TAB_SPACING).height(TAB_HEIGHT).boxed());
+        }
+        if has_tabs {
+            leading.push(pill_divider());
+            leading.push(Space::new().width(TAB_SPACING).height(TAB_HEIGHT).boxed());
+        }
         leading.push(tab_strip);
         if let Some(plus) = docked_plus {
             leading.push(plus);
@@ -811,7 +831,7 @@ impl Oryxis {
     ) -> Element<'a, Message> {
         let gx = (self.strip_cursor().x - ghost_w / 2.0).max(0.0);
         iced::widget::Column::<iced::Element<'_, _>>::new()
-            .push(Space::new().height(7.0).boxed())
+            .push(Space::new().height((BAR_HEIGHT - TAB_ROW_HEIGHT) / 2.0).boxed())
             .push(
                 iced::widget::Row::<iced::Element<'_, _>>::new()
                     .push(Space::new().width(gx).boxed())
@@ -1033,6 +1053,7 @@ impl Oryxis {
 mod buttons;
 mod entry;
 mod ghosts;
+mod look;
 mod side_strip;
 mod sizing;
 mod tabs;
@@ -1040,6 +1061,7 @@ mod tabs;
 pub(crate) use buttons::*;
 pub(crate) use entry::*;
 pub(crate) use ghosts::*;
+pub(crate) use look::*;
 pub(crate) use side_strip::*;
 pub(crate) use sizing::*;
 pub(crate) use tabs::*;

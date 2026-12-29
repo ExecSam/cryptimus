@@ -634,10 +634,14 @@ panel turns it on, next to the other optional ones). Switching it back off close
   `ORYXIS_MCP_TOKEN`. `oryxis-mcp --vault <slug>` serves just one. Each
   vault's own MCP switch is read per call, every answer names its
   `vault`, every tool takes an optional `vault` parameter, and
-  `list_vaults` lists them. The setup panel writes each vault's variables
+  `list_vaults` lists them. The setup panel writes each vault's token
   into the same `oryxis` entry, keeping the other vaults' variables.
-- **Distributed as a plugin.** Downloaded on demand, with a stable launcher
-  path for external clients.
+- **Locks with the app.** While a vault is locked in the app, the server
+  answers nothing about it.
+- **Encrypted vaults need this repo's server.** The app uses the `oryxis-mcp`
+  beside its own executable when there is one (`cargo build -p oryxis-mcp`
+  makes it). Without one it downloads the plugin published by Oryxis, which
+  cannot open a vault with a master password; the setup panel says so.
 - **One-click setup for your AI client.** Settings > MCP Server detects
   which clients are installed (Claude Code, Claude Desktop, Codex, Cursor,
   Gemini CLI, GitHub Copilot, Windsurf) and writes the `oryxis` entry into
@@ -651,16 +655,16 @@ Setup by hand, for Claude Code (`~/.claude.json`):
 {
   "mcpServers": {
     "oryxis": {
-      "command": "oryxis-mcp",
-      "env": {
-        "ORYXIS_VAULT_PASSWORD": "your-vault-password"
-      }
+      "command": "oryxis-mcp"
     }
   }
 }
 ```
 
-If your vault has no password, omit the `env` field.
+A vault with a master password also needs `ORYXIS_VAULT_PASSWORD` in the
+environment of the program that starts the server. Set it there yourself: a
+password in the client's config file can be read by anyone who can read that
+file, and Cryptimus never writes it.
 
 ## Cloud accounts (AWS, GCP, Azure, Alibaba Cloud, Tencent Cloud, Kubernetes)
 
@@ -724,15 +728,17 @@ If your vault has no password, omit the `env` field.
 
 ## Vault & security
 
-- **No password by default.** Opens instantly; enable a master password in
-  Settings.
-- **Argon2id + ChaCha20-Poly1305** with a per-field salt and nonce;
-  re-encryption of all secrets when the password changes; vault reset from
-  the lock screen.
-- **Biometric unlock.** Windows Hello, Touch ID, or the Linux system
-  keyring; opt-in, with the password always one click away.
-- **Idle auto-lock.** A timer zeroizes the master key and shows the lock
-  screen while live SSH sessions and tabs survive and greet you after
+- **A master password encrypts everything.** The whole vault file, names and
+  notes included, with ChaCha20-Poly1305 under a key wrapped with Argon2id;
+  see [SECURITY.md](../SECURITY.md). Vault reset from the lock screen.
+- **Or no password.** Opens instantly, and is labelled "Not protected": the
+  file is readable. Set a password in Settings at any time.
+- **Biometric unlock.** Windows Hello (the stored password is encrypted
+  under a Hello key), Touch ID, or the Linux login keyring (no check of its
+  own while you are logged in); opt-in, with the password always one click
+  away.
+- **Idle auto-lock.** A timer (10 minutes, adjustable) closes the vault and
+  shows the lock screen while live SSH sessions and tabs survive and greet you after
   unlock; secret-bearing UI is swept on lock.
 - **Several vaults.** Keep work and personal hosts in separate encrypted
   files, each with its own master password, settings, sync and MCP

@@ -26,10 +26,12 @@ impl Oryxis {
                 self.cur_maximized(),
             ),
             VaultState::Locked => self.view_vault_unlock(),
+            VaultState::Converting => self.view_vault_converting(),
             VaultState::Unlocked => self.view_main(),
         };
 
-        // App-level modals: surface even over the lock screen. All route
+        // App-level modals: the update offer surfaces even over the lock
+        // screen, everything else only over an open vault. All route
         // through `widgets::modal_overlay_opt`, which owns the absorbing
         // scrim, the card click-trap, and the 40 px chrome reserve so the
         // title bar stays draggable. `None` = no outside-click dismiss
@@ -50,6 +52,16 @@ impl Oryxis {
                 None
             } else if self.update_modal_shown() {
                 Some((self.view_update_modal(), None, 40.0))
+            } else if !self.vaults.cur().unlocked() {
+                // Nothing else of the app shows over a vault that is not
+                // open: the modals below name hosts, hold typed secrets
+                // or act on the vault. The error dialog renders inside
+                // `view_main`, so the ones allowed here (the close and
+                // quit questions, `error_dialog_shown`) surface from this
+                // chain; the others wait, unseen, for the unlock.
+                self.error_dialog.clone().filter(|_| self.error_dialog_shown()).map(|dialog| {
+                    (self.build_error_dialog(dialog), Some(Message::ErrorDialogDismiss), 40.0)
+                })
             } else if self.local_shell_picker_open {
                 Some((
                     self.view_local_shell_picker(),
@@ -103,25 +115,7 @@ impl Oryxis {
                 // Host-key prompt for a backgrounded action (a manually toggled
                 // port forward). No outside-click dismiss for the same reason.
                 Some((self.view_host_key_modal(), None, 40.0))
-            } else if let Some(dialog) = self.error_dialog.clone()
-                && !matches!(self.vaults.cur().vault_ui.state, VaultState::Unlocked)
-            {
-                // The error dialog renders inside `view_main`, which the
-                // lock screen replaces. A dialog raised WHILE locked (the
-                // close-window guard under a soft lock, an async failure
-                // report) has to surface here, or it sits invisible over
-                // the lock screen, eating Enter and blocking the close it
-                // was asking about. The soft lock sweeps the dialogs that
-                // predate it, so nothing destructive from the unlocked
-                // app is offered on this screen.
-                Some((
-                    self.build_error_dialog(dialog),
-                    Some(Message::ErrorDialogDismiss),
-                    40.0,
-                ))
-            } else if self.vaults.cur().cert_viewer.is_some()
-                && matches!(self.vaults.cur().vault_ui.state, VaultState::Unlocked)
-            {
+            } else if self.vaults.cur().cert_viewer.is_some() {
                 // Read-only certificate viewer (B2). Vault-area modal: gated on
                 // Unlocked, and swept by the soft-lock so it can't linger over
                 // the lock screen. Backdrop click closes it.
@@ -140,9 +134,7 @@ impl Oryxis {
         // global pickers above, instead of only the SFTP panes. No-op when
         // no SFTP modal is open. This keeps the invariant that a set modal
         // flag always corresponds to a visible, input-owning overlay.
-        // Gated on Unlocked: unlike the app-level modals above (update /
-        // plugin install, which are meant to surface over the lock screen),
-        // an SFTP modal carries remote paths and live action buttons
+        // Gated on Unlocked: an SFTP modal carries remote paths and live action buttons
         // (Save & Upload / Delete) and must never render or accept input
         // over a soft-locked vault. `SoftLockVault` also sweeps these
         // fields so nothing stale reappears after unlock.

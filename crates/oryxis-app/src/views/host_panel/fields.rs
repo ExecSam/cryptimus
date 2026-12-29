@@ -68,7 +68,7 @@ impl Oryxis {
             .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
             .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
             .width(Length::Fill)
-            .padding(10)
+            .padding(crate::widgets::FIELD_PADDING)
             .style(crate::widgets::rounded_pick_list_style)
             .boxed(),
         );
@@ -139,7 +139,7 @@ impl Oryxis {
                 .id(host_field_input_id(&id))
                 .on_input(move |v| edit(HostFieldMessage::Changed(id, v)))
                 .on_submit_maybe(self.hp_submit())
-                .padding(10)
+                .padding(crate::widgets::FIELD_PADDING)
                 .width(Length::Fill)
                 .style(crate::widgets::rounded_input_style)
                 .align_x(dir_align_x())
@@ -217,7 +217,7 @@ impl Oryxis {
                         .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                         .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                         .width(Length::Fill)
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_pick_list_style)
                         .boxed(),
                 )

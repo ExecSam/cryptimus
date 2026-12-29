@@ -331,8 +331,6 @@ pub async fn push_instance_connect_key(
     tracing::info!(
         target = "oryxis_cloud_aws",
         region = %region,
-        instance_id = %instance_id,
-        os_user = %os_user,
         "EC2 Instance Connect: pushing temporary public key"
     );
     let sdk = build_sdk_config(profile, Some(region), None).await?;
@@ -348,8 +346,6 @@ pub async fn push_instance_connect_key(
             tracing::info!(
                 target = "oryxis_cloud_aws",
                 region = %region,
-                instance_id = %instance_id,
-                os_user = %os_user,
                 "EC2 Instance Connect: SendSSHPublicKey ok (key valid for ~60s)"
             );
         })

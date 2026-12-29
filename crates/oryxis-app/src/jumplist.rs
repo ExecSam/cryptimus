@@ -7,7 +7,7 @@
 //!
 //! A JumpList is filed under an AppUserModelID (AUMID) and only shows on a
 //! taskbar button that carries the same AUMID. The installer reserves
-//! `io.oryxis.Oryxis` for this (see `resources/installer.nsi`) but does not
+//! `io.cryptimus.Cryptimus` for this (see `resources/installer.nsi`) but does not
 //! yet stamp it on the Start-menu shortcut. Rather than call
 //! `SetCurrentProcessExplicitAppUserModelID` (a process-wide switch other
 //! shell surfaces key off of), we tag only the *window* with the AUMID via
@@ -16,7 +16,7 @@
 //! JumpList without touching the process AUMID. Toast notifications carry
 //! the same id explicitly (`util.rs::toast_app_id`, backed by an HKCU
 //! `AppUserModelId` registration), so all three surfaces agree on
-//! `io.oryxis.Oryxis` with zero process-global state.
+//! `io.cryptimus.Cryptimus` with zero process-global state.
 //!
 //! Known limitation (owner-tracked in the installer): a pinned-but-not-
 //! running Start-menu shortcut keeps its implicit exe-path AUMID until the
@@ -28,7 +28,7 @@
 //! no JumpList rather than an error. Windows only; a no-op stub elsewhere.
 
 #[cfg(target_os = "windows")]
-pub(crate) const AUMID: &str = "io.oryxis.Oryxis";
+pub(crate) const AUMID: &str = "io.cryptimus.Cryptimus";
 
 /// Tag the app window with our AUMID so its taskbar button adopts the same
 /// identity the JumpList is filed under. Call once, from inside an
@@ -74,7 +74,7 @@ pub(crate) fn tag_window(handle: &dyn iced::Window) {
             let exe = exe.to_string_lossy();
             let command = PROPVARIANT::from(format!("\"{exe}\"").as_str());
             store.SetValue(&imp::PKEY_APPUSERMODEL_RELAUNCH_COMMAND, &command)?;
-            let name = PROPVARIANT::from("Oryxis");
+            let name = PROPVARIANT::from("Cryptimus");
             store.SetValue(&imp::PKEY_APPUSERMODEL_RELAUNCH_DISPLAY_NAME_RESOURCE, &name)?;
             let icon = PROPVARIANT::from(format!("{exe},0").as_str());
             store.SetValue(&imp::PKEY_APPUSERMODEL_RELAUNCH_ICON_RESOURCE, &icon)?;
@@ -180,6 +180,19 @@ mod imp {
         category: &str,
         entries: &[(String, uuid::Uuid)],
     ) -> windows::core::Result<()> {
+        // Nothing to list: take the whole custom list away, its file in the
+        // user's profile included, rather than commit an empty one.
+        if entries.is_empty() {
+            return unsafe {
+                let list: ICustomDestinationList =
+                    CoCreateInstance(&DestinationList, None, CLSCTX_INPROC_SERVER)?;
+                if crate::packaged::is_packaged() {
+                    list.DeleteList(windows::core::PCWSTR::null())
+                } else {
+                    list.DeleteList(&HSTRING::from(super::AUMID))
+                }
+            };
+        }
         let exe_h = HSTRING::from(exe.as_os_str());
 
         unsafe {

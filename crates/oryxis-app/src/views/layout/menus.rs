@@ -168,9 +168,9 @@ impl Oryxis {
                 (self.distinct_host_tags().len() + 1) as f32
             }
             OverlayContent::SnippetTagFilter => (self.distinct_snippet_tags().len() + 1) as f32,
-            OverlayContent::SessionLogActions(_) => 4.0,
+            OverlayContent::SessionLogActions(_) => 8.0,
             OverlayContent::ChatConversationActions(_) => 4.0,
-            OverlayContent::SessionLogViewerActions(_) => 4.0,
+            OverlayContent::SessionLogViewerActions(_) => 8.0,
             // Plus the window verbs (`window_move_items`).
             OverlayContent::SftpTabActions(_) => 6.0 + self.window_move_rows(),
             OverlayContent::SidebarFilesRow { path, is_dir, .. } => {
@@ -760,15 +760,11 @@ impl Oryxis {
                 Message::Navigation(NavigationMessage::ChangeView(View::PortForwarding)),
                 self.hotkey_label_for_vault_slot(4)
             )),
-            if self.logs_surface_visible() {
-                indent(item(
-                    "logs",
-                    Message::Navigation(NavigationMessage::ChangeView(View::History)),
-                    self.hotkey_label_for_vault_slot(5)
-                ))
-            } else {
-                Space::new().boxed()
-            },
+            indent(item(
+                "logs",
+                Message::Navigation(NavigationMessage::ChangeView(View::History)),
+                self.hotkey_label_for_vault_slot(5)
+            )),
             indent(item(
                 "cloud_accounts",
                 Message::Navigation(NavigationMessage::ChangeView(View::Cloud)),
@@ -869,7 +865,7 @@ impl Oryxis {
             if strip_pos == crate::views::tab_bar::TabBarPos::Right {
                 (
                     iced::alignment::Horizontal::Right,
-                    Padding { top: 44.0, right: inset, bottom: 0.0, left: 0.0 },
+                    Padding { top: 50.0, right: inset, bottom: 0.0, left: 0.0 },
                 )
             } else {
                 // macOS: the header sits under the traffic lights' own
@@ -882,7 +878,7 @@ impl Oryxis {
                 };
                 (
                     iced::alignment::Horizontal::Left,
-                    Padding { top: 44.0 + band, right: 0.0, bottom: 0.0, left: inset },
+                    Padding { top: 50.0 + band, right: 0.0, bottom: 0.0, left: inset },
                 )
             }
         } else {
@@ -892,7 +888,7 @@ impl Oryxis {
             (
                 dir_align_x(),
                 Padding {
-                    top: 44.0,
+                    top: 50.0,
                     right: 6.0,
                     bottom: 0.0,
                     left: 6.0 + self.traffic_light_inset(),

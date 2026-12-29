@@ -155,7 +155,7 @@ curl -fsSL https://dl.oryxis.app/apt/oryxis-nightly.sources | sudo tee /etc/apt/
 
 **[保險庫與隱私](docs/FEATURES.md#vault--security)**
 
-- 加密保險庫（Argon2id + ChaCha20-Poly1305 欄位級加密）、生物辨識解鎖與自動鎖定。
+- 加密保險庫（Argon2id + ChaCha20-Poly1305，整個檔案加密）、生物辨識解鎖與自動鎖定。
 - 可同時開啟多個保險庫，把工作與個人分開。
 - 兩步驟驗證主機的 TOTP 驗證碼，以及在 `sudo` 提示時提供保險庫中的密碼。
 - 隱私模式、貼上防護，以及讓程式不再自行發出任何請求的離線模式。
@@ -192,7 +192,11 @@ curl -fsSL https://dl.oryxis.app/apt/oryxis-nightly.sources | sudo tee /etc/apt/
 
 ## 安全性
 
-所有敏感資料均以欄位級加密儲存（Argon2id + ChaCha20-Poly1305），主機
+**每個保險庫由兩個檔案組成**：`vault.db` 和旁邊的金鑰檔 `vault.db.key`
+（其他保險庫為 `vaults/<id>.db` 和 `vaults/<id>.db.key`）。缺少任何一個都無法
+開啟，請備份整個 `.oryxis` 資料夾。
+
+設有主密碼的保險庫整個檔案都會加密（Argon2id + ChaCha20-Poly1305），主機
 金鑰採 TOFU 釘選，同步資料端對端加密，外掛在執行前經過 Ed25519 簽章
 驗證，而且沒有任何遙測。
 

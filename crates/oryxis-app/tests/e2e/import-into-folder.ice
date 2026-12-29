@@ -13,6 +13,9 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle 250
+# The root hub, from the menu on the "New host" chevron (icon only).
+click (317, 130)
+settle 250
 click "Import"
 settle 250
 expect "Import hosts"
@@ -21,17 +24,19 @@ click "Cancel"
 settle 250
 absent "Import hosts"
 # A folder, opened.
+click (317, 130)
+settle 250
 click "New group"
 settle 250
-click (900.00, 145.00)
+click #group-edit-name
 type "Prod"
 settle 250
 click "Save"
 settle 250
 click "Prod"
 settle 250
-# The "+ HOST" split menu inside the folder carries the Import entry.
-click (1149.00, 119.00)
+# The same menu inside the folder carries the Import entry.
+click (317, 130)
 settle 250
 click "Import"
 settle 250

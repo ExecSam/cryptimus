@@ -14,21 +14,19 @@ click "Continue without password"
 settle
 type ctrl+shift+e
 settle
-# Dismiss the host picker: this flow only needs the Local pane.
-click (785, 166)
-settle
+# No host is picked: this flow only needs the Local pane.
 click right (300, 400)
 settle
 click "New file"
 settle
-click (599, 365)
+click #sftp-new-entry-input
 type "fk-marker.txt"
 click "Create"
 settle
 expect "fk-marker.txt"
 # Type into the filter, move the caret both ways and delete a character:
 # the field edits, the pane stays where it is.
-click (453, 72)
+click "Filter"
 type "fk-"
 settle
 type left
@@ -38,9 +36,9 @@ settle
 type backspace
 settle
 expect "fk-marker.txt"
-# Click the row (in the Modified column, off the name) so the list has the
+# Click the row (in the Kind column, off the name) so the list has the
 # focus, then Backspace goes up a folder, where the marker is not.
-click (300, 194)
+click "txt"
 settle
 expect "fk-marker.txt"
 type backspace

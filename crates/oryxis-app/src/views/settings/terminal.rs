@@ -1024,6 +1024,8 @@ impl Oryxis {
             self.nav_toggle_row(crate::i18n::t("cmd_history_file"), self.vaults.cur().prefs.command_history_file, Message::CommandHistory(CommandHistoryMessage::ToggleCommandHistoryFile)),
             self.command_history_dir_row(),
             self.snippet_output_dir_row(),
+            Space::new().height(4),
+            crate::widgets::plain_file_note(),
         ];
 
         // Sidebar: which region each tab docks to (issue #102) and how
@@ -1523,6 +1525,8 @@ impl Oryxis {
         // Stable id so the keyboard router can keep the selected row
         // in view.
         .id(iced::widget::Id::new("settings-terminal-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .on_scroll(|s| Message::Settings(SettingsMessage::SectionScrolled(s.viewport.relative_offset().y)))
         .height(Length::Fill)
         .boxed()

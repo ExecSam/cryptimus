@@ -8,7 +8,7 @@ click "Continue without password"
 settle
 # Through the burger menu rather than the toolbar gear, so the flow
 # doesn't depend on the gear's pixel position at this viewport width.
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
@@ -16,7 +16,7 @@ expect "Interface"
 # Back to Home. The only "Settings" text on the vault surface is the
 # strip chip, so the click below both proves the tab is there and
 # returns to it.
-click (57, 20)
+click (95, 24)
 settle
 expect "Create host"
 click "Settings"
@@ -25,7 +25,7 @@ expect "Interface"
 # Reopening from the menu focuses the same tab instead of minting a
 # second one; if it ever forked, the chip after it would shift right and
 # the close click below would miss.
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
@@ -35,6 +35,6 @@ expect "Interface"
 # the tab is active. Closing it drops the tab AND leaves Settings, because
 # a close that left you staring at the screen you just closed would be a
 # dead end.
-click (165, 20)
+click (242, 26)
 settle
 expect "Create host"

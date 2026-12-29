@@ -249,7 +249,7 @@ impl Oryxis {
                     folder_bg,
                     &group.label,
                     Some(folder_glyph.view(18.0, Color::WHITE)),
-                    32.0,
+                    40.0,
                 );
 
                 // Kebab + hover state, same convention as host /
@@ -282,16 +282,17 @@ impl Oryxis {
                     container(
                         dir_row(vec![
                             icon_box,
-                            Space::new().width(8).boxed(),
+                            Space::new().width(10).boxed(),
                             column![
                                 text(group.label.clone())
-                                    .size(13)
+                                    .size(14)
+                                    .font(crate::theme::system_ui_medium())
                                     .color(OryxisColors::t().text_primary)
                                     .wrapping(iced::widget::text::Wrapping::None),
                                 Space::new().height(2),
                                 text(subtitle)
-                                    .size(10)
-                                    .color(OryxisColors::t().text_muted)
+                                    .size(11)
+                                    .color(OryxisColors::t().text_secondary)
                                     .wrapping(iced::widget::text::Wrapping::None),
                             ]
                             .width(Length::Fill)
@@ -303,24 +304,24 @@ impl Oryxis {
                         .align_y(iced::Alignment::Center),
                     )
                     .padding(Padding {
-                        top: 8.0,
+                        top: 5.0,
                         right: 6.0,
-                        bottom: 8.0,
-                        left: 8.0,
+                        bottom: 5.0,
+                        left: 2.0,
                     }),
                 )
                 .on_press(Message::Navigation(NavigationMessage::OpenGroup(gid)))
                 .width(Length::Fill)
                 .style(|_, status| {
                     let (bg, bc, bw) = match status {
-                        BtnStatus::Hovered => (OryxisColors::t().bg_hover, OryxisColors::t().accent, 1.5),
-                        BtnStatus::Pressed => (OryxisColors::t().bg_selected, OryxisColors::t().accent, 2.0),
-                        _ => (OryxisColors::t().bg_surface, OryxisColors::t().border, 1.0),
+                        BtnStatus::Hovered => (OryxisColors::t().bg_hover, Color::TRANSPARENT, 0.0),
+                        BtnStatus::Pressed => (OryxisColors::t().bg_selected, Color::TRANSPARENT, 0.0),
+                        _ => (OryxisColors::t().bg_surface, Color::TRANSPARENT, 0.0),
                     };
                     button::Style {
                         background: Some(Background::Color(bg)),
                         border: Border {
-                            radius: Radius::from(10.0),
+                            radius: Radius::from(12.0),
                             color: bc,
                             width: bw,
                         },
@@ -456,7 +457,7 @@ impl Oryxis {
                     folder_bg,
                     &group.label,
                     Some(folder_glyph.view(18.0, Color::WHITE)),
-                    32.0,
+                    40.0,
                 );
 
                 const DG_DOTS_SLOT_W: f32 = 22.0;
@@ -486,16 +487,17 @@ impl Oryxis {
                     container(
                         dir_row(vec![
                             icon_box,
-                            Space::new().width(8).boxed(),
+                            Space::new().width(10).boxed(),
                             column![
                                 text(group.label.clone())
-                                    .size(13)
+                                    .size(14)
+                                    .font(crate::theme::system_ui_medium())
                                     .color(OryxisColors::t().text_primary)
                                     .wrapping(iced::widget::text::Wrapping::None),
                                 Space::new().height(2),
                                 text(subtitle)
-                                    .size(10)
-                                    .color(OryxisColors::t().text_muted)
+                                    .size(11)
+                                    .color(OryxisColors::t().text_secondary)
                                     .wrapping(iced::widget::text::Wrapping::None),
                             ]
                             .width(Length::Fill)
@@ -509,19 +511,19 @@ impl Oryxis {
                     // Match the host-card padding so dynamic-group
                     // cards line up at the same height when they sit
                     // beside hosts in the same grid row.
-                    .padding(Padding { top: 8.0, right: 6.0, bottom: 8.0, left: 2.0 }),
+                    .padding(Padding { top: 5.0, right: 6.0, bottom: 5.0, left: 2.0 }),
                 )
                 .on_press(Message::Navigation(NavigationMessage::OpenGroup(gid)))
                 .width(Length::Fill)
                 .style(|_, status| {
                     let (bg, bc, bw) = match status {
-                        BtnStatus::Hovered => (OryxisColors::t().bg_hover, OryxisColors::t().accent, 1.5),
-                        BtnStatus::Pressed => (OryxisColors::t().bg_selected, OryxisColors::t().accent, 2.0),
-                        _ => (OryxisColors::t().bg_surface, OryxisColors::t().border, 1.0),
+                        BtnStatus::Hovered => (OryxisColors::t().bg_hover, Color::TRANSPARENT, 0.0),
+                        BtnStatus::Pressed => (OryxisColors::t().bg_selected, Color::TRANSPARENT, 0.0),
+                        _ => (OryxisColors::t().bg_surface, Color::TRANSPARENT, 0.0),
                     };
                     button::Style {
                         background: Some(Background::Color(bg)),
-                        border: Border { radius: Radius::from(10.0), color: bc, width: bw },
+                        border: Border { radius: Radius::from(12.0), color: bc, width: bw },
                         ..Default::default()
                     }
                 });
@@ -614,7 +616,7 @@ impl Oryxis {
             folder_bg,
             &group.label,
             Some(folder_glyph.view(18.0, Color::WHITE)),
-            32.0,
+            40.0,
         );
 
         // Trailing affordance lives in a Stack overlay on the trailing
@@ -635,23 +637,24 @@ impl Oryxis {
         let folder_padding = if folder_rtl {
             Padding { top: 8.0, right: 2.0, bottom: 8.0, left: folder_pad_trailing }
         } else {
-            Padding { top: 8.0, right: folder_pad_trailing, bottom: 8.0, left: 2.0 }
+            Padding { top: 5.0, right: folder_pad_trailing, bottom: 5.0, left: 2.0 }
         };
 
         let folder_card = button(
             container(
                 dir_row(vec![
                     icon_box,
-                    Space::new().width(8).boxed(),
+                    Space::new().width(10).boxed(),
                     column![
                         text(group.label.clone())
-                            .size(13)
+                            .size(14)
+                            .font(crate::theme::system_ui_medium())
                             .color(OryxisColors::t().text_primary)
                             .wrapping(iced::widget::text::Wrapping::None),
                         Space::new().height(2),
                         text(count_text)
-                            .size(10)
-                            .color(OryxisColors::t().text_muted)
+                            .size(11)
+                            .color(OryxisColors::t().text_secondary)
                             .wrapping(iced::widget::text::Wrapping::None),
                     ]
                     .width(Length::Fill)
@@ -666,14 +669,14 @@ impl Oryxis {
         .width(Length::Fill)
         .style(move |_, status| {
             let (bg, bc, bw) = match status {
-                _ if drop_target => (OryxisColors::t().bg_selected, OryxisColors::t().accent, 2.0),
-                BtnStatus::Hovered => (OryxisColors::t().bg_hover, OryxisColors::t().accent, 1.5),
-                BtnStatus::Pressed => (OryxisColors::t().bg_selected, OryxisColors::t().accent, 2.0),
-                _ => (OryxisColors::t().bg_surface, OryxisColors::t().border, 1.0),
+                _ if drop_target => (OryxisColors::t().bg_selected, Color::TRANSPARENT, 0.0),
+                BtnStatus::Hovered => (OryxisColors::t().bg_hover, Color::TRANSPARENT, 0.0),
+                BtnStatus::Pressed => (OryxisColors::t().bg_selected, Color::TRANSPARENT, 0.0),
+                _ => (OryxisColors::t().bg_surface, Color::TRANSPARENT, 0.0),
             };
             button::Style {
                 background: Some(Background::Color(bg)),
-                border: Border { radius: Radius::from(10.0), color: bc, width: bw },
+                border: Border { radius: Radius::from(12.0), color: bc, width: bw },
                 ..Default::default()
             }
         });

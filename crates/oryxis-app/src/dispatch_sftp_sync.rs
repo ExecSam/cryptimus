@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 
 use iced::Task;
 
-use oryxis_vault::VaultStore;
 
 use crate::app::{SyncMessage, Message, Oryxis};
 use crate::dispatch_sync::SyncRoundTrigger;
@@ -51,8 +50,8 @@ impl Oryxis {
         }
         // Another vault syncing with the same target would merge into
         // this one (`sync_targets`).
-        if let Some(other) = self.sync_target_taken_by() {
-            self.vaults.cur_mut().sync.sftp.status = Some(Err(Self::sync_target_taken_text(&other)));
+        if let Some(refusal) = self.sync_target_refusal() {
+            self.vaults.cur_mut().sync.sftp.status = Some(Err(refusal));
             return Task::none();
         }
 
@@ -96,8 +95,9 @@ impl Oryxis {
         // `Arc<Mutex<VaultStore>>` but the app holds a plain handle. Same
         // pattern as `sync_runtime`; opened inside the task on the same
         // SQLite file (WAL makes concurrent handles safe).
-        let db_path = vault.db_path().to_path_buf();
-        let master_password = self.vaults.cur().master_password.clone();
+        let Some((db_path, keys)) = self.vaults.cur().second_handle() else {
+            return Task::none();
+        };
 
         // Per-device temp-file tag. The upload writes a temp then renames
         // it over the shared snapshot; if two devices used the SAME temp
@@ -146,6 +146,7 @@ impl Oryxis {
         self.vaults.cur_mut().sync.sftp.status = Some(Ok(t("sftp_sync_running").to_string()));
         // Remember what seals this snapshot, so the commit at the end
         // writes that key and not whatever the field holds by then.
+        let may_start_group = key.may_start_group();
         let passphrase = self.arm_round_passphrase(key);
 
         Task::perform(
@@ -184,11 +185,7 @@ impl Oryxis {
                 let exists = listing.iter().any(|e| e.name == base);
 
                 // 3. Round-scoped vault handle.
-                let mut v = VaultStore::open(&db_path).map_err(|e| e.to_string())?;
-                match master_password.as_deref() {
-                    Some(pw) => v.unlock(pw).map_err(|e| e.to_string())?,
-                    None => v.open_without_password().map_err(|e| e.to_string())?,
-                }
+                let v = crate::sync_runtime::open_with_keys(&db_path, &keys).map_err(|e| e.to_string())?;
                 let v = Arc::new(Mutex::new(v));
 
                 // 4. Merge the remote snapshot (if any) into the vault.
@@ -197,6 +194,8 @@ impl Oryxis {
                     let blob = client.read_file(&remote).await.map_err(|e| e.to_string())?;
                     pulled = oryxis_sync::merge_snapshot(&v, &blob, &secret)
                         .map_err(|e| e.to_string())?;
+                } else if !may_start_group {
+                    return Err(t("sync_passphrase_short").to_string());
                 }
 
                 // 5. Rebuild the full snapshot from the merged vault and

@@ -159,7 +159,7 @@ pub(crate) fn remove() {
 async fn fetch(url: &str) -> Result<Vec<u8>, String> {
     use futures_util::StreamExt as _;
     let client = reqwest::Client::builder()
-        .user_agent(concat!("Oryxis/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Cryptimus/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(120))
         .https_only(true)

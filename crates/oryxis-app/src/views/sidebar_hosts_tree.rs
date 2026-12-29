@@ -488,7 +488,7 @@ impl Oryxis {
             conn.custom_icon.as_deref(),
             conn.custom_color.as_deref(),
             username.as_deref(),
-            c.accent,
+            crate::theme::tile_bg(),
         );
         let host_style = crate::widgets::resolve_host_icon_style(
             conn.icon_style.as_deref(),

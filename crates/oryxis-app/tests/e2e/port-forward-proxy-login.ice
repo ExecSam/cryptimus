@@ -11,7 +11,7 @@ mode: Zen
 # The proxy here prints a login line and then sits silent, like one
 # waiting on a browser. It was typed in the host editor, which is what
 # pre-approves a command line.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -24,38 +24,39 @@ settle 200
 # keeps it above the fold (the emulator's wheel does not reach panels).
 click "Network"
 settle 400
-click (1137, 1167)
+# The closed "Proxy Type" picker, then "Command" where it drops.
+click (1135, 922)
 settle 300
 find "Command"
-click (1137, 1130)
+click (1135, 888)
 settle 400
-click (1028, 1235)
+click #editor-proxy-command
 type "sh -c 'echo Open https://sso.example/device in a browser >&2; exec sleep 120'"
-click (1028, 219)
+click #editor-label
 type "pxhost"
 settle 200
 click "Save"
 settle 700
 
-# One local forward through that host, filled by coordinate (text
+# One local forward through that host, filled by field id (text
 # selectors cannot see text_input values).
 click "Port Forwarding"
 settle 400
-click "New Port Forward"
+click "New forwarding"
 settle 400
 find "Name"
-click (1028, 145)
+click #panel-pf-name
 type "px tunnel"
-click (1028, 425)
+click #panel-pf-listen-port
 type "18080"
-click (1028, 495)
+click #panel-pf-target-host
 type "127.0.0.1"
-click (1028, 566)
+click #panel-pf-target-port
 type "22"
-click (862, 283)
+click (972, 314)
 settle 300
 find "pxhost"
-click (862, 319)
+click (972, 348)
 settle 300
 click "Save"
 settle 700

@@ -232,9 +232,40 @@ mod windows {
     /// probe-then-bind TOCTOU because this IS the bind). Creating the server
     /// needs the same entered-runtime context `tokio::spawn` needs, which
     /// the caller already has.
-    pub(crate) fn create_first_instance(name: &str) -> std::io::Result<NamedPipeServer> {
-        create_instance(name, true)
+    ///
+    /// `just_released` says this process held the name until a moment ago
+    /// (a settings change restarts the listener). Windows frees a pipe name
+    /// only once every instance is closed, and an aborted task's handle
+    /// closes after its cancelled I/O completes on another thread, so the
+    /// name can still read as taken: keep asking for a short while. Without
+    /// it the first refusal stands, a foreign owner is not waited out.
+    pub(crate) fn create_first_instance(
+        name: &str,
+        just_released: bool,
+    ) -> std::io::Result<NamedPipeServer> {
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY};
+
+        let give_up = std::time::Instant::now() + RELEASE_WAIT;
+        loop {
+            match create_instance(name, true) {
+                Err(e)
+                    if just_released
+                        && std::time::Instant::now() < give_up
+                        && matches!(
+                            e.raw_os_error().map(|code| code as u32),
+                            Some(ERROR_ACCESS_DENIED | ERROR_PIPE_BUSY)
+                        ) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                done => return done,
+            }
+        }
     }
+
+    /// How long [`create_first_instance`] waits for our own old handles. The
+    /// UI thread waits with it; in practice it takes a few milliseconds.
+    const RELEASE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
     /// Serve the pipe, driving the accept loop off the pre-created `first`
     /// instance. Returns on a create error or when the task is aborted.
@@ -250,8 +281,13 @@ mod windows {
         K: AgentKeySource + 'static,
     {
         let mut server = first;
+        // Owned here so that aborting this task takes the connections with
+        // it: one client left connected would keep the pipe name taken, and
+        // a restarted listener could not have it back.
+        let mut connections = tokio::task::JoinSet::new();
         loop {
             server.connect().await?;
+            while connections.try_join_next().is_some() {}
             let connected = server;
             // Open the NEXT instance before serving, so a second client is
             // never refused while the first is handled.
@@ -260,7 +296,7 @@ mod windows {
             let source = source.clone();
             let confirm = confirm.clone();
             let peer = client_peer(&connected);
-            tokio::spawn(async move {
+            connections.spawn(async move {
                 if let Err(e) =
                     serve_connection(connected, source.as_ref(), &confirm, peer.as_deref()).await
                 {
@@ -423,6 +459,54 @@ mod windows {
             let s = wide_to_string(str_ptr);
             LocalFree(str_ptr as *mut std::ffi::c_void);
             Ok(s)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use tokio::net::windows::named_pipe::ClientOptions;
+
+        use super::super::super::source::mock::MockKeySource;
+        use super::*;
+
+        fn pipe_name() -> String {
+            format!(r"\\.\pipe\oryxis-test-{}", uuid::Uuid::new_v4())
+        }
+
+        /// A settings change restarts the listener at once: the name comes
+        /// back every time, with a client still connected too.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_restart_gets_its_own_name_back() {
+            let name = pipe_name();
+            let mut clients = Vec::new();
+            for round in 0..40 {
+                let first = create_first_instance(&name, round > 0)
+                    .unwrap_or_else(|e| panic!("round {round}: {e}"));
+                let source = Arc::new(MockKeySource::new(vec![]));
+                let task = tokio::spawn(serve_pipe(
+                    name.clone(),
+                    first,
+                    source,
+                    ConfirmMode::default(),
+                ));
+                if round % 2 == 0 {
+                    clients.push(ClientOptions::new().open(&name).unwrap());
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                task.abort();
+            }
+        }
+
+        /// Someone else's pipe is never attached to, nor waited out on a
+        /// plain start.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_name_somebody_else_holds_is_refused() {
+            let name = pipe_name();
+            let _held = create_first_instance(&name, false).unwrap();
+            let started = std::time::Instant::now();
+            assert!(create_first_instance(&name, false).is_err());
+            assert!(started.elapsed() < RELEASE_WAIT);
+            assert!(create_first_instance(&name, true).is_err());
         }
     }
 }

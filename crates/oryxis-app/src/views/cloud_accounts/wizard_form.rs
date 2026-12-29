@@ -28,23 +28,11 @@ impl Oryxis {
         // The close (×) is not a keyboard row: Esc already owns panel
         // close, and recording it would make the header the first Down
         // target instead of the form.
-        let panel_header = container(
-            dir_row(vec![
-                text(title)
-                    .size(crate::widgets::PANEL_TITLE_SIZE)
-                    .color(OryxisColors::t().text_primary)
-                    .boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                crate::widgets::panel_close_button(Message::Cloud(CloudMessage::HideCloudForm)),
-            ])
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding {
-            top: 20.0,
-            right: 20.0,
-            bottom: 16.0,
-            left: 20.0,
-        });
+        let panel_header = crate::widgets::panel_header(
+            title,
+            Vec::new(),
+            Message::Cloud(CloudMessage::HideCloudForm),
+        );
 
         // Test Credentials shells out to the provider plugin; if it's
         // not installed, the call would fail with a cryptic
@@ -165,7 +153,7 @@ impl Oryxis {
             text_input("prod-aws", &self.vaults.cur().cloud_form.label).size(crate::widgets::FIELD_TEXT_SIZE)
                 .id(iced::widget::Id::new("panel-cloud-name"))
                 .on_input(|v| Message::Cloud(CloudMessage::CloudFormLabelChanged(v)))
-                .padding(10)
+                .padding(crate::widgets::FIELD_PADDING)
                 .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                 .boxed(),
         );
@@ -200,7 +188,7 @@ impl Oryxis {
             .id(iced::widget::Id::new("cloud-pick-provider"))
             .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
             .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
-            .padding(10)
+            .padding(crate::widgets::FIELD_PADDING)
             .style(crate::widgets::rounded_pick_list_style)
             .boxed(),
         );
@@ -239,7 +227,7 @@ impl Oryxis {
             .id(iced::widget::Id::new("cloud-pick-auth"))
             .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
             .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
-            .padding(10)
+            .padding(crate::widgets::FIELD_PADDING)
             .style(crate::widgets::rounded_pick_list_style)
             .boxed(),
         );
@@ -296,7 +284,7 @@ impl Oryxis {
                         .id(iced::widget::Id::new("panel-cloud-region-draft"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormAwsRegionDraftChanged(v)))
                         .on_submit(Message::Cloud(CloudMessage::CloudFormAwsRegionAdd))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style)
                         .align_x(dir_align_x())
                         .boxed(),
@@ -325,7 +313,7 @@ impl Oryxis {
                     text_input("default", &self.vaults.cur().cloud_form.aws_profile_name).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-cloud-aws-profile"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormAwsProfileNameChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                         .boxed(),
                 ),
@@ -351,7 +339,7 @@ impl Oryxis {
                         text_input("AKIAIOSFODNN7EXAMPLE", &self.vaults.cur().cloud_form.aws_access_key_id).size(crate::widgets::FIELD_TEXT_SIZE)
                             .id(iced::widget::Id::new("panel-cloud-aws-key-id"))
                             .on_input(|v| Message::Cloud(CloudMessage::CloudFormAwsAccessKeyIdChanged(v)))
-                            .padding(10)
+                            .padding(crate::widgets::FIELD_PADDING)
                             .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                             .boxed(),
                     ),
@@ -398,7 +386,7 @@ impl Oryxis {
                         text_input(t("cloud_aws_access_key_session_token_ph"), &self.vaults.cur().cloud_form.aws_access_key_session_token).size(crate::widgets::FIELD_TEXT_SIZE)
                             .id(iced::widget::Id::new("panel-cloud-aws-session-token"))
                             .on_input(|v| Message::Cloud(CloudMessage::CloudFormAwsAccessKeySessionTokenChanged(v.into())))
-                            .padding(10)
+                            .padding(crate::widgets::FIELD_PADDING)
                             .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                             .boxed(),
                     ),
@@ -419,7 +407,7 @@ impl Oryxis {
                     text_input("https://acme.awsapps.com/start", &self.vaults.cur().cloud_form.aws_sso_start_url).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-cloud-sso-start-url"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormAwsSsoStartUrlChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                         .boxed(),
                 ),
@@ -436,7 +424,7 @@ impl Oryxis {
                     text_input("us-east-1", &self.vaults.cur().cloud_form.aws_sso_region).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-cloud-sso-region"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormAwsSsoRegionChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                         .boxed(),
                 ),
@@ -453,7 +441,7 @@ impl Oryxis {
                     text_input("123456789012", &self.vaults.cur().cloud_form.aws_sso_account_id).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-cloud-sso-account"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormAwsSsoAccountIdChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                         .boxed(),
                 ),
@@ -470,7 +458,7 @@ impl Oryxis {
                     text_input("AdministratorAccess", &self.vaults.cur().cloud_form.aws_sso_role_name).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-cloud-sso-role"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormAwsSsoRoleNameChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                         .boxed(),
                 ),
@@ -494,7 +482,7 @@ impl Oryxis {
                     text_input(t("cloud_k8s_kubeconfig_ph"), &self.vaults.cur().cloud_form.kubeconfig_path).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-cloud-kubeconfig-path"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormKubeconfigPathChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style)
                         .align_x(dir_align_x())
                         .boxed(),
@@ -516,7 +504,7 @@ impl Oryxis {
                     text_input(t("cloud_k8s_context_ph"), &self.vaults.cur().cloud_form.context).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-cloud-k8s-context"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormContextChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style)
                         .align_x(dir_align_x())
                         .boxed(),
@@ -545,7 +533,7 @@ impl Oryxis {
                     text_input(t("cloud_gcp_project_ph"), &self.vaults.cur().cloud_form.gcp_project).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-cloud-gcp-project"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormGcpProjectChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style)
                         .align_x(dir_align_x())
                         .boxed(),
@@ -577,7 +565,7 @@ impl Oryxis {
                     ).size(crate::widgets::FIELD_TEXT_SIZE)
                     .id(iced::widget::Id::new("panel-cloud-azure-subscription"))
                     .on_input(|v| Message::Cloud(CloudMessage::CloudFormAzureSubscriptionChanged(v)))
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style)
                     .align_x(dir_align_x())
                     .boxed(),
@@ -606,7 +594,7 @@ impl Oryxis {
                     text_input(t("cloud_cli_profile_ph"), &self.vaults.cur().cloud_form.cli_profile).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-cloud-cli-profile"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormCliProfileChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style)
                         .align_x(dir_align_x())
                         .boxed(),
@@ -628,7 +616,7 @@ impl Oryxis {
                     text_input(t("cloud_aliyun_region_ph"), &self.vaults.cur().cloud_form.cli_region).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-cloud-cli-region"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormCliRegionChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style)
                         .align_x(dir_align_x())
                         .boxed(),
@@ -657,7 +645,7 @@ impl Oryxis {
                     text_input(t("cloud_cli_profile_ph"), &self.vaults.cur().cloud_form.cli_profile).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-cloud-cli-profile"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormCliProfileChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style)
                         .align_x(dir_align_x())
                         .boxed(),
@@ -679,7 +667,7 @@ impl Oryxis {
                     text_input(t("cloud_tencent_region_ph"), &self.vaults.cur().cloud_form.cli_region).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-cloud-cli-region"))
                         .on_input(|v| Message::Cloud(CloudMessage::CloudFormCliRegionChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style)
                         .align_x(dir_align_x())
                         .boxed(),
@@ -847,6 +835,8 @@ impl Oryxis {
                         // Shared id: the keyboard router keeps the
                         // selected row in view.
                         .id(iced::widget::Id::new("side-panel-scroll"))
+                        .direction(crate::widgets::thin_scroll())
+                        .style(crate::widgets::thin_scroll_style)
                         .height(Length::Fill),
                     Space::new().height(8),
                     bottom,
@@ -857,9 +847,9 @@ impl Oryxis {
             )
             .padding(Padding {
                 top: 0.0,
-                right: 20.0,
+                right: 15.0,
                 bottom: 0.0,
-                left: 20.0,
+                left: 15.0,
             })
             .height(Length::Fill),
             panel_error,
@@ -870,7 +860,7 @@ impl Oryxis {
         // Standardised side-panel chrome (matches host editor,
         // discovery, dynamic-group editor) so every right-panel
         // editor shares the same background surface.
-        crate::widgets::side_panel_frame(panel_content.boxed(), OryxisColors::t().bg_surface, self.vaults.cur().panel_width)
+        crate::widgets::side_panel_frame(panel_content.boxed(), self.vaults.cur().panel_width)
     }
 }
 

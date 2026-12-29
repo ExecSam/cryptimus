@@ -13,6 +13,11 @@ pub(super) struct DrawTimings {
     pub(super) highlights: std::time::Duration,
 }
 
+/// The leading iced lays a single line of text out with.
+const TEXT_LEADING: f32 = 1.3;
+/// Box-drawing glyphs fill 1.25 em; a row is `ROW_LEADING` em tall.
+const LINE_ART_SCALE: f32 = super::ROW_LEADING / 1.25;
+
 impl<Message> TerminalView<Message>
 where
     Message: Clone,
@@ -662,13 +667,14 @@ where
                           content: String,
                           position: Point,
                           color: Color,
-                          font: Font| {
+                          font: Font,
+                          size: f32| {
             if dilation > 0.0 {
                 frame.fill_text(CanvasText {
                     content: content.clone(),
                     position: Point::new(position.x + dilation, position.y),
                     color,
-                    size: Pixels(font_size),
+                    size: Pixels(size),
                     font,
                     align_x: alignment::Horizontal::Left.into(),
                     align_y: alignment::Vertical::Top,
@@ -679,7 +685,7 @@ where
                 content,
                 position,
                 color,
-                size: Pixels(font_size),
+                size: Pixels(size),
                 font,
                 align_x: alignment::Horizontal::Left.into(),
                 align_y: alignment::Vertical::Top,
@@ -696,6 +702,7 @@ where
                 ),
                 run.fg,
                 base_font,
+                font_size,
             );
         };
         // The cells of each right-to-left run, gathered by the cell pass
@@ -960,7 +967,18 @@ where
                         content.push(' ');
                     }
                     content.push_str(marks);
-                    stamp(frame, content, Point::new(x, y), fg, font);
+                    if (0x2500..=0x259F).contains(&cp) {
+                        // Lines and blocks have to meet the row above and
+                        // below: grown to the row's height, centred.
+                        let size = font_size * LINE_ART_SCALE;
+                        let at = Point::new(
+                            x - cell_w * (LINE_ART_SCALE - 1.0) / 2.0,
+                            y + (cell_h - size * TEXT_LEADING) / 2.0,
+                        );
+                        stamp(frame, content, at, fg, font, size);
+                    } else {
+                        stamp(frame, content, Point::new(x, y), fg, font, font_size);
+                    }
                 }
             }
 
@@ -1244,6 +1262,7 @@ where
                         Point::new(pen_x, cy),
                         palette.foreground,
                         self.font,
+                        font_size,
                     );
                     // Composition underline at the same height as the
                     // `CursorShape::Underline` caret, so the region reads

@@ -19,6 +19,13 @@
 //! runs no UI arm, so `sweep_unreferenced` removes whatever file of ours
 //! no Kubernetes account points at any more. Everything but the file
 //! operations is pure and tested.
+//!
+//! `kubectl` needs the plain file, so it is there while the vault holding
+//! the account is open and no longer: the lock and the exit take it away
+//! ([`close`]) and the unlock puts it back ([`unseal`]). For a vault with a
+//! password a sealed copy lies beside it all the time ([`keep_sealed`]), so
+//! a start that finds plain files a killed process left can just delete them
+//! ([`drop_left_behind`]).
 
 use std::collections::HashSet;
 use std::io;
@@ -148,6 +155,158 @@ pub(crate) fn sweep_unreferenced(
         }
     }
     removed
+}
+
+/// Where vault `vault` keeps the sealed copy of the file called `name`.
+fn sealed_path(dir: &Path, vault: Uuid, name: &str) -> PathBuf {
+    dir.join(format!("{vault}-{}.sealed", name_hash(name)))
+}
+
+/// The name says which cluster it is.
+fn name_hash(name: &str) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(name.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Write a sealed copy of each of `files` that exists, for vault `vault`.
+/// Answers those that have one.
+pub(crate) fn keep_sealed(
+    dir: &Path,
+    vault: Uuid,
+    files: &HashSet<PathBuf>,
+    key: &oryxis_vault::SealKey,
+) -> Vec<PathBuf> {
+    let mut kept = Vec::new();
+    for path in files {
+        let (Ok(bytes), Some(name)) = (std::fs::read(path), path.file_name().and_then(|n| n.to_str())) else {
+            continue;
+        };
+        let bytes = zeroize::Zeroizing::new(bytes);
+        let header = crate::edit_copies::SealedHeader { name: name.to_string() };
+        match crate::edit_copies::write_sealed(&sealed_path(dir, vault, name), key, &header, &bytes) {
+            Ok(()) => kept.push(path.clone()),
+            Err(e) => tracing::warn!("a managed kubeconfig could not be sealed and stays as it is: {e}"),
+        }
+    }
+    kept
+}
+
+/// [`keep_sealed`], and take the plain ones away. A file that will not seal
+/// stays: the account needs it, and the cluster can be added again only with
+/// the provider at hand.
+pub(crate) fn close(dir: &Path, vault: Uuid, files: &HashSet<PathBuf>, key: &oryxis_vault::SealKey) {
+    for path in keep_sealed(dir, vault, files, key) {
+        if let Err(e) = std::fs::remove_file(&path) {
+            tracing::warn!("a managed kubeconfig could not be taken away: {e}");
+        }
+    }
+}
+
+/// Put back what [`close`] took from vault `vault`. A file that is there
+/// already was written since (the cluster added again) and wins. A sealed
+/// copy that is of none of `files` goes, its account did, and so does every
+/// one with `keep` off, for a vault that has no password any more. Answers
+/// how many could not be put back.
+pub(crate) fn unseal(
+    dir: &Path,
+    vault: Uuid,
+    files: &HashSet<PathBuf>,
+    keys: &[oryxis_vault::EphemeralKey],
+    keep: bool,
+) -> usize {
+    let mut failed = 0;
+    for from in sealed_of(dir, vault) {
+        let back = crate::edit_copies::read_sealed(&from, keys).and_then(|(header, bytes)| {
+            let to = dir.join(Path::new(&header.name).file_name().unwrap_or_default());
+            if !files.contains(&to) {
+                return Ok(false);
+            }
+            if !to.exists() {
+                write_secret_file(&to, std::str::from_utf8(&bytes).map_err(io::Error::other)?)?;
+            }
+            Ok(keep)
+        });
+        match back {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = std::fs::remove_file(&from);
+            }
+            Err(e) => {
+                failed += 1;
+                tracing::warn!("a sealed kubeconfig could not be put back: {e}");
+            }
+        }
+    }
+    failed
+}
+
+/// Take over what was sealed for vault `vault` under an id it no longer has,
+/// one not in `known`: it was taken off the list and opened again. That one
+/// of its `keys` opens a copy is the proof that it is its own.
+pub(crate) fn adopt_sealed(dir: &Path, vault: Uuid, known: &[Uuid], keys: &[oryxis_vault::EphemeralKey]) {
+    for from in crate::edit_copies::sealed_in(dir) {
+        let Some((of, name)) = sealed_name(&from).filter(|(of, _)| !known.contains(of) && *of != vault) else {
+            continue;
+        };
+        let to = dir.join(format!("{vault}-{name}.sealed"));
+        if !to.exists()
+            && crate::edit_copies::read_sealed(&from, keys).is_ok()
+            && let Err(e) = std::fs::rename(&from, &to)
+        {
+            tracing::warn!("a kubeconfig that was sealed for vault {of} stays so: {e}");
+        }
+    }
+}
+
+/// The sealed copies of vault `vault`.
+fn sealed_of(dir: &Path, vault: Uuid) -> impl Iterator<Item = PathBuf> {
+    let of_vault = move |p: &PathBuf| sealed_name(p).is_some_and(|(of, _)| of == vault);
+    crate::edit_copies::sealed_in(dir).into_iter().filter(of_vault)
+}
+
+/// How many of them none of `keys` opens.
+pub(crate) fn not_opened_by(dir: &Path, vault: Uuid, keys: &[oryxis_vault::EphemeralKey]) -> usize {
+    sealed_of(dir, vault).filter(|p| crate::edit_copies::read_sealed(p, keys).is_err()).count()
+}
+
+/// Vault `vault` is deleted: so are its sealed copies.
+pub(crate) fn drop_sealed(dir: &Path, vault: Uuid) {
+    for path in sealed_of(dir, vault) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Take the sealed copy of `file` away, its account goes.
+pub(crate) fn forget_sealed(dir: &Path, vault: Uuid, file: &Path) {
+    if let Some(name) = file.file_name().and_then(|n| n.to_str()) {
+        let _ = std::fs::remove_file(sealed_path(dir, vault, name));
+    }
+}
+
+/// The vault and the hashed name in the name of a sealed copy.
+fn sealed_name(path: &Path) -> Option<(Uuid, &str)> {
+    let stem = path.file_stem()?.to_str()?;
+    Some((Uuid::parse_str(stem.get(..36)?).ok()?, stem.get(37..)?))
+}
+
+/// Delete the plain files a killed process left, those with a sealed copy at
+/// least as new. For a start with no other process running.
+pub(crate) fn drop_left_behind(dir: &Path) {
+    let changed = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let sealed: std::collections::HashMap<String, std::time::SystemTime> = crate::edit_copies::sealed_in(dir)
+        .iter()
+        .filter_map(|p| Some((sealed_name(p)?.1.to_string(), changed(p)?)))
+        .collect();
+    for path in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).filter(|n| n.ends_with(".yaml")) else {
+            continue;
+        };
+        if sealed.get(&name_hash(name)).is_some_and(|at| changed(&path).is_some_and(|plain| plain <= *at))
+            && let Err(e) = std::fs::remove_file(&path)
+        {
+            tracing::warn!("a kubeconfig a crash left could not be taken away: {e}");
+        }
+    }
 }
 
 /// The file of ours `path` names, in THIS tree: a `.yaml` in our
@@ -317,6 +476,60 @@ mod tests {
         assert_ne!(a, path_for("tke", Uuid::new_v4(), "cls-abc12345").unwrap());
         assert!(path_for("ack", acct, "../etc").is_err());
         assert!(path_for("", acct, "x").is_err());
+    }
+
+    #[test]
+    fn a_lock_leaves_no_readable_kubeconfig_and_the_unlock_brings_it_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (vault, key) = (Uuid::new_v4(), oryxis_vault::EphemeralKey::generate().unwrap());
+        let file = tmp.path().join("ack-cluster-1.yaml");
+        write_secret_file(&file, "token: PLAIN").unwrap();
+        // Never written, or gone by hand: nothing to seal.
+        let missing = tmp.path().join("ack-missing.yaml");
+        let files = HashSet::from([file.clone(), missing]);
+        close(tmp.path(), vault, &files, &key.seal_key());
+        let left = || -> Vec<PathBuf> { std::fs::read_dir(tmp.path()).unwrap().flatten().map(|e| e.path()).collect() };
+        let sealed = left();
+        assert_eq!(sealed.len(), 1);
+        assert!(!sealed[0].to_string_lossy().contains("cluster-1"));
+        assert!(!String::from_utf8_lossy(&std::fs::read(&sealed[0]).unwrap()).contains("PLAIN"));
+        // Another vault's unlock, and one with another key, leave it.
+        let other = oryxis_vault::EphemeralKey::generate().unwrap();
+        assert_eq!(unseal(tmp.path(), Uuid::new_v4(), &files, std::slice::from_ref(&key), true), 0);
+        assert_eq!(unseal(tmp.path(), vault, &files, std::slice::from_ref(&other), true), 1);
+        assert_eq!(left(), sealed);
+        // Its own brings it back, under a key it had before too.
+        let keys = [other, key];
+        assert_eq!(unseal(tmp.path(), vault, &files, &keys, true), 0);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "token: PLAIN");
+        assert!(sealed[0].exists());
+        // The account went, or the vault's password did.
+        assert_eq!(unseal(tmp.path(), vault, &HashSet::new(), &keys, true), 0);
+        assert!(!sealed[0].exists());
+        keep_sealed(tmp.path(), vault, &files, &keys[0].seal_key());
+        assert_eq!(unseal(tmp.path(), vault, &files, &keys, false), 0);
+        assert_eq!(left(), [file]);
+    }
+
+    /// A process killed with the vault open: the next start has no key, and
+    /// takes the plain file away because the sealed one is there.
+    #[test]
+    fn a_start_after_a_crash_drops_the_plain_kubeconfig() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (vault, key) = (Uuid::new_v4(), oryxis_vault::EphemeralKey::generate().unwrap());
+        let [sealed, newer, unsealed] = ["ack-1.yaml", "ack-2.yaml", "ack-3.yaml"].map(|n| tmp.path().join(n));
+        for file in [&sealed, &newer, &unsealed] {
+            write_secret_file(file, "token: PLAIN").unwrap();
+        }
+        let files = HashSet::from([sealed.clone(), newer.clone()]);
+        keep_sealed(tmp.path(), vault, &files, &key.seal_key());
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options().write(true).open(&newer).unwrap().set_modified(later).unwrap();
+        drop_left_behind(tmp.path());
+        assert!(!sealed.exists());
+        assert!(newer.exists() && unsealed.exists(), "nothing goes that is not kept");
+        unseal(tmp.path(), vault, &files, &[key], true);
+        assert_eq!(std::fs::read_to_string(&sealed).unwrap(), "token: PLAIN");
     }
 
     #[test]

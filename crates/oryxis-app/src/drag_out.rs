@@ -759,7 +759,7 @@ mod imp {
                     Ok(f)
                 }
                 Err(e) => {
-                    tracing::warn!("drag-out could not open {}: {e}", self.path);
+                    tracing::warn!("drag-out could not open a dragged file: {e}");
                     Err(E_FAIL)
                 }
             }

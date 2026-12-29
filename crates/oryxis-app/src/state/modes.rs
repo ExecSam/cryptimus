@@ -9,6 +9,9 @@ pub(crate) enum VaultState {
     NeedSetup,
     Locked,
     Unlocked,
+    /// Its file is being encrypted or decrypted on a worker, which holds
+    /// the store (`dispatch_vault::convert`). Nothing of it answers.
+    Converting,
 }
 
 /// Active tab inside the terminal-side panel. `Chat` is only reachable

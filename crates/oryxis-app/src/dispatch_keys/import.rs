@@ -122,41 +122,22 @@ impl Oryxis {
                             .set_title(crate::i18n::t("select_private_key_title"))
                             .pick_file();
                         match file {
-                            Some(path) => {
-                                let filename = path
-                                    .file_name()
-                                    .map(|f| f.to_string_lossy().to_string())
-                                    .unwrap_or_else(|| "imported-key".into());
-                                let content = std::fs::read_to_string(&path)
-                                    .map_err(|e| format!("Failed to read: {}", e))?;
-                                // OpenSSH's implicit lookup: the public
-                                // line sits next to the key as `<key>.pub`
-                                // and a signed user cert as
-                                // `<key>-cert.pub`. Auto-probe and prefill
-                                // both when present, and only when they
-                                // parse (a stray same-named file must not
-                                // poison the field). The public line keeps
-                                // the user's trailing comment, which
-                                // deriving from the private key would lose.
-                                let public = std::fs::read_to_string(
-                                    format!("{}.pub", path.display()),
-                                )
-                                .ok()
-                                .filter(|p| {
-                                    ssh_key::PublicKey::from_openssh(p.trim()).is_ok()
-                                });
-                                let cert = std::fs::read_to_string(
-                                    format!("{}-cert.pub", path.display()),
-                                )
-                                .ok()
-                                .filter(|c| {
-                                    ssh_key::Certificate::from_openssh(c.trim()).is_ok()
-                                });
-                                Ok((filename, content, public, cert))
-                            }
+                            Some(path) => read_key_file(&path),
                             None => Err("cancelled".to_string()),
                         }
                     }),
+                    |result| match result {
+                        Ok(Ok((filename, content, public, cert))) => {
+                            Message::Keys(KeysMessage::KeyFileLoaded(filename, content, public, cert))
+                        }
+                        Ok(Err(e)) => Message::Keys(KeysMessage::KeyFileBrowseError(e)),
+                        Err(e) => Message::Keys(KeysMessage::KeyFileBrowseError(format!("Thread error: {}", e))),
+                    },
+                ));
+            }
+            KeysMessage::KeyFileDropped(path) => {
+                return Ok(Task::perform(
+                    tokio::task::spawn_blocking(move || read_key_file(&path)),
                     |result| match result {
                         Ok(Ok((filename, content, public, cert))) => {
                             Message::Keys(KeysMessage::KeyFileLoaded(filename, content, public, cert))
@@ -248,7 +229,6 @@ impl Oryxis {
             KeysMessage::HideKeyMenu => {
                 self.vaults.cur_mut().keys_ui.context_menu = None;
                 self.vaults.cur_mut().identity_context_menu = None;
-                self.vaults.cur_mut().panels.keychain_add_menu = false;
                 self.overlay = None;
             }
             KeysMessage::EditKey(idx) => {
@@ -575,6 +555,43 @@ fn validate_public_key(
         return Err("public_key_mismatch_error");
     }
     Ok(Some(trimmed.to_string()))
+}
+
+/// A private key file's name and text, with the public line and the
+/// certificate lying next to it.
+type KeyFile = (String, String, Option<String>, Option<String>);
+
+fn read_key_file(path: &std::path::Path) -> Result<KeyFile, String> {
+    let filename = path
+        .file_name()
+        .map(|f| f.to_string_lossy().to_string())
+        .unwrap_or_else(|| "imported-key".into());
+    let content = std::fs::read_to_string(path)
+        .map_err(|e| format!("Failed to read: {}", e))?;
+    // OpenSSH's implicit lookup: the public
+    // line sits next to the key as `<key>.pub`
+    // and a signed user cert as
+    // `<key>-cert.pub`. Auto-probe and prefill
+    // both when present, and only when they
+    // parse (a stray same-named file must not
+    // poison the field). The public line keeps
+    // the user's trailing comment, which
+    // deriving from the private key would lose.
+    let public = std::fs::read_to_string(
+        format!("{}.pub", path.display()),
+    )
+    .ok()
+    .filter(|p| {
+        ssh_key::PublicKey::from_openssh(p.trim()).is_ok()
+    });
+    let cert = std::fs::read_to_string(
+        format!("{}-cert.pub", path.display()),
+    )
+    .ok()
+    .filter(|c| {
+        ssh_key::Certificate::from_openssh(c.trim()).is_ok()
+    });
+    Ok((filename, content, public, cert))
 }
 
 #[cfg(test)]

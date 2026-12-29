@@ -1,8 +1,24 @@
 # Backups, and getting them off this machine
 
-Oryxis keeps everything in one encrypted vault file. This page is about
-getting a copy of it somewhere else: another disk, a cloud account, a
-Telegram chat, whatever you already trust.
+Cryptimus keeps everything in a vault file, encrypted when it has a master
+password. This page is about getting a copy of it somewhere else: another
+disk, a cloud account, a Telegram chat, whatever you already trust.
+
+**If you copy the files themselves, copy the whole `.oryxis` folder** of your
+home folder. A vault with a master password is two files, the vault and its
+key file:
+
+| Vault | Its two files, in `.oryxis` |
+|---|---|
+| The first one | `vault.db` and `vault.db.key` |
+| Every further one | `vaults/<id>.db` and `vaults/<id>.db.key` |
+| One you keep elsewhere | that file, and the same name plus `.key` beside it |
+
+Either one alone is worthless, and so is the pair without the password: nobody
+can recover it for you. Close Cryptimus first, so nothing is half written, and
+put both back together from the same copy. After you change the password, make
+a new copy: the old pair still opens with the old password. The export below
+avoids all of that.
 
 There are two mechanisms and they answer different questions. Picking
 the wrong one is the main way people end up disappointed, so start

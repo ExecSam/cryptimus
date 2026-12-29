@@ -27,10 +27,12 @@ impl Oryxis {
                     return Task::none();
                 };
                 tracing::warn!(path = %path.display(), "rebuilding the damaged vault");
-                self.vaults.cur_mut().vault_ui.rebuild = VaultRebuild::Running;
+                let ov = self.vaults.cur_mut();
+                ov.vault_ui.rebuild = VaultRebuild::Running;
+                let keys = ov.damaged_keys.clone();
                 Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || oryxis_vault::rebuild_vault(&path))
+                        tokio::task::spawn_blocking(move || oryxis_vault::rebuild_vault(&path, keys.as_ref()))
                             .await
                             .map_err(|e| e.to_string())
                             .and_then(|r| r.map_err(|e| e.to_string()))
@@ -55,7 +57,9 @@ impl Oryxis {
                             ms = report.elapsed_ms,
                             "vault rebuilt"
                         );
-                        self.vaults.cur_mut().vault_ui.rebuild = VaultRebuild::Done { report, restart_failed: false };
+                        let ov = self.vaults.cur_mut();
+                        ov.damaged_keys = None;
+                        ov.vault_ui.rebuild = VaultRebuild::Done { report, restart_failed: false };
                     }
                     Err(e) => {
                         tracing::error!("vault rebuild failed: {e}");
@@ -76,6 +80,13 @@ impl Oryxis {
                     *restart_failed = true;
                 }
                 Task::none()
+            }
+            VaultMessage::RetryVaultOpen => {
+                let ui = &self.vaults.cur().vault_ui;
+                if ui.state != VaultState::Loading || !(ui.open_files_lost || ui.open_busy) {
+                    return Task::none();
+                }
+                self.reopen_vault_file()
             }
             other => crate::dispatch::unrouted(other),
         }

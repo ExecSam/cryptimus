@@ -11,7 +11,7 @@ mode: Zen
 # above the top edge. The emulator adopts the window that opens (see
 # tab-move-windows.ice), which holds the dragged tab alone; the other
 # tab stayed where it was.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -34,15 +34,15 @@ settle 500
 expect "alpha"
 expect "bash (default)"
 
-press (209, 20)
-move (229, 26)
-move (269, 10)
-move (200, -20)
-move (200, -60)
+press (275, 26)
+move (295, 32)
+move (335, 16)
+move (266, -20)
+move (266, -60)
 settle 500
 expect "alpha"
 absent "bash (default)"
-release (200, -60)
+release (266, -60)
 settle 300
 expect "alpha"
 absent "bash (default)"

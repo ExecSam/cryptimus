@@ -18,7 +18,7 @@ mode: Zen
 # whose shell posts a request file into the sandbox's own runtime
 # folder, for the vault the sandbox's device.json registers; the app's
 # deep-link loop claims it within a second.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -31,9 +31,9 @@ expect "New Host"
 click #editor-label
 type "lab-local"
 settle 250
-click (875, 507)
+click "SSH"
 settle 300
-click (875, 470)
+click "Local"
 settle 300
 expect "Local"
 click "Save"

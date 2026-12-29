@@ -1,8 +1,8 @@
 viewport: 1400x900
 mode: Zen
 -----
-# Two-tier host editor, P3 + P4: the create flow carries the preset
-# chips, and an EXISTING host is saved by CLOSING it.
+# Two-tier host editor: the create flow has a Save button, and an
+# EXISTING host is saved by CLOSING it.
 #
 # Rewritten for the close-only contract. The earlier revision persisted
 # on a 700 ms debounce and this test asserted that: the footer legend
@@ -27,12 +27,9 @@ click "Continue without password"
 expect "Create host"
 click "Continue"
 expect "New Host"
-expect "Start from"
-expect "Basic SSH"
-expect "Via bastion"
 click "IP or Hostname"
 type "10.9.8.7"
-click (1190.00, 219.00)
+click #editor-label
 type "PanelHost"
 click "Save"
 settle 500
@@ -42,16 +39,16 @@ settle 300
 click "Edit"
 settle 400
 expect "Edit Host"
-absent "Start from"
 absent "Changes are saved automatically"
 absent "Save"
-click (1190.00, 182.00)
+click #editor-label
 type ctrl+a
 type "RenamedOnClose"
 wait 1100
 settle 300
 expect "PanelHost"
 absent "RenamedOnClose"
-click (1369.00, 72.00)
+# The panel's close arrow, top right.
+click (1376.00, 80.00)
 settle 400
 expect "RenamedOnClose"

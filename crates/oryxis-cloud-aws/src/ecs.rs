@@ -153,11 +153,10 @@ async fn list_one_region(
         for handle in handles {
             match handle.await {
                 Ok((_, Ok(mut services))) => out.append(&mut services),
-                Ok((cluster_name, Err(err))) => {
+                Ok((_, Err(err))) => {
                     tracing::warn!(
                         target = "oryxis_cloud_aws",
                         region = %region,
-                        cluster = %cluster_name,
                         error = %err,
                         "ECS service listing failed for cluster, skipping"
                     );

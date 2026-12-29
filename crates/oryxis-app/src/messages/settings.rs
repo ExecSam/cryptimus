@@ -525,6 +525,10 @@ pub enum SettingsMessage {
     /// Periodic idle check while the vault is unlocked and auto-lock is
     /// enabled; locks when the idle threshold is crossed.
     AutoLockTick,
+    /// The OS session locked, or the machine is suspending or came back
+    /// (`os_lock`): lock what the idle timer would.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    OsLocked,
     AutoReconnectTick,
     ConnectAnimTick,
     LanguageChanged(String),

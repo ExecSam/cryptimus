@@ -28,13 +28,13 @@ impl Oryxis {
         // brand color, so the swatch matches the card / picker chip.
         if self.vaults.cur().icon_picker.for_local_terminal {
             return os_icon::local_shell_os_hint(&self.local_terminal_form.label)
-                .map(|os| os_icon::resolve_icon(Some(&os), OryxisColors::t().accent).1)
+                .map(|os| os_icon::resolve_icon(Some(&os), crate::theme::tile_bg()).1)
                 .unwrap_or(OryxisColors::t().accent);
         }
         self.vaults.cur().icon_picker.for_id
             .and_then(|id| self.vaults.cur().connections.iter().find(|c| c.id == id))
             .and_then(|c| c.detected_os.as_deref())
-            .map(|os| os_icon::resolve_icon(Some(os), OryxisColors::t().accent).1)
+            .map(|os| os_icon::resolve_icon(Some(os), crate::theme::tile_bg()).1)
             .unwrap_or(OryxisColors::t().accent)
     }
 

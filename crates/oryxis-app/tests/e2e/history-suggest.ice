@@ -9,9 +9,8 @@ mode: Zen
 #
 # The history is per saved host, so the fixture is a saved host with the
 # Local protocol and no terminal picked (the default shell): a
-# `PaneOrigin::Host` that opens without a server. The protocol pick
-# list's options are not text-selectable, so the Local row is clicked by
-# coordinates (screenshot `hist-protocol-menu` is where they were read).
+# `PaneOrigin::Host` that opens without a server. The protocol pick list
+# is opened by its current value ("SSH"), then Local is picked.
 #
 # Two sections. The first runs on the harness bash as it comes (no OSC
 # 133 marks): the classic-prompt heuristic reads the echoed line. The
@@ -19,7 +18,7 @@ mode: Zen
 # terminal-copy-last-command.ice does) so the prompt's own B mark places
 # the line, and proves the completion RAN through "Copy Last Command +
 # Output", whose clipboard is the command and its output exactly.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -32,10 +31,9 @@ expect "New Host"
 click #editor-label
 type "lab-local"
 settle 250
-click (875, 507)
+click "SSH"
 settle 300
-screenshot hist-protocol-menu
-click (875, 470)
+click "Local"
 settle 300
 expect "Local"
 click "Save"

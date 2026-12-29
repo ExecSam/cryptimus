@@ -132,7 +132,7 @@ mod imp {
         let icon = load_icon();
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip("Oryxis")
+            .with_tooltip("Cryptimus")
             .with_icon(icon)
             .build()?;
         // Hide the icon at boot; the dispatcher's visibility rule

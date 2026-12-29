@@ -978,6 +978,12 @@ pub(crate) fn modal_overlay_opt<'a>(
             .boxed();
     };
 
+    // An app-level modal leaves the whole title bar clear.
+    let top_reserve = if top_reserve > 0.0 {
+        top_reserve.max(crate::views::tab_bar::BAR_HEIGHT + 1.0)
+    } else {
+        0.0
+    };
     let scrim_fill = container(Space::new())
         .width(Length::Fill)
         .height(Length::Fill)

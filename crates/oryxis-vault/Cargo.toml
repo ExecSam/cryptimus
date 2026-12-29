@@ -3,6 +3,10 @@ name = "oryxis-vault"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# Makes vault files the way older builds left them. For tests only.
+old-vaults = []
+
 [dependencies]
 oryxis-core = { workspace = true }
 rusqlite = { workspace = true }
@@ -54,9 +58,14 @@ cbc = "0.2"
 des = "0.9"
 md-5 = "0.11"
 hmac = "0.13"
+x25519-dalek = { workspace = true }
 sha1 = "0.11"
 sha2 = "0.11"
 subtle = "2"
+
+# How many names a file goes by, before it is overwritten.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -38,6 +38,8 @@ pub enum HistoryMessage {
     /// install modal when the binary isn't present yet and resumes the
     /// export after the install.
     ExportSessionGif(Uuid),
+    /// The file for a GIF was picked: render the recording into it.
+    GifExportPicked { binary: std::path::PathBuf, body: super::Redacted, path: std::path::PathBuf },
     /// Outcome of a GIF render: `None` = save dialog dismissed (no
     /// toast), `Some(Ok(path))` / `Some(Err(cause))` otherwise.
     GifExportFinished(Option<Result<String, String>>),

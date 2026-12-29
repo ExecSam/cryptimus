@@ -156,112 +156,34 @@ impl Oryxis {
         // glyph + bold label in the accent fill. Lives on the
         // trailing edge of the toolbar so the section header reads
         // exactly like Hosts / Keychain / Snippets / Cloud.
-        let add_btn: Element<'_, Message> = {
-            let fg = OryxisColors::t().button_text;
-            button(
-                container(
-                    dir_row(vec![
-                        text("+").size(13).font(iced::Font {
-                            weight: iced::font::Weight::Bold,
-                            ..iced::Font::new(crate::theme::ui_family())
-                        }).color(fg).boxed(),
-                        Space::new().width(4).boxed(),
-                        text(crate::i18n::t("new_proxy_identity"))
-                            .size(11)
-                            .font(iced::Font {
-                                weight: iced::font::Weight::Bold,
-                                ..iced::Font::new(crate::theme::ui_family())
-                            })
-                            .color(fg)
-                            .boxed(),
-                    ])
-                    .align_y(iced::Alignment::Center),
-                )
-                .center_y(Length::Fixed(24.0))
-                .padding(Padding { top: 0.0, right: 14.0, bottom: 0.0, left: 14.0 }),
-            )
-            .on_press(Message::ProxyIdentity(ProxyIdentityMessage::ShowProxyIdentityForm(None)))
-            .style(|_, status| {
-                let bg = match status {
-                    BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-                    _ => OryxisColors::t().button_bg,
-                };
-                button::Style {
-                    background: Some(Background::Color(bg)),
-                    border: Border { radius: Radius::from(6.0), ..Default::default() },
-                    ..Default::default()
-                }
-            })
-            .boxed()
-        };
+        let add_btn = crate::widgets::header_add(
+            crate::i18n::t("new_proxy_btn"),
+            Message::ProxyIdentity(ProxyIdentityMessage::ShowProxyIdentityForm(None)),
+        );
 
-        // Empty + no form open → polished centered empty state (matches
-        // Hosts / Keychain / Snippets), no toolbar (search hidden + the
-        // "+ New" lives in the CTA).
+        let (search_collapsed, buttons_overflow) = self.toolbar_tiers();
+        self.keynav_toolbar_reset();
+        let mut row_items = if self.vaults.cur().proxy_identity_form.visible {
+            Vec::new()
+        } else {
+            self.page_header_lead(buttons_overflow, add_btn)
+        };
+        self.page_header_search(&mut row_items, search_collapsed);
+        let toolbar = crate::widgets::page_header(row_items);
+
         if self.vaults.cur().proxy_identities.is_empty() && !self.vaults.cur().proxy_identity_form.visible {
+            self.keynav_clear_content();
             let empty = crate::widgets::empty_state(
-                iced_fonts::lucide::router()
-                    .size(32)
-                    .color(OryxisColors::t().text_muted)
-                    .boxed(),
+                crate::ui_icons::Ico::Proxy.view(28.0, OryxisColors::t().text_primary),
                 crate::i18n::t("proxy_identities_empty_title").to_string(),
                 crate::i18n::t("proxy_identities_empty").to_string(),
-                Some((
-                    crate::i18n::t("new_proxy_identity").to_string(),
-                    Message::ProxyIdentity(ProxyIdentityMessage::ShowProxyIdentityForm(None)),
-                )),
+                None,
             );
-            // No toolbar / rows on this path; drop anything recorded
-            // by the previous frame so the keyboard router matches.
-            self.keynav_toolbar_reset();
-            self.keynav_clear_content();
-            return column![empty]
+            return column![toolbar, empty]
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .boxed();
         }
-
-        // Toolbar: search on the leading edge (Fill), action button
-        // trailing. The button hides while the form panel is open (the
-        // panel carries its own Save/Cancel).
-        // Responsive collapse: search yields first, then folds to an icon;
-        // at the narrowest the action moves into the `…` overflow menu.
-        // (The action is gone while the form panel is open.)
-        // `keynav_toolbar_slot` records each rendered action for the
-        // keyboard router (push order == visual order here).
-        let (search_collapsed, buttons_overflow) = self.toolbar_tiers();
-        self.keynav_toolbar_reset();
-        let search_slot = self.vault_search_slot(search_collapsed);
-        let search_slot = if search_collapsed {
-            self.keynav_toolbar_slot(crate::keynav::ToolbarItem::SearchIcon, search_slot)
-        } else {
-            search_slot
-        };
-        let trailing: Element<'_, Message> = if self.vaults.cur().proxy_identity_form.visible {
-            Space::new().height(Length::Fixed(32.0)).boxed()
-        } else if buttons_overflow {
-            self.keynav_toolbar_slot(
-                crate::keynav::ToolbarItem::Overflow,
-                crate::widgets::bounds_reporter(
-                    crate::widgets::toolbar_overflow_icon(matches!(
-                        self.cur_overlay().map(|o| &o.content),
-                        Some(crate::state::OverlayContent::ToolbarOverflow)
-                    )),
-                    self.toolbar_overflow_btn_bounds.clone(),
-                ),
-            )
-        } else {
-            self.keynav_toolbar_slot(crate::keynav::ToolbarItem::Primary, add_btn)
-        };
-        let toolbar = container(
-            dir_row(vec![
-                search_slot,
-                Space::new().width(10).boxed(),
-                trailing,
-            ]).align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 16.0, right: 24.0, bottom: 16.0, left: 24.0 })
-        .width(Length::Fill);
 
         let scroll = scrollable(
             column![list, Space::new().height(24)]
@@ -272,6 +194,8 @@ impl Oryxis {
         // Stable id so the keyboard router can keep the selected row
         // scrolled into view.
         .id(iced::widget::Id::new("proxies-list-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .height(Length::Fill);
 
         // The editor is a right-hand side panel hoisted to `view_main`
@@ -310,7 +234,7 @@ impl Oryxis {
         .id(iced::widget::Id::new("panel-proxy-identity-kind"))
         .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
         .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
-        .padding(10)
+        .padding(crate::widgets::FIELD_PADDING)
         .style(crate::widgets::rounded_pick_list_style);
 
         let pw_placeholder: &str = crate::widgets::password_placeholder(
@@ -345,7 +269,7 @@ impl Oryxis {
                     text_input("home-bastion", &self.vaults.cur().proxy_identity_form.label).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new("panel-proxy-identity-label"))
                         .on_input(|v| Message::ProxyIdentity(ProxyIdentityMessage::ProxyIdentityFormLabelChanged(v)))
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                         .boxed(),
                 ),
@@ -375,7 +299,7 @@ impl Oryxis {
                     ).size(crate::widgets::FIELD_TEXT_SIZE)
                     .id(iced::widget::Id::new("panel-proxy-identity-host"))
                     .on_input(|v| Message::ProxyIdentity(ProxyIdentityMessage::ProxyIdentityFormHostChanged(v)))
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                     .boxed(),
                 ),
@@ -411,7 +335,7 @@ impl Oryxis {
                     ).size(crate::widgets::FIELD_TEXT_SIZE)
                     .id(iced::widget::Id::new("panel-proxy-identity-username"))
                     .on_input(|v| Message::ProxyIdentity(ProxyIdentityMessage::ProxyIdentityFormUsernameChanged(v)))
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                     .boxed(),
                 ),
@@ -454,29 +378,24 @@ impl Oryxis {
         } else {
             crate::i18n::t("new_proxy_identity")
         };
-        let panel_header = container(
-            dir_row(vec![
-                text(title)
-                    .size(crate::widgets::PANEL_TITLE_SIZE)
-                    .color(OryxisColors::t().text_primary)
-                    .boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                crate::widgets::panel_close_button(Message::ProxyIdentity(ProxyIdentityMessage::HideProxyIdentityForm)),
-            ])
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 16.0, right: 16.0, bottom: 12.0, left: 16.0 });
+        let panel_header = crate::widgets::panel_header(
+            title,
+            Vec::new(),
+            Message::ProxyIdentity(ProxyIdentityMessage::HideProxyIdentityForm),
+        );
 
         let form_scroll = scrollable(
             container(col).padding(Padding {
                 top: 0.0,
-                right: 16.0,
+                right: 15.0,
                 bottom: 16.0,
-                left: 16.0,
+                left: 15.0,
             }),
         )
         // Shared id: the keyboard router keeps the selected row in view.
         .id(iced::widget::Id::new("side-panel-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .height(Length::Fill);
 
         // Inline error sits OUTSIDE the scrollable, just above the footer,

@@ -17,7 +17,7 @@ mode: Zen
 # hover-revealed button) lands on nothing until one does. `find` runs
 # that walk without writing a PNG, which is why it is used here instead
 # of the `screenshot` the same problem is usually solved with.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -29,34 +29,33 @@ click "Continue"
 settle 400
 find "Label"
 type "db.example.com"
-# Label input; the create drawer's preset-chip row (P3) sits above the
-# form, so the field is lower than it was pre-chips.
-click (988, 219)
+click #editor-label
 type "db-prod"
 click "Save"
 settle 700
 
-# One local forward, filled by coordinate: these are text_inputs, whose
+# One local forward, filled by field id: these are text_inputs, whose
 # VALUES text selectors cannot see.
 click "Port Forwarding"
 settle 400
-click "New Port Forward"
+click "New forwarding"
 settle 400
 find "Name"
-click (988, 145)
+click #panel-pf-name
 type "db tunnel"
-click (988, 425)
+click #panel-pf-listen-port
 type "8080"
-click (988, 495)
+click #panel-pf-target-host
 type "db.internal"
-click (988, 566)
+click #panel-pf-target-port
 type "5432"
 # "Via host" is a pick_list; its options are not reachable by text
-# selector, so the single entry is clicked where it drops.
-click (822, 283)
+# selector, so the closed picker (which already names the one host) is
+# clicked, then the single entry where it drops.
+click (937, 314)
 settle 300
 find "db-prod"
-click (852, 319)
+click (937, 348)
 settle 300
 click "Save"
 settle 700
@@ -65,10 +64,10 @@ expect "db tunnel"
 # The kebab is hover-revealed (floating-action convention), so the
 # cursor has to be over the card AND the tree rebuilt before the click
 # can land on a button that did not exist a moment ago.
-move (200, 190)
+move (308, 190)
 settle 300
 find "db tunnel"
-click (377, 189)
+click (544, 194)
 settle 400
 # Edit sits beside Delete on purpose: a card menu offering only the
 # destructive action reads like that is all the card can do.
@@ -95,14 +94,14 @@ settle 400
 expect "db tunnel"
 
 # Confirming really removes it. Same kebab, same hover-then-walk dance.
-move (200, 190)
+move (308, 190)
 settle 300
 find "db tunnel"
-click (377, 189)
+click (544, 194)
 settle 600
 click "Delete"
 settle 600
 expect "Remove?"
 click "Remove"
 settle 600
-expect "Forward a port"
+expect "Set up port forwarding"

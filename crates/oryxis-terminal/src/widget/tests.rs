@@ -354,12 +354,12 @@
         let cursor = mouse::Cursor::Available(Point::new(40.0, 40.0));
         assert_eq!(ws.scroll_offset.get(), 0);
 
-        // cell_height defaults to 14.0 * 1.15 = 16.1, so a 10px notch is
+        // cell_height defaults to 14.0 * 1.38 = 19.32, so a 12px notch is
         // sub-cell: one alone must not move (correct), but the second
         // crosses a cell boundary and advances exactly one line, where
         // the old truncation stayed pinned at zero forever.
         let notch = iced::Event::Mouse(mouse::Event::WheelScrolled {
-            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: 10.0 },
+            delta: mouse::ScrollDelta::Pixels { x: 0.0, y: 12.0 },
         });
         let action = view.on_event(&mut ws, &notch, bounds(), cursor);
         assert!(action.is_some(), "the canvas consumes the wheel event");

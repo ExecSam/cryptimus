@@ -148,6 +148,22 @@ fn write_atomic(path: &PathBuf, bytes: &[u8]) -> std::io::Result<()> {
 /// (`is_live_oryxis`) sweeps it.
 pub struct Child;
 
+/// Whether the labels stay out of this process's row. On until the app says
+/// otherwise ([`Child::set_private`]): the row is a plain file, and the
+/// window title or a tab label in it names a host.
+static PRIVATE_ROW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// `state` as it may be written: with nothing but the pid and whether the
+/// window is hidden when the row is private. The menu then says "Main
+/// window (PID n)".
+fn row_for_disk(mut state: InstanceState, private: bool) -> InstanceState {
+    if private {
+        state.title.clear();
+        state.tabs.clear();
+    }
+    state
+}
+
 impl Child {
     fn instance_path() -> Option<PathBuf> {
         instances_dir().map(|d| d.join(format!("{}.json", current_pid())))
@@ -169,9 +185,25 @@ impl Child {
         });
     }
 
+    /// Keep the labels out of the row from the next write on, or let them
+    /// in. Answers whether that changed anything (the row then wants
+    /// writing again).
+    pub fn set_private(private: bool) -> bool {
+        PRIVATE_ROW.swap(private, std::sync::atomic::Ordering::Relaxed) != private
+    }
+
+    /// Take this process's row away at exit, rather than leave it for
+    /// another window's scan to sweep.
+    pub fn unregister() {
+        if let Some(path) = Self::instance_path() {
+            let _ = fs::remove_file(path);
+        }
+    }
+
     /// Replace the on-disk state. The primary picks up the change
     /// on its next TrayPoll scan (~100 ms later).
     pub fn write_state(state: InstanceState) {
+        let state = row_for_disk(state, PRIVATE_ROW.load(std::sync::atomic::Ordering::Relaxed));
         let Some(path) = Self::instance_path() else { return };
         let bytes = match serde_json::to_vec(&state) {
             Ok(b) => b,
@@ -655,6 +687,22 @@ mod tests {
         assert!(!same_image(&dir.join("oryxis-mcp.exe"), own));
         assert!(!same_image(&dir.join("sleep"), own));
         assert!(!same_image(&dir.join("svchost.exe"), own));
+    }
+
+    /// The row is a plain file: with a protected vault open, nothing in it
+    /// may name a host.
+    #[test]
+    fn a_private_row_says_only_that_the_window_is_there() {
+        let state = InstanceState {
+            pid: 7,
+            title: "db01".into(),
+            tabs: vec!["db01".into(), "web01".into()],
+            is_hidden: true,
+        };
+        let row = row_for_disk(state.clone(), true);
+        assert_eq!((row.pid, row.is_hidden), (7, true));
+        assert!(!serde_json::to_string(&row).unwrap().contains("01"));
+        assert_eq!(row_for_disk(state.clone(), false), state);
     }
 
     /// The probe compares against THIS binary's name, so the running

@@ -23,7 +23,7 @@ mode: Zen
 # "(unbound)" text): the second one with the list at the top, under the
 # preset selector, which is why the viewport is taller than the default
 # (`shortcuts-unbound-verbs.ice` clicks the same chip).
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle 250
@@ -31,31 +31,37 @@ click "Type IP or Hostname"
 type "web01"
 click "Continue"
 settle 250
-click "My Server"
+click "Label"
 type "web01"
 click "Save"
 settle 250
 expect "web01"
-# Toolbar gear (icon only, no text selector).
-click (1175, 64)
+# Settings, from the burger menu (icon only, no text selector).
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 settle
 click "Shortcuts"
 settle
 expect "Connect in New Window"
 expect "Move tab to new window"
-click (251, 784)
+click (245, 814)
 settle 250
 expect "Press a key or mouse button…"
 type ctrl+enter
 settle 250
 expect "Reset"
+# The table shows the override on the "Move tab to new window" row, not
+# on the unbound row above it ("Duplicate in New Window").
+order "Move tab to new window" "Reset" "Rename Tab"
 # A second session: the override is read back, the factory chord stays.
 reset
 settle
 expect "web01"
-expect "Search hosts or quick connect (user@host)..."
+expect "Find a host or ssh user@hostname..."
 # The picker, from a shell tab: the chord opens window 2 with web01
-# alone, and window 1 keeps Home plus the shell.
+# alone, and window 1 keeps the shell.
 # A PTY lives from here on, so no instruction settles on its own:
 # cap the per-instruction wait (20 s by default) like the other
 # shell tests do.
@@ -79,19 +85,26 @@ type ctrl+enter
 settle 900
 expect "web01"
 absent "bash (default)"
+# A failed dial's page holds back the next one until it is answered: close
+# it, or the card's chord below opens a window that dials nothing.
+wait "Start over"
+click "Close"
+settle 250
 window 1
 settle 250
 expect "bash (default)"
 absent "web01"
-# The card, from the hosts screen: Home, ring the card, chord.
-click (57, 20)
+# The card, from the hosts screen: the Vaults tab, ring the card, chord.
+click "Vaults"
 settle 250
-expect "Search hosts or quick connect (user@host)..."
+expect "Find a host or ssh user@hostname..."
 type tab
 type tab
 settle 250
 type ctrl+enter
 settle 900
-expect "web01"
-absent "Search hosts or quick connect"
+expect "SSH web01:22"
+# Not the hosts screen (`absent` never sees a field's placeholder, so the
+# toolbar button stands for it).
+absent "New host"
 absent "bash (default)"

@@ -41,26 +41,13 @@ impl Oryxis {
                     .unwrap_or_else(|| host.to_string());
                 let body = render_history_txt(&label, &self.vaults.cur().command_history);
                 let default_name = format!("oryxis-history-{}.txt", crate::util::sanitize_file_stem(&label));
-                return Task::perform(
-                    tokio::task::spawn_blocking(move || {
-                        let path = rfd::FileDialog::new()
-                            .set_title(crate::i18n::t("command_history_export_title"))
-                            .set_file_name(&default_name)
-                            .add_filter("Text", &["txt"])
-                            .save_file()?;
-                        Some(
-                            std::fs::write(&path, body)
-                                .map(|_| path.display().to_string())
-                                .map_err(|e| e.to_string()),
-                        )
-                    }),
-                    |res| match res {
-                        Ok(Some(outcome)) => Message::CommandHistory(CommandHistoryMessage::CommandHistoryExported(outcome)),
-                        // Dialog dismissed or the blocking task died:
-                        // nothing to report.
-                        _ => Message::NoOp,
-                    },
-                );
+                let dialog = rfd::FileDialog::new()
+                    .set_title(crate::i18n::t("command_history_export_title"))
+                    .set_file_name(&default_name)
+                    .add_filter("Text", &["txt"]);
+                return self.save_export(dialog, body, |done| {
+                    Message::CommandHistory(CommandHistoryMessage::CommandHistoryExported(done))
+                });
             }
             CommandHistoryMessage::CommandHistoryExported(result) => {
                 return match result {
@@ -521,7 +508,7 @@ fn render_history_txt(
 ) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "# Oryxis command history: {label}\n# Exported {}\n\n",
+        "# Cryptimus command history: {label}\n# Exported {}\n\n",
         chrono::Utc::now().to_rfc3339()
     ));
     for e in entries.iter().rev() {

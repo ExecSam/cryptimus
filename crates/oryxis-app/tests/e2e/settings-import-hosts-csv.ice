@@ -8,7 +8,10 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 expect "Create host"
-click (1175, 64)
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 expect "Security & Privacy"
 click "Security & Privacy"
 settle 400

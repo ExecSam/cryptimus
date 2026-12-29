@@ -4957,11 +4957,10 @@ dependencies = [
 [[package]]
 name = "libsqlite3-sys"
 version = "0.39.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14a5f01b87b92705d07b433c06f96cbc764637d81a0bffb5734ce17cf0f9a2b3"
 dependencies = [
  "cc",
  "pkg-config",
+ "sqlite3mc-src",
  "vcpkg",
 ]
 
@@ -6122,6 +6121,7 @@ dependencies = [
  "hickory-resolver",
  "iced",
  "iced_fonts",
+ "iced_renderer",
  "iced_runtime",
  "iced_test",
  "idna",
@@ -6204,17 +6204,21 @@ name = "oryxis-biometric"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "chacha20poly1305",
  "core-foundation 0.10.1",
  "core-foundation-sys",
+ "getrandom 0.4.3",
+ "hkdf 0.13.0",
  "keyring",
  "objc2",
  "objc2-foundation",
  "objc2-local-authentication",
  "pollster",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tracing",
  "windows",
- "windows-future",
+ "zeroize",
 ]
 
 [[package]]
@@ -6713,6 +6717,8 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "uuid",
+ "windows-sys 0.61.2",
+ "x25519-dalek",
  "zeroize",
 ]
 
@@ -8037,12 +8043,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67e3803f97b999e80cbf7c6ecdd07a8102204d92e1633cf48783720c521196bd"
 dependencies = [
  "bytemuck",
+ "gif",
+ "image-webp",
  "log",
  "pico-args",
  "rgb",
  "svgtypes",
  "tiny-skia",
  "usvg",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -9210,6 +9219,12 @@ dependencies = [
  "rsqlite-vfs",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "sqlite3mc-src"
+version = "208.0.0+sqlite3mc-2.8.0-sqlite-3.54.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f66b8c77e5e072e11de15aabd96ca0569f57dd0f405cb12a63460f7e695d503d"
 
 [[package]]
 name = "ssh-cipher"

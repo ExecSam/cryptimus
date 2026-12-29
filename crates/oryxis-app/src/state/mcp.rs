@@ -60,21 +60,4 @@ pub(crate) struct McpState {
     /// A detection task is in flight (the row says "checking" instead
     /// of "not detected" meanwhile).
     pub(crate) detecting: bool,
-    /// Consent flag (persisted as the `mcp_config_vault_pw` setting): the
-    /// user confirmed their master password and wants it embedded in the
-    /// client config as `ORYXIS_VAULT_PASSWORD`. The password itself is
-    /// never stored here; it is read from `Oryxis.master_password` at
-    /// snippet/install time, so a vault lock naturally revokes access.
-    pub(crate) include_vault_password: bool,
-    /// Buffer of the master-password confirm input; `Some` while the
-    /// confirm row is open. Swept on vault lock like every typed secret.
-    pub(crate) vault_pw_prompt: Option<String>,
-    /// The last confirm attempt failed (wrong password).
-    pub(crate) vault_pw_error: bool,
-    /// Outcome of the last "Remove" of the embedded vault password:
-    /// `Ok(())` once the on-disk config(s) were scrubbed, `Err(msg)` if a
-    /// rewrite failed (so the UI never claims a revoke that left the
-    /// plaintext credential behind). Distinct from `install_status` so a
-    /// removal never renders install-success text.
-    pub(crate) vault_pw_strip_status: Option<Result<(), String>>,
 }

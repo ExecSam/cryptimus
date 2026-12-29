@@ -314,8 +314,10 @@ pub(crate) fn detect_highlights(
 ) -> Vec<Highlight> {
     let ip_color = palette.ansi[5];   // magenta
     let url_color = palette.ansi[4];  // blue
-    let path_color = palette.ansi[6]; // cyan
-    let num_color = palette.ansi[5];  // magenta, same as IP, easy scan
+    // Found for the click and privacy passes, but left the text's own
+    // colour: only addresses and links stand out.
+    let path_color = palette.foreground;
+    let num_color = palette.foreground;
 
     let mut highlights = Vec::new();
     // Set by a row whose URL ran into the wrap margin, read by the row

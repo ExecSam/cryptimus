@@ -587,10 +587,10 @@ pub(crate) struct AppPrefs {
     /// the selected option" opt-in; Settings > Security exposes it so
     /// the dialog can be brought back.
     pub(crate) manual_lock_action: String,
-    /// Opt-in local unlock via the OS biometric / keystore. When on, a
-    /// successful password unlock stores the master password under OS
-    /// protection (Windows Hello / Touch ID / login keyring) so the lock
-    /// screen can release it after a presence check. Persisted as
+    /// Opt-in local unlock via the OS biometric / keystore. When on, the
+    /// master password is stored under OS protection (a Windows Hello key,
+    /// the macOS Keychain, the Linux login keyring) so the lock screen can
+    /// release it (see `oryxis-biometric`). Persisted as
     /// `biometric_unlock_enabled` (off by default). NOT SSH auth; the
     /// vault stays encrypted with the password-derived key either way.
     pub(crate) biometric_unlock_enabled: bool,
@@ -684,7 +684,7 @@ impl Default for AppPrefs {
             smart_tabs: true,
             smart_long_secs: 10,
             confirm_close_session_tab: false,
-            show_status_bar: true,
+            show_status_bar: false,
             status_show_version: true,
             status_show_connection: true,
             status_show_latency: false,
@@ -697,7 +697,7 @@ impl Default for AppPrefs {
             monitor_status_bar: false,
             host_view_mode: crate::state::HostViewMode::default(),
             monitor_dash_list_view: false,
-            card_accent_glass: true,
+            card_accent_glass: false,
             show_host_address: false,
             show_tab_host_address: false,
             tab_close_button_side: "left".into(),
@@ -711,11 +711,11 @@ impl Default for AppPrefs {
             tab_number_style: "off".into(),
             tab_double_click: "off".into(),
             show_tab_status_dot: true,
-            tab_accent_line: true,
-            tab_accent_wash: true,
+            tab_accent_line: false,
+            tab_accent_wash: false,
             tab_accent_text: true,
-            tab_accent_color: "host".into(),
-            tab_fill_style: "gradient".into(),
+            tab_accent_color: "app".into(),
+            tab_fill_style: "solid".into(),
             tab_bar_position: "top".into(),
             inactive_tab_style: "none".into(),
             tab_width_mode: "adaptive".into(),
@@ -729,9 +729,9 @@ impl Default for AppPrefs {
             monitor_dash_live_only: false,
             tmux_manager: false,
             ssh_connection_reuse: true,
-            nav_orientation: "horizontal".into(),
-            nav_rail_expanded: false,
-            default_host_icon: "circular".into(),
+            nav_orientation: "vertical".into(),
+            nav_rail_expanded: true,
+            default_host_icon: "rounded".into(),
             keepalive_interval: "30".into(),
             ssh_session_timeout: "30".into(),
             default_agent_forwarding: false,
@@ -769,7 +769,10 @@ impl Default for AppPrefs {
             sftp_op_timeout: "30".into(),
             auto_reconnect: true,
             max_reconnect_attempts: "5".into(),
-            auto_lock_minutes: "0".into(),
+            // On by default: it only ever arms on a vault with a master
+            // password (`OpenVault::auto_lock_armed`). A stored choice, off
+            // included, replaces it at load.
+            auto_lock_minutes: "10".into(),
             manual_lock_action: "ask".into(),
             // Overwritten by `boot` right after this, which probed before the unlock, so the lock screen can offer it.
             biometric_unlock_enabled: false,

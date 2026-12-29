@@ -1164,6 +1164,7 @@ fn export_and_import_refuse_a_locked_vault() {
         import_vault(&vault, &data, "export-pw", &ExportSelection::all(), None),
         Err(VaultError::Locked)
     ));
+    vault.unlock("testpass123").unwrap();
     assert!(vault.list_connections().unwrap().len() == 1, "locked import must write nothing");
 }
 
@@ -1296,4 +1297,102 @@ fn import_target_folder_must_be_an_existing_manual_group() {
     target.save_group(&dynamic).unwrap();
     import_vault(&target, &data, "pw", &ExportSelection::all(), Some(dynamic.id)).unwrap();
     assert_eq!(target.list_connections().unwrap()[0].group_id, None);
+}
+
+/// A vault with two hosts (one with a login script of its own), a key
+/// and two snippets.
+fn vault_to_pick_from() -> (VaultStore, Connection, Connection, Snippet, Snippet) {
+    let vault = unlocked_vault();
+    let web = Connection::new("web", "192.0.2.10");
+    let mut db = Connection::new("db", "192.0.2.20");
+    let script = oryxis_core::models::login_script::LoginScript::new("db login");
+    db.login_script_id = Some(script.id);
+    vault.save_login_script(&script).unwrap();
+    vault.save_connection(&web, Some("web-secret")).unwrap();
+    vault.save_connection(&db, Some("db-secret")).unwrap();
+    let deploy = Snippet::new("deploy", "make deploy");
+    let restart = Snippet::new("restart", "systemctl restart app");
+    vault.save_snippet(&deploy).unwrap();
+    vault.save_snippet(&restart).unwrap();
+    (vault, web, db, deploy, restart)
+}
+
+#[test]
+fn export_leaves_out_the_unticked_records() {
+    use crate::portable::*;
+    let (vault, web, db, deploy, restart) = vault_to_pick_from();
+    let listed = preview_export(&vault).unwrap();
+    assert_eq!(listed.items_of(ExportCategory::Connections).count(), 2);
+
+    let mut selection = ExportSelection::all();
+    selection.toggle_item(ExportCategory::Connections, db.id, &listed);
+    selection.toggle_item(ExportCategory::Snippets, restart.id, &listed);
+    assert_eq!(listed.selected(ExportCategory::Connections, &selection), 1);
+    let data = export_vault(
+        &vault,
+        "pw",
+        ExportOptions { include_private_keys: false, filter: ExportFilter::All, selection },
+    )
+    .unwrap();
+
+    // Not merely unlisted: the unticked host's script is not in there.
+    let inside = inspect_export(&data, "pw").unwrap();
+    let ids: Vec<_> = inside.items.iter().map(|i| i.id).collect();
+    assert!(ids.contains(&web.id) && ids.contains(&deploy.id));
+    assert!(!ids.contains(&db.id) && !ids.contains(&restart.id));
+
+    let other = unlocked_vault();
+    import_vault(&other, &data, "pw", &inside.default_selection(), None).unwrap();
+    assert_eq!(other.list_connections().unwrap().len(), 1);
+    assert_eq!(other.list_snippets().unwrap().len(), 1);
+    assert!(other.list_login_scripts().unwrap().is_empty());
+    assert_eq!(other.get_connection_password(&web.id).unwrap().as_deref(), Some("web-secret"));
+}
+
+#[test]
+fn import_applies_only_the_ticked_records() {
+    use crate::portable::*;
+    let (vault, web, db, _, _) = vault_to_pick_from();
+    let data = export_vault(
+        &vault,
+        "pw",
+        ExportOptions { include_private_keys: false, filter: ExportFilter::All, selection: ExportSelection::all() },
+    )
+    .unwrap();
+    let inside = inspect_export(&data, "pw").unwrap();
+    let mut selection = ExportSelection::none();
+    // One host out of a category that is off: that host alone.
+    selection.toggle_item(ExportCategory::Connections, db.id, &inside);
+
+    let other = unlocked_vault();
+    import_vault(&other, &data, "pw", &selection, None).unwrap();
+    let hosts = other.list_connections().unwrap();
+    assert_eq!(hosts.iter().map(|c| c.id).collect::<Vec<_>>(), vec![db.id]);
+    assert!(other.list_snippets().unwrap().is_empty());
+    assert_eq!(other.list_login_scripts().unwrap().len(), 1);
+
+    // A second pass brings the other one without touching the first.
+    selection.toggle_item(ExportCategory::Connections, web.id, &inside);
+    import_vault(&other, &data, "pw", &selection, None).unwrap();
+    assert_eq!(other.list_connections().unwrap().len(), 2);
+}
+
+#[test]
+fn a_category_box_follows_its_records() {
+    use crate::portable::*;
+    let (vault, web, db, _, _) = vault_to_pick_from();
+    let listed = preview_export(&vault).unwrap();
+    let hosts = ExportCategory::Connections;
+    let mut selection = ExportSelection::all();
+    // Unticking every record turns the box off, and leaves no residue.
+    selection.toggle_item(hosts, web.id, &listed);
+    selection.toggle_item(hosts, db.id, &listed);
+    assert!(!selection.get(hosts) && selection.excluded.is_empty());
+    // Ticking the box takes all; from a part of them it takes the rest.
+    selection.toggle_category(hosts, &listed);
+    selection.toggle_item(hosts, web.id, &listed);
+    selection.toggle_category(hosts, &listed);
+    assert_eq!(listed.selected(hosts, &selection), 2);
+    selection.toggle_category(hosts, &listed);
+    assert_eq!(listed.selected(hosts, &selection), 0);
 }

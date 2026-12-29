@@ -78,8 +78,8 @@ that the app composes.
 | `oryxis-serial` | Serial console sessions: COM / `/dev/tty*`, configurable baud, framing, flow control, line endings, local echo |
 | `oryxis-zmodem` | ZMODEM transfer engine: auto-detects `sz` / `rz` on the byte stream over SSH, Telnet and serial |
 | `oryxis-archive` | SFTP archive operations: remote `tar` / `unzip` / `zip` command synthesis with safe quoting (POSIX + Windows), local zip / tar.gz codecs, zip central-directory browsing over ranged reads |
-| `oryxis-vault` | Encrypted vault: SQLite + Argon2id + ChaCha20-Poly1305 per-field + session logs / recordings + `.oryxis` export/import; the device store (`device.json`: device-level settings and the registry of vaults) |
-| `oryxis-biometric` | Biometric / OS-keyring app unlock: Windows Hello, macOS Touch ID (Keychain user presence), Linux Secret Service |
+| `oryxis-vault` | Encrypted vault: SQLite, sealed as a whole when it has a master password (`store/sealed.rs`, its key in `<vault>.key`, `store/keyfile.rs`) + ChaCha20-Poly1305 per secret + session logs / recordings + `.oryxis` export/import; the device store (`device.json`: device-level settings and the registry of vaults) |
+| `oryxis-biometric` | Biometric / OS-keyring app unlock: Windows Hello (the password is encrypted under a key derived from a Hello signature, `wrap.rs`), macOS login Keychain behind an app-side Touch ID prompt, Linux Secret Service |
 | `oryxis-sync` | P2P sync engine: QUIC (quinn) + mDNS + STUN + signaling + HTTP relay fallback + Ed25519/X25519 + LWW conflict resolution; the encrypted snapshot every file transport writes, and the cloud transports (`cloud`: a OneDrive or Dropbox app folder, a GitHub repository) with one round and a compare-and-swap per provider |
 | `oryxis-oauth` | OAuth for a desktop app with no server of its own: the authorization code with PKCE answered at a loopback port (RFC 8252), the device authorization grant (RFC 8628), and the token requests around them. Knows no provider: the RDP Entra login and the cloud sync transports bring their endpoints |
 | `oryxis-relay` | Self-hostable signaling + relay HTTP server (axum + in-memory queues) |
@@ -114,8 +114,8 @@ that the app composes.
 | AI | reqwest + Anthropic / OpenAI-compatible / Gemini APIs |
 | MCP | JSON-RPC 2.0 over stdio |
 | P2P Sync | quinn (QUIC), mDNS, STUN, HTTP relay fallback, Ed25519/X25519, XChaCha20-Poly1305 |
-| Encryption at rest | Argon2id + ChaCha20-Poly1305 |
-| Storage | SQLite (rusqlite) |
+| Encryption at rest | Argon2id + ChaCha20-Poly1305: the whole file (SQLite3 Multiple Ciphers) and each secret in it |
+| Storage | SQLite (rusqlite over `vendor/libsqlite3-sys`, which builds SQLite3 Multiple Ciphers) |
 | Async | Tokio |
 
 ## Design notes
@@ -123,8 +123,15 @@ that the app composes.
 - **No Electron, no webview.** The whole UI is a single native binary;
   optional capabilities (cloud providers, MCP server) are downloaded on
   demand as signed subprocess plugins so the core stays small.
-- **Secrets are per-field encrypted.** Credentials never live in plaintext
-  columns; structural tests enforce it.
+- **A password means an encrypted file.** A vault with a master password is
+  sealed page by page under a random key; the password only wraps that key in
+  the key file beside the vault, so changing it rewrites a few hundred bytes.
+  Converting between plain and sealed makes a complete copy, compares it and
+  renames it into place; the app does it on a worker with everything else that
+  holds the file closed (`dispatch_vault/convert.rs`). A locked vault has no
+  open handle at all, and says so to the MCP server with a marker file.
+- **Secrets are also encrypted per field.** Credentials never live in plaintext
+  columns, in a vault without a password included; structural tests enforce it.
 - **The vault is the source of truth.** Sync, export and the MCP server all
   read through the same store; nothing bypasses it.
 - **Plugins are sandboxed by process.** Cloud providers speak line-delimited

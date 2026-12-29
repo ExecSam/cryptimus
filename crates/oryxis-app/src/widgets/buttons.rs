@@ -1,5 +1,31 @@
 //! UI helper widgets: buttons. Split out of widgets/mod.rs.
 
+/// A 36px neutral button with a bold label ("Show logs", "Select host").
+pub(crate) fn soft_button<'a>(label: String, msg: Message) -> Element<'a, Message> {
+    button(
+        text(label)
+            .size(14)
+            .line_height(1.0)
+            .font(crate::theme::system_ui_bold())
+            .color(OryxisColors::t().text_primary),
+    )
+    .on_press(msg)
+    .padding(Padding { top: 11.0, right: 16.0, bottom: 11.0, left: 16.0 })
+    .style(|_, status| {
+        let c = OryxisColors::t();
+        let bg = crate::theme::mix(c.bg_surface, c.bg_selected, 0.4);
+        button::Style {
+            background: Some(Background::Color(match status {
+                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed => c.bg_selected,
+                _ => bg,
+            })),
+            border: Border { radius: Radius::from(10.0), ..Default::default() },
+            ..Default::default()
+        }
+    })
+    .boxed()
+}
+
 use iced::Widget as _;
 use super::*;
 /// Wide call-to-action button, Semibold label, theme-defined
@@ -236,34 +262,4 @@ pub(crate) fn styled_icon_button<'a>(
         }
     })
     .boxed()
-}
-
-/// THE close (×) of a side panel's header: one size, the hit area every
-/// panel shares, hover and press feedback on the background with the
-/// glyph brightening, and the "Close" tooltip an icon-only control owes.
-/// Not a keyboard row by design (Esc owns panel close); a row remover
-/// (the small red × beside a list entry) is another control.
-pub(crate) fn panel_close_button<'a>(msg: Message) -> Element<'a, Message> {
-    let btn = button(
-        container(text("\u{00D7}").size(18).line_height(1.0))
-            .center_x(Length::Fixed(26.0))
-            .center_y(Length::Fixed(26.0)),
-    )
-    .padding(0)
-    .on_press(msg)
-    .style(|_, status| {
-        let c = OryxisColors::t();
-        let (bg, fg) = match status {
-            button::Status::Hovered => (c.bg_hover, c.text_primary),
-            button::Status::Pressed => (c.bg_selected, c.text_primary),
-            _ => (Color::TRANSPARENT, c.text_muted),
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: fg,
-            border: Border { radius: Radius::from(6.0), ..Default::default() },
-            ..Default::default()
-        }
-    });
-    crate::views::terminal::icon_tooltip(btn.boxed(), crate::i18n::t("close"))
 }

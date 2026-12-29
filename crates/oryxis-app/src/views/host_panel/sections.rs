@@ -65,59 +65,67 @@ impl Oryxis {
             HostEditorSection::Integration => iced_fonts::lucide::blocks(),
             HostEditorSection::Terminal => iced_fonts::lucide::terminal(),
         };
-        let mut header_col = column![
-            dir_row(vec![
-                chevron.size(14).color(OryxisColors::t().text_muted).boxed(),
-                Space::new().width(8).boxed(),
-                glyph.size(13).color(OryxisColors::t().text_secondary).boxed(),
-                Space::new().width(7).boxed(),
-                text(t(section.title_key()))
-                    .size(13)
-                    .color(OryxisColors::t().text_secondary)
-                    .boxed(),
-                Space::new().width(Length::Fill).boxed(),
-            ])
-            .align_y(iced::Alignment::Center),
+        // Closed, a section reads as one more option of the card: its
+        // name, and what it holds on the trailing edge.
+        let c = OryxisColors::t();
+        let summary = (!open).then(|| summary_line(self.hp_section_summary(section))).flatten();
+        let mut cells = vec![
+            glyph.size(14).color(c.text_muted).boxed(),
+            Space::new().width(7).boxed(),
+            text(t(section.title_key()))
+                .size(crate::widgets::FIELD_TEXT_SIZE)
+                .color(if open { c.text_primary } else { c.text_secondary })
+                .wrapping(iced::widget::text::Wrapping::None)
+                .boxed(),
+            Space::new().width(10).boxed(),
+            container(
+                text(summary.unwrap_or_default())
+                    .size(12)
+                    .color(c.accent)
+                    .wrapping(iced::widget::text::Wrapping::None),
+            )
+            .width(Length::Fill)
+            .align_x(if crate::i18n::is_rtl_layout() {
+                iced::alignment::Horizontal::Left
+            } else {
+                iced::alignment::Horizontal::Right
+            })
+            .clip(true)
+            .boxed(),
         ];
-        if !open {
-            let summary = summary_line(self.hp_section_summary(section));
-            if let Some(summary) = summary {
-                // Accent, not muted: the line flags configured state,
-                // and it must not read like a description.
-                header_col = header_col.push(
-                    container(
-                        text(summary).size(11).color(OryxisColors::t().accent),
-                    )
-                    // Align under the title, past the chevron + glyph.
-                    .padding(Padding { top: 4.0, right: 0.0, bottom: 0.0, left: 42.0 }).boxed(),
-                );
-            }
-        }
+        cells.push(Space::new().width(6).boxed());
+        cells.push(chevron.size(14).color(c.text_muted).boxed());
         let header: Element<'a, Message> = self.panel_nav_slot(
             crate::keynav::RowAction::activate(toggle.clone()),
-            6.0,
-            button(container(header_col).width(Length::Fill))
-                .on_press(toggle)
-                .width(Length::Fill)
-                .padding(Padding { top: 6.0, right: 6.0, bottom: 6.0, left: 6.0 })
-                .style(|_, status| {
-                    let bg = match status {
-                        BtnStatus::Hovered | BtnStatus::Pressed => OryxisColors::t().bg_selected,
-                        _ => Color::TRANSPARENT,
-                    };
-                    button::Style {
-                        background: Some(Background::Color(bg)),
-                        border: Border { radius: Radius::from(6.0), ..Default::default() },
-                        ..Default::default()
-                    }
-                })
-                .boxed(),
+            crate::widgets::INPUT_RADIUS,
+            button(
+                container(dir_row(cells).align_y(iced::Alignment::Center))
+                    .center_y(Length::Fixed(36.0))
+                    .width(Length::Fill),
+            )
+            .on_press(toggle)
+            .width(Length::Fill)
+            .padding(Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 10.0 })
+            .style(|_, status| button::Style {
+                background: matches!(status, BtnStatus::Hovered | BtnStatus::Pressed)
+                    .then(|| Background::Color(OryxisColors::t().bg_hover)),
+                border: Border {
+                    radius: Radius::from(crate::widgets::INPUT_RADIUS),
+                    color: OryxisColors::t().bg_selected,
+                    width: 1.0,
+                },
+                ..Default::default()
+            })
+            .boxed(),
         );
         let mut col = column![header];
         if open {
-            col = col.push(Space::new().height(GROUP_GAP).boxed()).push(body());
+            col = col
+                .push(Space::new().height(GROUP_GAP).boxed())
+                .push(body())
+                .push(Space::new().height(GROUP_GAP).boxed());
         }
-        panel_section(col)
+        col.width(Length::Fill).boxed()
     }
 
     /// The non-default values a closed `section` header must not hide:
@@ -303,76 +311,6 @@ impl Oryxis {
             }
         }
         tokens
-    }
-
-    /// Create-flow starting points (P3): a row of one-shot chips under
-    /// the panel header, new-host flow only. Each chip prepares the
-    /// form for a common shape of host (`HostEditorPreset`); none is a
-    /// persisted mode, so there is no selected state, they are verbs.
-    /// Built (= keyboard-recorded) before the form fields, matching
-    /// their on-screen position above the scroll.
-    pub(super) fn hp_preset_row(&self) -> Element<'_, Message> {
-        use crate::state::HostEditorPreset as P;
-        let chip = |app: &Self, preset: P| -> Element<'_, Message> {
-            let icon = match preset {
-                P::BasicSsh => iced_fonts::lucide::server(),
-                P::ViaBastion => iced_fonts::lucide::route(),
-                P::Cloud => iced_fonts::lucide::cloud(),
-            };
-            let msg = Message::Editor(EditorMessage::EditorPresetPicked(preset));
-            app.panel_nav_slot(
-                crate::keynav::RowAction::activate(msg.clone()),
-                4.0,
-                button(
-                    dir_row(vec![
-                        icon.size(13).color(OryxisColors::t().text_secondary).boxed(),
-                        Space::new().width(6).boxed(),
-                        text(t(preset.label_key()))
-                            .size(12)
-                            .color(OryxisColors::t().text_secondary)
-                            .boxed(),
-                    ])
-                    .align_y(iced::Alignment::Center),
-                )
-                .on_press(msg)
-                .padding(Padding { top: 5.0, right: 10.0, bottom: 5.0, left: 10.0 })
-                .style(|_, status| {
-                    let bg = match status {
-                        button::Status::Hovered | button::Status::Pressed => {
-                            OryxisColors::t().bg_hover
-                        }
-                        _ => OryxisColors::t().bg_surface,
-                    };
-                    button::Style {
-                        background: Some(Background::Color(bg)),
-                        border: Border {
-                            radius: Radius::from(14.0),
-                            width: 1.0,
-                            color: OryxisColors::t().border,
-                        },
-                        ..Default::default()
-                    }
-                })
-                .boxed(),
-            )
-        };
-        container(
-            dir_row(vec![
-                text(t("editor_preset_heading"))
-                    .size(11)
-                    .color(OryxisColors::t().text_muted)
-                    .boxed(),
-                Space::new().width(8).boxed(),
-                chip(self, P::BasicSsh),
-                Space::new().width(6).boxed(),
-                chip(self, P::ViaBastion),
-                Space::new().width(6).boxed(),
-                chip(self, P::Cloud),
-            ])
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 0.0, right: 16.0, bottom: 10.0, left: 16.0 })
-        .boxed()
     }
 }
 

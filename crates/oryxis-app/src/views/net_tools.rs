@@ -117,6 +117,8 @@ impl Oryxis {
                     .width(Length::Fill),
             )
             .id(iced::widget::Id::new("net-tools-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .height(Length::Fill),
         )
         .width(Length::Fill)

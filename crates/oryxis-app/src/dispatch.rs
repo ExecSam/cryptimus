@@ -53,7 +53,10 @@ impl Oryxis {
         #[cfg(target_os = "windows")]
         crate::tray_beat::note_message(&message);
         let sessions = self.terminal_count();
-        let mut task = self.update_here(message);
+        let mut task = match self.lock_overdue_vaults() {
+            None => self.update_here(message),
+            Some(locks) => Task::batch([locks, self.update_here(message)]),
+        };
         if self.terminal_count() < sessions {
             task = Task::batch([task, crate::heap::release_soon()]);
         }
@@ -109,7 +112,11 @@ impl Oryxis {
         // `mouse_interest` on, which is what streams the CursorMoved
         // messages both checks read; the global left-release message
         // disarms below, so a finished click can never fire either.
-        let drag_out_started: Option<Task<Message>> = self.advance_drag_out();
+        let drag_out_started: Option<Task<Message>> = if self.vaults.window_unlocked() {
+            self.advance_drag_out()
+        } else {
+            None
+        };
         // A drag-out released back INSIDE the window comes back to us
         // as an ordinary OS drop, and a LOCAL payload (real paths, the
         // one format the OS drop path understands) would then be
@@ -132,6 +139,16 @@ impl Oryxis {
             self.drag_out_echo.swap_remove(i);
             return drag_out_started.unwrap_or_else(Task::none);
         }
+        // The open key panel takes a dropped file as the key to import.
+        let message = match message {
+            Message::Sftp(SftpMessage::SftpFileDropped(path))
+                if self.vaults.cur().panels.key_panel =>
+            {
+                self.os_drop_hover = false;
+                Message::Keys(crate::app::KeysMessage::KeyFileDropped(path))
+            }
+            other => other,
+        };
         // Any user input event resets the auto-lock idle clock of the
         // window's vault.
         // These are the raw-event messages `subscription.rs` maps from
@@ -230,7 +247,12 @@ impl Oryxis {
         self.claim_floats(floats_before);
         // This machine's clipboard, handed to a desktop about to get the
         // keyboard in this window (see `remote_desktop_clipboard_sync`).
-        let task = match self.remote_desktop_clipboard_sync() {
+        let clip = if self.vaults.window_unlocked() {
+            self.remote_desktop_clipboard_sync()
+        } else {
+            Task::none()
+        };
+        let task = match clip {
             clip if clip.units() == 0 => task,
             clip => Task::batch([task, clip]),
         };
@@ -315,10 +337,14 @@ impl Oryxis {
         // check.
         // Each open vault has its own queue; one dial in flight across
         // all of them (the prompt slots are the app's).
-        extra.extend(self.on_each_open_vault(Self::advance_launch_dials));
+        extra.extend(self.on_each_open_vault(|app| {
+            app.vaults.cur().unlocked().then(|| app.advance_launch_dials()).flatten()
+        }));
         // A batch connect from the host list (issue #230) drains the same
         // way and under the same in-flight rule, one dial at a time.
-        extra.extend(self.on_each_open_vault(Self::advance_batch_dials));
+        extra.extend(self.on_each_open_vault(|app| {
+            app.vaults.cur().unlocked().then(|| app.advance_batch_dials()).flatten()
+        }));
         // A snippet run whose pane went away (closed, its tab torn down)
         // ends with it, whichever path closed the pane; one waiting on
         // the Save Output dialog goes on once it is answered.
@@ -343,7 +369,10 @@ impl Oryxis {
         // process-wide flag this loop swaps. Fires once per install
         // (`hint_` settings are per-install bookkeeping, excluded from
         // portable export).
-        if oryxis_terminal::take_privacy_mask_drawn() && !self.vaults.cur().privacy.hint_shown {
+        if oryxis_terminal::take_privacy_mask_drawn()
+            && self.vaults.cur().unlocked()
+            && !self.vaults.cur().privacy.hint_shown
+        {
             self.vaults.cur_mut().privacy.hint_shown = true;
             self.persist_setting("hint_privacy_mask", "true");
             extra.push(self.show_toast_secs(crate::i18n::t("privacy_hint_toast").to_string(), 6));
@@ -514,6 +543,26 @@ impl Oryxis {
 
 
     pub(crate) fn dispatch_message(&mut self, message: Message) -> Task<Message> {
+        // A vault that is not open answers to a short list only
+        // (`lock_gate`); this is the one door to every handler.
+        let message = match message {
+            m @ (Message::InWindow(..) | Message::ForPane(..) | Message::ForVault(..)) => m,
+            m => match self.pass_lock_gate(m) {
+                Ok(m) => m,
+                Err(answered) => return answered,
+            },
+        };
+        let locked = !self.vaults.cur().unlocked();
+        let task = self.route_message(message);
+        if locked {
+            // What the output of a hidden session asked of the clipboard
+            // (OSC 52, either way): dropped unanswered.
+            let _ = oryxis_terminal::take_clipboard_requests();
+        }
+        task
+    }
+
+    fn route_message(&mut self, message: Message) -> Task<Message> {
         // Exhaustive routing table: every domain's sub-enum goes straight to
         // its type-safe `handle_*(XMessage) -> Task` handler; the cross-cutting
         // globals go to `handle_global`. No catch-all, so the compiler enforces
@@ -593,7 +642,7 @@ impl Oryxis {
             }
             // SFTP type-ahead / list-nav peek runs before the terminal owns
             // the key (preserves the old try-chain ordering).
-            Message::Terminal(TerminalMessage::KeyboardEvent(ke)) => {
+            Message::Terminal(TerminalMessage::KeyboardEvent(ke)) if self.vaults.cur().unlocked() => {
                 match self.sftp_type_ahead(ke) {
                     Ok(task) => task,
                     Err(ke) => self.handle_terminal(TerminalMessage::KeyboardEvent(ke)),
@@ -641,25 +690,29 @@ impl Oryxis {
         use std::hash::{Hash, Hasher};
         let mut h = DefaultHasher::new();
         self.is_window_hidden.hash(&mut h);
-        self.tabs.len().hash(&mut h);
-        for t in &self.tabs {
-            t.label.hash(&mut h);
-        }
+        // A locked vault's tabs are not named outside the app.
+        let window = self.vaults.window_id();
+        let shown = |t: &crate::state::TerminalTab| {
+            let vault = t.vault_or(window);
+            self.vaults.all().any(|v| v.id == vault && v.unlocked())
+        };
+        let tabs: Vec<String> = self.tabs.iter().filter(|t| shown(t)).map(|t| t.label.clone()).collect();
+        let title = self
+            .active_tab
+            .and_then(|i| self.tabs.get(i))
+            .filter(|t| shown(t))
+            .map(|t| t.label.clone());
+        tabs.hash(&mut h);
         let sig = h.finish();
         if sig == self.ipc_state_signature {
             return;
         }
         self.ipc_state_signature = sig;
-        let tabs: Vec<String> = self.tabs.iter().map(|t| t.label.clone()).collect();
         // Title: when the user has an active tab the label is what
         // they're staring at, otherwise fall back to a generic
         // "Oryxis" so the primary's submenu still has something to
         // show.
-        let title = self
-            .active_tab
-            .and_then(|i| self.tabs.get(i))
-            .map(|t| t.label.clone())
-            .unwrap_or_else(|| "Oryxis".to_string());
+        let title = title.unwrap_or_else(|| "Cryptimus".to_string());
         crate::tray_ipc::Child::write_state(crate::tray_ipc::InstanceState {
             pid: std::process::id(),
             title,

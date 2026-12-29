@@ -5,8 +5,7 @@
 
 use iced::Widget as _;
 use iced::border::Radius;
-use iced::widget::button::Status as BtnStatus;
-use iced::widget::{button, column, container, scrollable, text, text_input, MouseArea, Space};
+use iced::widget::{column, container, scrollable, text, text_input, MouseArea, Space};
 use iced::{Background, Border, Color, Element, Length, Padding};
 
 use crate::app::{SettingsMessage, CloudMessage, Message, Oryxis, TabsMessage, CARD_WIDTH};
@@ -19,99 +18,15 @@ use crate::widgets::{
 
 impl Oryxis {
     pub(crate) fn view_cloud_accounts(&self) -> Element<'_, Message> {
-        let primary: Element<'_, Message> = {
-            let fg = OryxisColors::t().button_text;
-            button(
-                container(
-                    dir_row(vec![
-                        text("+")
-                            .size(13)
-                            .font(iced::Font {
-                                weight: iced::font::Weight::Bold,
-                                ..iced::Font::new(crate::theme::ui_family())
-                            })
-                            .color(fg)
-                            .boxed(),
-                        Space::new().width(4).boxed(),
-                        text(t("cloud_new_account_btn"))
-                            .size(11)
-                            .font(iced::Font {
-                                weight: iced::font::Weight::Bold,
-                                ..iced::Font::new(crate::theme::ui_family())
-                            })
-                            .color(fg)
-                            .boxed(),
-                    ])
-                    .align_y(iced::Alignment::Center),
-                )
-                .center_y(Length::Fixed(24.0))
-                .padding(Padding {
-                    top: 0.0,
-                    right: 14.0,
-                    bottom: 0.0,
-                    left: 14.0,
-                }),
-            )
-            .on_press(Message::Cloud(CloudMessage::ShowCloudForm(None)))
-            .style(|_, status| {
-                let bg = match status {
-                    BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-                    _ => OryxisColors::t().button_bg,
-                };
-                button::Style {
-                    background: Some(Background::Color(bg)),
-                    border: Border {
-                        radius: Radius::from(6.0),
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                }
-            })
-            .boxed()
-        };
-        // Responsive collapse: search yields first, then folds to an icon;
-        // at the narrowest the action moves into the `…` overflow menu.
-        // `keynav_toolbar_slot` records each rendered action for the
-        // keyboard router (push order == visual order here).
+        let primary = crate::widgets::header_add(
+            t("new_account_btn"),
+            Message::Cloud(CloudMessage::ShowCloudForm(None)),
+        );
         let (search_collapsed, buttons_overflow) = self.toolbar_tiers();
         self.keynav_toolbar_reset();
-        let search_slot = self.vault_search_slot(search_collapsed);
-        let search_slot = if search_collapsed {
-            self.keynav_toolbar_slot(crate::keynav::ToolbarItem::SearchIcon, search_slot)
-        } else {
-            search_slot
-        };
-        let trailing: Element<'_, Message> = if buttons_overflow {
-            self.keynav_toolbar_slot(
-                crate::keynav::ToolbarItem::Overflow,
-                crate::widgets::bounds_reporter(
-                    crate::widgets::toolbar_overflow_icon(matches!(
-                        self.cur_overlay().map(|o| &o.content),
-                        Some(crate::state::OverlayContent::ToolbarOverflow)
-                    )),
-                    self.toolbar_overflow_btn_bounds.clone(),
-                ),
-            )
-        } else {
-            self.keynav_toolbar_slot(crate::keynav::ToolbarItem::Primary, primary)
-        };
-        let toolbar = container(
-            dir_row(vec![
-                // Search fills the leading space (hidden + Fill spacer when
-                // there are no accounts, so the action stays trailing).
-                search_slot,
-                Space::new().width(10).boxed(),
-                trailing,
-            ])
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding {
-            top: 16.0,
-            right: 24.0,
-            bottom: 16.0,
-            left: 24.0,
-        })
-        .width(Length::Fill);
+        let mut row_items = self.page_header_lead(buttons_overflow, primary);
+        self.page_header_search(&mut row_items, search_collapsed);
+        let toolbar = crate::widgets::page_header(row_items);
 
         let main_content = if !self.any_cloud_provider_installed() {
             // No cloud-provider plugin installed: a static explainer
@@ -177,25 +92,15 @@ impl Oryxis {
             // saved accounts target a provider whose plugin was
             // removed). Show the regular empty state + toolbar.
             let empty_state = crate::widgets::empty_state(
-                iced_fonts::lucide::cloud()
-                    .size(32)
-                    .color(OryxisColors::t().text_muted)
-                    .boxed(),
+                crate::ui_icons::Ico::Cloud.view(28.0, OryxisColors::t().text_primary),
                 t("cloud_empty_title").to_string(),
                 t("cloud_empty_desc").to_string(),
-                Some((
-                    t("cloud_new_account_btn").to_string(),
-                    Message::Cloud(CloudMessage::ShowCloudForm(None)),
-                )),
+                None,
             );
-
-            // No toolbar when empty: search is hidden and the "+ Account"
-            // lives in the empty-state CTA (avoids an orphaned button).
-            // Un-record the toolbar items; none of them render here.
-            // Same for content rows.
-            self.keynav_toolbar_reset();
+            // The header stays, with the actions that fill this page.
+            // Nothing below it is navigable.
             self.keynav_clear_content();
-            column![empty_state]
+            column![toolbar, empty_state]
                 .width(Length::Fill)
                 .height(Length::Fill)
         } else {
@@ -235,7 +140,7 @@ impl Oryxis {
                     brand_color,
                     &cp.label,
                     Some(glyph.view(18.0, Color::WHITE)),
-                    32.0,
+                    40.0,
                 );
 
                 let provider_label = match cp.provider.as_str() {
@@ -272,7 +177,8 @@ impl Oryxis {
                         Space::new().width(12).boxed(),
                         column![
                             text(&cp.label)
-                                .size(13)
+                                .size(14)
+                                .font(crate::theme::system_ui_medium())
                                 .color(OryxisColors::t().text_primary)
                                 .wrapping(iced::widget::text::Wrapping::None),
                             Space::new().height(2),
@@ -285,8 +191,8 @@ impl Oryxis {
                                     .wrapping(iced::widget::text::Wrapping::None)
                             } else {
                                 text(format!("{} · {}", provider_label, cp.auth_kind))
-                                    .size(10)
-                                    .color(OryxisColors::t().text_muted)
+                                    .size(11)
+                                    .color(OryxisColors::t().text_secondary)
                                     .wrapping(iced::widget::text::Wrapping::None)
                             },
                         ]
@@ -302,7 +208,7 @@ impl Oryxis {
                 .style(move |_: &iced::Theme| container::Style {
                     background: Some(Background::Color(OryxisColors::t().bg_surface)),
                     border: Border {
-                        radius: Radius::from(10.0),
+                        radius: Radius::from(12.0),
                         // Accent border on hover, matching host / key cards.
                         color: if show_dots {
                             OryxisColors::t().accent
@@ -363,15 +269,15 @@ impl Oryxis {
                 - nav_width
                 - self.side_strip_reserve()
                 - panel_width
-                - 48.0)
+                - 2.0 * crate::widgets::PAGE_GUTTER)
                 .max(0.0);
-            let cols = card_grid_columns(available, CARD_WIDTH, 12.0);
+            let cols = card_grid_columns(available, CARD_WIDTH, 10.0);
             // Chunk the keyboard order to the same column count the
             // grid renders with.
             self.keynav_set_content_rows(
                 cloud_nav.chunks(cols.max(1)).map(|c| c.to_vec()).collect(),
             );
-            let cloud_grid = distribute_card_grid(cards, cols, 12.0, 12.0);
+            let cloud_grid = distribute_card_grid(cards, cols, 10.0, 10.0);
 
             // Cloud Sync settings (auto-refresh / orphan archive) moved
             // to Settings -> Cloud (`view_cloud_sync_settings`); this
@@ -387,6 +293,8 @@ impl Oryxis {
             // Stable id so the keyboard router can keep the selected
             // card scrolled into view.
             .id(iced::widget::Id::new("cloud-accounts-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .height(Length::Fill);
 
             column![toolbar, grid]
@@ -482,12 +390,14 @@ impl Oryxis {
 
         scrollable(
             container(cloud_sync_settings)
-                .padding(Padding { top: 24.0, right: 24.0, bottom: 24.0, left: 24.0 })
+                .padding(Padding { top: 24.0, right: crate::widgets::PAGE_GUTTER, bottom: 24.0, left: crate::widgets::PAGE_GUTTER })
                 .width(Length::Fill),
         )
         // Stable id so the keyboard router can keep the selected row
         // in view.
         .id(iced::widget::Id::new("settings-cloud-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .height(Length::Fill)
         .boxed()
     }

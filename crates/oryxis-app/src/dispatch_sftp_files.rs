@@ -331,6 +331,7 @@ impl Oryxis {
                         }
                     }
                 };
+                self.reap_edit_copies();
                 scan(&mut self.sftp, window);
                 for tab in self.sftp_tabs.iter_mut() {
                     scan(&mut tab.state, tab.vault.unwrap_or(window));
@@ -385,6 +386,12 @@ impl Oryxis {
                 ));
             }
             SftpMessage::SftpEditWatchReady(session) => {
+                crate::edit_copies::watched(&session, self.current_sftp_owner());
+                // The vault locked while the download ended: its unlock puts
+                // the watch back.
+                if self.vaults.cur().vault_ui.state != crate::state::VaultState::Unlocked {
+                    return Ok(Task::none());
+                }
                 // A second "Open with" of the same remote file REPLACES the
                 // old watch, across every surface: two live watches for one
                 // path would race their uploads in undefined order under an
@@ -459,8 +466,8 @@ impl Oryxis {
                         }
                     }
                     C::Cancel => {
-                        // Stop watching this file. The temp copy stays on
-                        // disk, the user's editor may still have it open.
+                        // Stop watching this file. A copy with changes the
+                        // server never got stays (`edit_copies`).
                         self.take_edit_watch(&temp_path);
                     }
                 }
@@ -517,6 +524,19 @@ impl Oryxis {
             SftpMessage::SftpEditToast(text) => {
                 return Ok(self.show_toast_secs(text, 5));
             }
+            SftpMessage::SftpKeptEditsSave(vault) => {
+                return Ok(Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title(crate::i18n::t("kept_edits_title"))
+                            .pick_folder()
+                            .await
+                            .map(|f| f.path().to_path_buf())
+                    },
+                    move |to| Message::Sftp(SftpMessage::SftpKeptEditsFolder(vault, to)),
+                ));
+            }
+            SftpMessage::SftpKeptEditsFolder(vault, to) => return Ok(self.save_kept_edits(vault, to)),
             SftpMessage::SftpEditFetchEnded(id, ended) => {
                 self.edit_fetches.retain(|f| f.id != id);
                 return Ok(Task::done(*ended));
@@ -538,6 +558,9 @@ impl Oryxis {
                 // The watch may live on any surface (a parked tab's own
                 // state), so it is looked up by temp file like every other
                 // watch-addressed message.
+                if let Ok(at) = &result {
+                    crate::edit_copies::uploaded(&temp_path, *at);
+                }
                 let label = self
                     .edit_watch_mut(&temp_path)
                     .and_then(|w| rearm_watch(w, &result));
@@ -669,6 +692,9 @@ impl Oryxis {
         }
         let watch_client = client.clone();
         let (basename, temp_path) = crate::util::edit_temp_file(&remote_path);
+        if let Err(e) = crate::edit_copies::begin(self.vaults.current_id(), &temp_path, &basename) {
+            return self.show_toast_secs(format!("{}: {e}", crate::i18n::t("sftp_edit_folder_failed")), 5);
+        }
         let bytes_done = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let bytes_total = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         self.edit_fetch_seq += 1;
@@ -684,8 +710,8 @@ impl Oryxis {
                 // left by a failure is removed here: an edit copy is never
                 // resumed.
                 // The scratch is made owner-only before the first byte:
-                // the copy sits in the shared temp folder for as long as
-                // the download takes, and the rename keeps its mode.
+                // nobody else on the machine reads it while it arrives, and
+                // the rename keeps its mode.
                 let fetched = async {
                     oryxis_ssh::SftpClient::reserve_private_download_scratch(&temp)
                         .await
@@ -791,6 +817,39 @@ impl Oryxis {
                 .iter_mut()
                 .find(|w| w.temp_path == temp_path)
         })
+    }
+
+    /// Every local copy some surface still works with, for
+    /// `edit_copies::reap` to let go of the others.
+    fn reap_edit_copies(&self) {
+        let watches = self
+            .sftp
+            .edit_watches
+            .iter()
+            .chain(self.sftp_tabs.iter().flat_map(|t| t.state.edit_watches.iter()))
+            .chain(self.tabs.iter().flat_map(|t| t.files_state.edit_watches.iter()));
+        let live = watches
+            .map(|w| w.temp_path.clone())
+            .chain(self.edit_fetches.iter().map(|f| f.temp_path.clone()))
+            .chain(self.sftp_edit_reopen.iter().map(|p| p.temp_path.clone()))
+            .collect();
+        crate::edit_copies::reap(&live);
+    }
+
+    /// Put a watch back on the SFTP surface it was on (`owner`), or on the
+    /// one in the fields when that is gone.
+    pub(crate) fn rewatch_edit(&mut self, session: crate::state::EditSession, owner: Option<uuid::Uuid>) {
+        if owner.is_some() && owner != self.current_sftp_owner() {
+            if let Some(tab) = self.sftp_tabs.iter_mut().find(|t| Some(t.id) == owner) {
+                tab.state.edit_watches.push(session);
+                return;
+            }
+            if let Some(tab) = self.tabs.iter_mut().find(|t| Some(t._id) == owner) {
+                tab.files_state.edit_watches.push(session);
+                return;
+            }
+        }
+        self.sftp.edit_watches.push(session);
     }
 
     /// Stop watching the file at `temp_path` and hand the entry back. The

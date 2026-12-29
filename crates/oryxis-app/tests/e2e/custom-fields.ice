@@ -67,7 +67,7 @@ settle
 absent "Create field"
 expect "Datacenter · Panel password · Rack"
 # Back to the host, still being written.
-click (75, 21)
+click "Vaults"
 settle
 expect "New Host"
 click #editor-add-field
@@ -94,7 +94,7 @@ settle
 expect "Datacenter · Panel password · Rack"
 click "Save"
 settle
-click "Search hosts or quick connect (user@host)..."
+click "Find a host or ssh user@hostname..."
 type "gru2"
 settle
 expect "db-prod-01"
@@ -129,10 +129,10 @@ absent "Datacenter"
 type escape
 settle
 expect "Panel password · Rack"
-click (75, 21)
+click "Vaults"
 settle
 absent "Datacenter"
-click "Search hosts or quick connect (user@host)..."
+click "Find a host or ssh user@hostname..."
 type "gru2"
 settle
 absent "db-prod-01"

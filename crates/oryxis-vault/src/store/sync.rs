@@ -99,7 +99,7 @@ impl VaultStore {
                 params![peer_id.to_string()],
                 |row| row.get(0),
             )
-            .ok()
+            .optional()?
             .flatten();
 
         match data {

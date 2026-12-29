@@ -7,7 +7,7 @@ mode: Zen
 # with the copy open, the first Ctrl+Shift+W still leaves a tab, and only
 # the second lands on Home. Without the duplicate the first close lands
 # there already.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"

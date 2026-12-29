@@ -341,7 +341,7 @@ pub(crate) fn tab_content_width(
 }
 
 /// Estimated rendered width of one codepoint at the tab label's font /
-/// size combo (12 px SemiBold).
+/// size combo (14 px Medium).
 ///
 /// Counting codepoints at `TAB_CHAR_WIDTH` each is only right for
 /// Latin: East Asian Wide and Fullwidth glyphs render at about double

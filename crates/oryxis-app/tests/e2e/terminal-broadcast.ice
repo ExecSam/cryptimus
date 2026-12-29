@@ -9,11 +9,36 @@ mode: Zen
 # assertion; the status "Broadcast" segment and the picker rows are
 # real widgets and ARE asserted. `timeout 500` once a PTY is live: the
 # zen emulator never quiesces with a running shell.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
-click (160, 20)
+# The status bar is off by default and "Broadcast" lives in it: turn it
+# on first, then close Settings again.
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
+click #search-settings
+type "show status bar"
+settle 400
+expect "Show status bar"
+type enter
+settle 500
+# Scrolled from the top, not where the search leaves it: the page ends in a
+# tray section on Windows only, which moves a row reached from the bottom.
+scroll (0, 60) (600, 400)
+settle 200
+scroll pixels (0, -1200) (600, 400)
+settle 300
+click (1145, 579)
+settle 300
+expect "No active connection"
+# The Settings chip's own close button, so the `+` is back where it was.
+click (242, 24)
+settle 300
+expect "Create host"
+click (289, 24)
 expect "Local Shell"
 timeout 500
 click "Local Shell"
@@ -23,7 +48,7 @@ wait "bash (default)"
 settle 400
 # Split via the tab context menu (robust vs the split hotkey under the
 # emulator). The split opens the picker to choose the new pane.
-click right (217, 20)
+click right (360, 24)
 settle 300
 expect "Split side by side"
 click "Split side by side"

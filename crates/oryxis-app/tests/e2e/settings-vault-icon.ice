@@ -9,14 +9,15 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
-click "Vaults"
+# The sidebar entry: the tab bar reads "Vaults" too, and comes first.
+click (66, 352)
 settle
 absent "Custom icon"
-click (257, 156)
+click (250, 166)
 settle 250
 expect "Custom icon"
 expect "The icon and color this vault shows in the tab bar and the vault switcher. “Reset to auto” brings back the house."

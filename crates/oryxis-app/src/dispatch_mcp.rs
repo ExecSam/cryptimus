@@ -29,6 +29,7 @@ impl Oryxis {
                 // configured for one vault must not reach another).
                 if self.vaults.cur().mcp.server_enabled {
                     self.mcp_ensure_token_with_several_vaults();
+                    crate::mcp_install::lay_bundled_launcher();
                 }
                 // MCP ships as a plugin (~5 MB binary external clients
                 // like Claude Desktop spawn). First-time enable triggers
@@ -91,6 +92,7 @@ impl Oryxis {
                 } else {
                     mcp_config_snippet(client, &secrets)
                 };
+                crate::lock_outside::note_secret_copied(&snippet);
                 return iced::clipboard::write(snippet).discard();
             }
             McpMessage::InstallMcpConfig => {
@@ -181,11 +183,8 @@ impl Oryxis {
                 self.mint_mcp_token();
                 // Reveal once after regenerating so the user can copy
                 // it without an extra click; flip it back to masked
-                // explicitly via `ToggleMcpTokenVisibility`. Not when
-                // the snippet embeds the master password: the one Show
-                // governs both, and the user asked for a token, not to
-                // see that.
-                self.vaults.cur_mut().mcp.token_visible = !self.vaults.cur_mut().mcp.include_vault_password;
+                // explicitly via `ToggleMcpTokenVisibility`.
+                self.vaults.cur_mut().mcp.token_visible = true;
                 // The Claude config on disk still carries the old
                 // token, prompt the user to re-install.
                 self.vaults.cur_mut().mcp.install_status = None;
@@ -194,77 +193,25 @@ impl Oryxis {
                 self.vaults.cur_mut().mcp.token_visible = !self.vaults.cur_mut().mcp.token_visible;
             }
             McpMessage::CopyMcpToken => {
+                crate::lock_outside::note_secret_copied(&self.vaults.cur().mcp.server_token);
                 return iced::clipboard::write(self.vaults.cur().mcp.server_token.clone()).discard();
             }
-            McpMessage::McpVaultPwPromptOpen => {
-                self.vaults.cur_mut().mcp.vault_pw_prompt = Some(String::new());
-                self.vaults.cur_mut().mcp.vault_pw_error = false;
-            }
-            McpMessage::McpVaultPwPromptCancel => {
-                self.vaults.cur_mut().mcp.vault_pw_prompt = None;
-                self.vaults.cur_mut().mcp.vault_pw_error = false;
-            }
-            McpMessage::McpVaultPwInput(v) => {
-                if let Some(buf) = &mut self.vaults.cur_mut().mcp.vault_pw_prompt {
-                    *buf = v;
+            McpMessage::McpVaultPwStripped(result) => {
+                let failed = result.err();
+                if failed.is_none() {
+                    // Kept until it worked: the next unlock tries again.
+                    self.persist_setting("mcp_config_vault_pw", "false");
                 }
-            }
-            McpMessage::McpVaultPwConfirm => {
-                let Some(typed) = self.vaults.cur().mcp.vault_pw_prompt.clone() else {
-                    return Task::none();
-                };
-                let ok = self
-                    .vaults.cur().store
-                    .as_ref()
-                    .map(|v| v.verify_password(&typed).unwrap_or(false))
-                    .unwrap_or(false);
-                if ok {
-                    // Persist the CONSENT, never the password: snippets
-                    // and installs read it from `master_password` at use
-                    // time. Refresh that copy from the verified input so
-                    // the embed can't go stale.
-                    self.vaults.cur_mut().mcp.include_vault_password = true;
-                    // The one Show governs the token AND the password it
-                    // now embeds, and the user asked to embed it, not to
-                    // see it: same rule as the regenerate arm.
-                    self.vaults.cur_mut().mcp.token_visible = false;
-                    self.persist_setting("mcp_config_vault_pw", "true");
-                    self.vaults.cur_mut().master_password = Some(zeroize::Zeroizing::new(typed));
-                    self.vaults.cur_mut().mcp.vault_pw_prompt = None;
-                    self.vaults.cur_mut().mcp.vault_pw_error = false;
-                    // The snippet content changed; stale Copy / Install
-                    // feedback would claim the on-disk config already
-                    // carries it.
-                    self.vaults.cur_mut().mcp.config_copied = false;
-                    self.vaults.cur_mut().mcp.install_status = None;
-                } else {
-                    self.vaults.cur_mut().mcp.vault_pw_error = true;
-                    if let Some(buf) = &mut self.vaults.cur_mut().mcp.vault_pw_prompt {
-                        buf.clear();
-                    }
+                let mut body = crate::i18n::t("mcp_vault_pw_stripped_body").to_string();
+                if let Some(e) = failed {
+                    body = format!("{}\n\n{body}", crate::i18n::t("mcp_vault_pw_strip_failed").replacen("{error}", &e, 1));
                 }
-            }
-            McpMessage::McpVaultPwRemove => {
-                self.vaults.cur_mut().mcp.include_vault_password = false;
-                self.persist_setting("mcp_config_vault_pw", "false");
-                self.vaults.cur_mut().mcp.config_copied = false;
-                self.vaults.cur_mut().mcp.vault_pw_strip_status = None;
-                // Actively scrub the plaintext password from EVERY config
-                // that carries it (native + WSL), in place and off the UI
-                // thread. Flipping the consent alone would leave the
-                // credential in `~/.claude.json` while the UI claims it was
-                // revoked; and scrubbing only the currently-selected target
-                // would miss a copy installed into the other one. The strip
-                // is presence-gated per target, so it never creates a
-                // config nor promotes the legacy dead-letter.
-                let secrets = self.mcp_secrets();
-                return Task::perform(
-                    async move { crate::mcp::strip_vault_password_everywhere(&secrets) },
-                    |v| Message::Mcp(McpMessage::McpVaultPwStripResult(v)),
-                );
-            }
-            McpMessage::McpVaultPwStripResult(res) => {
-                self.vaults.cur_mut().mcp.vault_pw_strip_status = Some(res);
+                self.error_dialog = Some(crate::state::ErrorDialog {
+                    title: crate::i18n::t("mcp_vault_pw_stripped_title").to_string(),
+                    body,
+                    link: None,
+                    action: None,
+                });
             }
             // The sudo approvals `oryxis-mcp` asks for (`dispatch_mcp_sudo`).
             m @ (McpMessage::McpSudoScanned(_)
@@ -280,6 +227,30 @@ impl Oryxis {
 }
 
 impl Oryxis {
+    /// Older versions could write the vault's password into the clients'
+    /// config files. Take it out of them, once, and say that the password
+    /// was there in the clear.
+    pub(crate) fn mcp_strip_embedded_password(&mut self) -> Task<Message> {
+        let embedded = self
+            .vaults
+            .cur()
+            .store
+            .as_ref()
+            .and_then(|s| s.get_setting("mcp_config_vault_pw").ok().flatten());
+        if embedded.as_deref() != Some("true") {
+            return Task::none();
+        }
+        let secrets = self.mcp_secrets();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || crate::mcp::strip_vault_password_everywhere(&secrets))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            },
+            |result| Message::Mcp(McpMessage::McpVaultPwStripped(result)),
+        )
+    }
+
     /// With several vaults registered, give the acting vault a token
     /// when it has none: a config written now names vaults by slug, and
     /// `oryxis-mcp` serves a tokenless vault to such a config only when
@@ -314,8 +285,6 @@ impl Oryxis {
         mcp.show_info = false;
         mcp.config_copied = false;
         mcp.token_visible = false;
-        mcp.vault_pw_prompt = None;
-        mcp.vault_pw_error = false;
     }
 
     /// Point Copy / Install at `client` from its row on the list. The

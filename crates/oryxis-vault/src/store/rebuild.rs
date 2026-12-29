@@ -5,9 +5,18 @@
 //! runs a migration that walks the recordings table. The repair copies
 //! every table of the damaged file, row by row, into a fresh vault
 //! made by `VaultStore::open` (current schema, every index and trigger
-//! in place), skipping the rows the engine cannot read. Nothing is
-//! decrypted: the ciphertext, the salt and the KDF parameters travel as
-//! they are, so the rebuilt file opens with the same master password.
+//! in place), skipping the rows the engine cannot read. The secrets are
+//! not decrypted: their ciphertext, the salt and the KDF parameters travel
+//! as they are, so the rebuilt file opens with the same master password.
+//!
+//! A sealed vault (`super::sealed`) can only be read with its keys, so its
+//! rebuild comes AFTER the password: the unlock answers damage,
+//! `VaultStore::keys_for` gives the keys. The new file is sealed with the
+//! same file key and the key file is not touched, so the rebuilt vault and
+//! the damaged copy both open with it. The page cipher refuses a damaged
+//! page whole (4 KiB, where a plain file may still give up the rows around
+//! the damage), and damage to the first page, which holds the table list,
+//! leaves nothing to read.
 //!
 //! The copy is driven by `rowid`, always upward, so a tree that points
 //! at a page twice (the reporter's "2nd reference to page") cannot loop
@@ -35,10 +44,18 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rusqlite::types::Value;
-use rusqlite::{params_from_iter, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params_from_iter, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use super::{VaultError, VaultStore};
+use super::keyfile::{sibling, FileKey, VaultKeys};
+use super::{sealed, VaultError, VaultStore};
+
+/// The copy a rebuild builds.
+pub(super) const REBUILDING: &str = ".rebuilding";
+/// The same once it is complete, for the moment between the damaged file's
+/// leaving and this one's taking its name. An open that finds it without a
+/// vault file puts it in place (`sealed::finish_interrupted`).
+pub(super) const REBUILT: &str = ".rebuilt";
 
 /// Rows read per `SELECT`: small enough that a failure late in a batch
 /// loses little progress, large enough that a 600 MB chunk table does
@@ -242,25 +259,39 @@ struct CopyPlan {
 /// A failure to WRITE the new file (disk full, the folder not writable)
 /// leaves the damaged file untouched and the partial copy removed; a
 /// failure to READ is what the rebuild is for and never fails it.
-pub fn rebuild_vault(path: &Path) -> Result<RebuildReport, VaultError> {
+///
+/// `keys` are the vault's when its file is sealed (`VaultStore::keys_for`);
+/// without them such a file answers [`VaultError::Locked`]. `None` for a
+/// plain one.
+pub fn rebuild_vault(path: &Path, keys: Option<&VaultKeys>) -> Result<RebuildReport, VaultError> {
     let started = Instant::now();
+    let path = &*sealed::follow_link(path);
     // A second process on the same error screen (a second launch is a
     // second process on Linux and macOS) would delete this one's staging
     // file and rename half a copy into place. The OS lock goes with the
     // process, so a crash leaves nothing to clear by hand.
-    let _lock = RebuildLock::take(path)?;
-    let src = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    let _lock = sealed::FileLock::exclusive(path).map_err(|e| match e {
+        VaultError::SealBusy => VaultError::Io(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "another Cryptimus window is rebuilding this vault",
+        )),
+        e => e,
+    })?;
+    // Decided by the file: a rebuild that took a sealed vault for a plain
+    // one, or wrote a plain copy of it, would undo its encryption.
+    let key = if sealed::is_plain(path)? {
+        None
+    } else {
+        Some(keys.and_then(|k| k.file.as_ref()).ok_or(VaultError::Locked)?)
+    };
+    let src = sealed::connect_read_only(path, key)?;
     // A damaged file's WAL may be the damaged part; the engine recovers
     // what it can of it when the first statement runs.
     let tables = source_tables(&src)?;
 
-    let staging = sibling(path, ".rebuilding");
+    let staging = sibling(path, REBUILDING);
     remove_with_siblings(&staging)?;
-    // `VaultStore::open` makes the current schema, migrations included.
-    let fresh = match VaultStore::open(&staging) {
+    let fresh = match fresh_vault(&staging, key) {
         Ok(fresh) => fresh,
         Err(e) => {
             let _ = remove_with_siblings(&staging);
@@ -296,22 +327,39 @@ pub fn rebuild_vault(path: &Path) -> Result<RebuildReport, VaultError> {
     })();
     drop(fresh);
     drop(src);
+    let result = result.and_then(|()| match key {
+        Some(_) if sealed::is_plain(&staging)? => {
+            Err(VaultError::Crypto("the rebuilt vault is not encrypted".into()))
+        }
+        _ => Ok(()),
+    });
     if let Err(e) = result {
         let _ = remove_with_siblings(&staging);
         return Err(e);
     }
 
+    let rebuilt = sibling(path, REBUILT);
+    let named = remove_with_siblings(&rebuilt).and_then(|()| rename_with_siblings(&staging, &rebuilt));
+    if let Err(e) = named {
+        let _ = remove_with_siblings(&staging);
+        return Err(e);
+    }
+    #[cfg(test)]
+    super::tests::sealing::step("rebuilt")?;
     let damaged_path = sibling(path, &format!(".damaged-{}", stamp()));
     if let Err(e) = rename_with_siblings(path, &damaged_path) {
         // Whatever moved goes back (`rename_with_siblings` undid its own
         // half); the copy is not left behind either.
-        let _ = remove_with_siblings(&staging);
+        let _ = remove_with_siblings(&rebuilt);
         return Err(e);
     }
-    if let Err(e) = rename_with_siblings(&staging, path) {
+    #[cfg(test)]
+    super::tests::sealing::step("damaged aside")?;
+    if let Err(e) = rename_with_siblings(&rebuilt, path) {
         // Put the damaged file back where the app looks for it rather
         // than leave no vault at all.
         let _ = rename_with_siblings(&damaged_path, path);
+        let _ = remove_with_siblings(&rebuilt);
         return Err(e);
     }
     Ok(RebuildReport {
@@ -321,38 +369,12 @@ pub fn rebuild_vault(path: &Path) -> Result<RebuildReport, VaultError> {
     })
 }
 
-/// The one rebuild of a vault file running, across processes: an OS lock
-/// on `vault.db.rebuild-lock`, released when the rebuild ends whichever
-/// way, and by the OS when the process dies. The file stays: removing a
-/// lock file lets a process that opened it just before lock the removed
-/// copy while a third one locks a new file, two holders at once.
-struct RebuildLock {
-    _file: std::fs::File,
-}
-
-impl RebuildLock {
-    fn take(vault: &Path) -> Result<Self, VaultError> {
-        let path = sibling(vault, ".rebuild-lock");
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)?;
-        match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
-            Err(std::fs::TryLockError::WouldBlock) => Err(VaultError::Io(std::io::Error::new(
-                std::io::ErrorKind::WouldBlock,
-                "another Oryxis window is rebuilding this vault",
-            ))),
-            // A file system with no locks (some network mounts): the
-            // in-process gate still holds, and refusing would leave the
-            // vault unrepairable there.
-            Err(std::fs::TryLockError::Error(e)) => {
-                tracing::warn!(error = %e, "no file lock for the rebuild; going on without one");
-                Ok(Self { _file: file })
-            }
-        }
-    }
+/// An empty vault with the current schema, migrations included, sealed
+/// with `key` when there is one.
+fn fresh_vault(path: &Path, key: Option<&FileKey>) -> Result<VaultStore, VaultError> {
+    let mut fresh = VaultStore::over(sealed::connect(path, key, true)?, path.to_path_buf(), None);
+    fresh.create_tables()?;
+    Ok(fresh)
 }
 
 /// The damaged file's tables, in `sqlite_master` order, with the
@@ -740,12 +762,6 @@ fn detach_dangling_references(dst: &Connection, report: &mut [TableRebuild]) -> 
         }
     }
     Ok(())
-}
-
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
-    name.push(suffix);
-    path.with_file_name(name)
 }
 
 /// The three files SQLite keeps for one database.

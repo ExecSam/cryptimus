@@ -39,6 +39,7 @@ impl Oryxis {
     /// the pane's Restart (a new sign-in), so the pane needs no control
     /// of its own.
     pub(crate) fn embedded_desktop_signing_in(&mut self, pane_id: Uuid, seq: u64, url: String) -> Task<Message> {
+        let locked = !self.vaults.cur().unlocked();
         let Some(desktop) = self.pane_by_id_mut(pane_id).and_then(|p| p.desktop_mut()) else {
             return Task::none();
         };
@@ -46,6 +47,11 @@ impl Oryxis {
             return Task::none();
         }
         desktop.status = RemoteDesktopStatus::SigningIn;
+        if locked {
+            // No browser opens from behind the lock screen: the sign-in
+            // times out and the pane says so.
+            return Task::none();
+        }
         Task::done(Message::OpenUrl(url))
     }
 
@@ -73,6 +79,9 @@ impl Oryxis {
             return Task::none();
         }
         let question = match &end {
+            // Nobody can answer from the lock screen: refused, and a
+            // restart after the unlock asks again.
+            _ if !self.vaults.cur().unlocked() => None,
             DesktopEnd::CertificateRefused(cert) => self.remote_desktop_conn_for(&origin).map(|conn| {
                 // The desktop's own certificate, pinned by its route.
                 let rd_gateway = remote_desktop_rd_gateway_key(&conn);

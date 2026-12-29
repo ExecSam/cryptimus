@@ -368,7 +368,7 @@ impl Oryxis {
     /// alternative is a click that visibly does nothing.
     fn launch_link(&mut self, url: String) -> Task<Message> {
         if !oryxis_terminal::open_url(&url) {
-            tracing::warn!("opening {url} failed");
+            tracing::warn!("opening a link failed");
             self.set_toast(crate::i18n::t("terminal_link_open_failed").to_string());
         }
         Task::none()

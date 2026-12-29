@@ -189,8 +189,14 @@ fn opening_a_vault_never_sets_it_up() {
     let mut vault = VaultStore::open(&path).unwrap();
     let mut background = VaultStore::open(&path).unwrap();
     assert!(matches!(background.open_without_password(), Err(VaultError::Locked)));
-    assert!(!vault.is_initialized());
+    assert!(!vault.is_initialized().unwrap());
+    // Nor can the password be set around it: the file is replaced by its
+    // encrypted copy, and a handle on the old one would write into nothing.
+    assert!(matches!(vault.set_master_password("chosen"), Err(VaultError::SealBusy)));
+    assert!(!vault.is_initialized().unwrap());
+    drop(background);
     vault.set_master_password("chosen").unwrap();
+    let mut background = VaultStore::open(&path).unwrap();
     assert!(background.open_without_password().is_err());
     background.unlock("chosen").unwrap();
 
@@ -377,8 +383,8 @@ fn tuned_params_roundtrip() {
 
 #[test]
 fn legacy_vault_without_params_unlocks() {
-    let mut vault = temp_vault();
-    vault.set_master_password("legacy").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = old_password_vault(&dir.path().join("vault.db"), "legacy");
     // A pre-E1 vault has no kdf_params row: delete it to simulate one.
     vault
         .db
@@ -425,14 +431,15 @@ fn removing_password_resets_to_default_params() {
 
 #[test]
 fn failed_rotation_leaves_salt_and_unlock_intact() {
-    // A password change that fails mid-way (here: one secret blob is
+    // Taking the password off a vault that is still plain re-encrypts it
+    // in place. One that fails mid-way (here: one secret blob is
     // corrupt, so re_encrypt_all errors) must roll back ATOMICALLY,
     // including the new kdf_salt + params. A salt committed outside the
     // transaction would brick the vault: secrets stay under the old key
     // while unlock derives over the new salt, so no password ever works
     // again.
-    let mut vault = temp_vault();
-    vault.set_master_password("original").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = old_password_vault(&dir.path().join("vault.db"), "original");
     let conn = Connection::new("h", "example.com");
     vault.save_connection(&conn, Some("secret")).unwrap();
     // Corrupt the encrypted blob so the re-encryption pass fails.
@@ -452,7 +459,7 @@ fn failed_rotation_leaves_salt_and_unlock_intact() {
         )
         .unwrap();
 
-    assert!(vault.set_user_password("next").is_err());
+    assert!(vault.remove_user_password().is_err());
 
     let salt_after: Vec<u8> = vault
         .db
@@ -465,17 +472,22 @@ fn failed_rotation_leaves_salt_and_unlock_intact() {
     assert_eq!(salt_before, salt_after, "failed rotation must not touch the salt");
     // The vault still unlocks under the ORIGINAL password only.
     vault.lock();
-    assert!(vault.unlock("next").is_err());
+    assert!(vault.unlock("").is_err());
     vault.unlock("original").unwrap();
-    assert!(!vault.is_locked());
+    // Setting one only copies what is unreadable already, and works.
+    vault.set_user_password("next").unwrap();
+    vault.lock();
+    assert!(vault.unlock("original").is_err());
+    vault.unlock("next").unwrap();
+    assert!(vault.get_connection_password(&conn.id).is_err());
 }
 
 #[test]
 fn calibrate_respects_floors() {
     let p = crate::store::calibrate_kdf();
-    // Never weaker than the crate default; parallelism pinned to 1.
-    assert!(p.m_kib >= crate::store::KdfParams::DEFAULT.m_kib);
-    assert!(p.t >= crate::store::KdfParams::DEFAULT.t);
+    // Never weaker than the floor; parallelism pinned to 1.
+    assert!(p.m_kib >= crate::store::KdfParams::FLOOR.m_kib);
+    assert!(p.t >= crate::store::KdfParams::FLOOR.t);
     assert!(p.t <= 8);
     assert_eq!(p.p, 1);
 }

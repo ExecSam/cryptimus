@@ -309,7 +309,7 @@ fn stage_credential(_cred: &StagedCredential) -> Result<StageOutcome, String> {
 #[cfg(windows)]
 fn remove_staged_credential(target: &str) {
     if let Err(e) = windows_cred::remove(target) {
-        tracing::warn!("remote-desktop credential {target}: {e}");
+        tracing::warn!("remote-desktop credential {}: {e}", oryxis_core::redact::tag(target));
     }
 }
 

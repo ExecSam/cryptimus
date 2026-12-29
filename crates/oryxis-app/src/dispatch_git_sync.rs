@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use iced::Task;
 
-use oryxis_vault::VaultStore;
+use oryxis_vault::VaultKeys;
 
 use crate::app::{Message, Oryxis, SyncMessage};
 use crate::dispatch_sync::SyncRoundTrigger;
@@ -69,26 +69,58 @@ const PUSH_ATTEMPTS: usize = 3;
 /// SFTP at its per-op setting; this is the git equivalent.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Where the working copies live: one clone per remote, under the
-/// app's own directory.
-///
-/// This is a CACHE, not user data. It can be deleted at any time and
-/// the next round re-clones it; a corrupt clone is repaired the same
-/// way rather than reported.
+/// Where the working copies live, each for the length of one round.
 fn clone_root() -> PathBuf {
     oryxis_core::paths::oryxis_dir()
         .unwrap_or_else(|| PathBuf::from(".").join(".oryxis"))
         .join("sync-git")
 }
 
-/// A stable directory name for a remote URL. Hashed rather than
-/// sanitised: a URL can carry characters no filesystem wants, and the
-/// name only has to be unique and repeatable.
-fn clone_dir(remote: &str) -> PathBuf {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    remote.trim().hash(&mut h);
-    clone_root().join(format!("{:016x}", h.finish()))
+/// A round's working copy. The snapshot in it is the vault under a
+/// passphrase that may be weaker than the vault's own, and `.git/config`
+/// names the remote, token and all: neither stays on this disk after the
+/// round, which gets both anew.
+struct WorkingCopy(PathBuf);
+
+impl WorkingCopy {
+    /// A folder of its own for this process, so a start can tell what a dead
+    /// one left ([`sweep_clones`]).
+    fn new() -> Self {
+        Self(clone_root().join(format!("{}-{}", std::process::id(), uuid::Uuid::new_v4().simple())))
+    }
+}
+
+impl Drop for WorkingCopy {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_dir_all(&self.0)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("a git sync working copy stays until the next start: {e}");
+        }
+    }
+}
+
+/// Delete the working copies of processes that are gone and, at exit
+/// (`exiting`), of this one. A clone kept between rounds, as versions before
+/// did, is one of them.
+pub(crate) fn sweep_clones(exiting: bool) {
+    sweep_clones_in(&clone_root(), exiting, crate::tray_ipc::is_live_oryxis);
+}
+
+fn sweep_clones_in(root: &Path, exiting: bool, alive: impl Fn(u32) -> bool) {
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let pid = name.to_str().and_then(|n| n.split_once('-')).and_then(|(pid, _)| pid.parse::<u32>().ok());
+        let own = pid == Some(std::process::id());
+        if if exiting { !own } else { own || pid.is_some_and(&alive) } {
+            continue;
+        }
+        if let Err(e) = std::fs::remove_dir_all(entry.path()) {
+            tracing::warn!("an old git sync working copy could not be deleted: {e}");
+        }
+    }
+    // Goes only when nothing is in it.
+    let _ = std::fs::remove_dir(root);
 }
 
 /// Run a git command in `dir`, returning stdout on success.
@@ -223,8 +255,8 @@ impl Oryxis {
         }
         // Another vault syncing with the same target would merge into
         // this one (`sync_targets`).
-        if let Some(other) = self.sync_target_taken_by() {
-            self.vaults.cur_mut().sync.git.status = Some(Err(Self::sync_target_taken_text(&other)));
+        if let Some(refusal) = self.sync_target_refusal() {
+            self.vaults.cur_mut().sync.git.status = Some(Err(refusal));
             return Task::none();
         }
         let remote = self.vaults.cur().sync.git.remote.trim().to_string();
@@ -232,7 +264,7 @@ impl Oryxis {
             self.vaults.cur_mut().sync.git.status = Some(Err(t("git_sync_no_remote").to_string()));
             return Task::none();
         }
-        let Some(vault) = &self.vaults.cur().store else {
+        let Some((db_path, keys)) = self.vaults.cur().second_handle() else {
             return Task::none();
         };
         // Group key: the typed buffer for a manual round, else the
@@ -249,8 +281,6 @@ impl Oryxis {
         // task, not on the UI thread: it used to freeze the app for
         // every "Sync now" click (the stall watchdog logged GitSyncNow
         // at ~370 ms per round).
-        let db_path = vault.db_path().to_path_buf();
-        let master_password = self.vaults.cur().master_password.clone();
         // Same fallback as `start_sync_engine`: an unset device name
         // would otherwise render as a bare "oryxis: sync from" commit.
         let device = if self.device_prefs.sync_device_name.trim().is_empty() {
@@ -263,13 +293,14 @@ impl Oryxis {
         self.vaults.cur_mut().sync.git.status = None;
         // Remember what seals this snapshot, so the commit at the end
         // writes that key and not whatever the field holds by then.
+        let may_start_group = key.may_start_group();
         let passphrase = self.arm_round_passphrase(key);
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
                     let secret =
                         oryxis_vault::derive_sync_secret(&passphrase).map_err(|e| e.to_string())?;
-                    git_round(&remote, &db_path, master_password, &secret, &device)
+                    git_round(&remote, &db_path, &keys, &secret, may_start_group, &device)
                 })
                 .await
                 .unwrap_or_else(|e| Err(format!("join: {e}")))
@@ -279,34 +310,21 @@ impl Oryxis {
     }
 }
 
-/// Make sure `dir` holds a working clone of `remote`.
-///
-/// Anything unexpected (missing, not a repository, pointing somewhere
-/// else) is repaired by starting over rather than reported: the clone
-/// is a cache, and a user should never have to know it exists.
-fn ensure_clone(remote: &str, dir: &Path) -> Result<(), String> {
-    let healthy = dir.join(".git").is_dir()
-        && git(Some(dir), &["remote", "get-url", "origin"])
-            .map(|url| url.trim() == remote)
-            .unwrap_or(false);
-    if healthy {
-        return Ok(());
-    }
-    if dir.exists() {
-        std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
-    }
+/// Clone `remote` into `dir`: its last commit, which holds the whole
+/// snapshot, or all of it from a server that cannot give less.
+fn clone_into(remote: &str, dir: &Path) -> Result<(), String> {
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    let to = dir.to_string_lossy();
     // `--` ends option parsing so a remote beginning with `-`
     // (`--upload-pack=…`, `-c…`) is treated as a URL, not a git flag.
     // The remote is user-typed and local, so this is defence in depth
     // rather than a live attacker path, but it costs one token.
-    git(
-        None,
-        &["clone", "--", remote, dir.to_string_lossy().as_ref()],
-    )
-    .map(|_| ())
+    match git(None, &["clone", "--depth", "1", "--", remote, &to]) {
+        Err(e) if e.contains("shallow") => git(None, &["clone", "--", remote, &to]).map(|_| ()),
+        done => done.map(|_| ()),
+    }
 }
 
 /// The branch the clone is on.
@@ -338,39 +356,34 @@ fn current_branch(dir: &Path) -> Result<String, String> {
 fn git_round(
     remote: &str,
     db_path: &Path,
-    master_password: Option<zeroize::Zeroizing<String>>,
+    keys: &VaultKeys,
     secret: &[u8; 32],
+    may_start_group: bool,
     device: &str,
 ) -> Result<usize, String> {
     if !git_available() {
         return Err(t("git_sync_no_git").to_string());
     }
-    let dir = clone_dir(remote);
-    ensure_clone(remote, &dir)?;
-    let branch = current_branch(&dir)?;
+    let copy = WorkingCopy::new();
+    let dir = copy.0.as_path();
+    clone_into(remote, dir)?;
+    let branch = current_branch(dir)?;
     let snapshot_path = dir.join(SNAPSHOT_NAME);
 
-    // Unlocked ONCE, outside the retry loop, like the WebDAV round: the
-    // unlock is an Argon2id derivation tuned to take about a second, and
-    // a rejected push is a reason to re-merge, never a reason to
-    // re-derive the key.
-    let mut vault = VaultStore::open(db_path).map_err(|e| e.to_string())?;
-    match master_password.as_deref() {
-        Some(pw) => vault.unlock(pw).map_err(|e| e.to_string())?,
-        None => vault.open_without_password().map_err(|e| e.to_string())?,
-    }
+    // Opened ONCE, outside the retry loop, like the WebDAV round.
+    let vault = crate::sync_runtime::open_with_keys(db_path, keys).map_err(|e| e.to_string())?;
     let vault = Arc::new(Mutex::new(vault));
 
     let mut last_err = String::new();
     for attempt in 0..PUSH_ATTEMPTS {
         // Start from whatever the remote has. `reset --hard` is safe
-        // here precisely because the clone is a cache: the only file we
-        // ever write is rebuilt from the vault below, so there is no
+        // here precisely because the clone is this round's: the only file
+        // we ever write is rebuilt from the vault below, so there is no
         // local work to lose.
-        let _ = git(Some(&dir), &["fetch", "origin"]);
+        let _ = git(Some(dir), &["fetch", "origin"]);
         let remote_ref = format!("origin/{branch}");
-        if git(Some(&dir), &["rev-parse", "--verify", &remote_ref]).is_ok() {
-            git(Some(&dir), &["reset", "--hard", &remote_ref])?;
+        if git(Some(dir), &["rev-parse", "--verify", &remote_ref]).is_ok() {
+            git(Some(dir), &["reset", "--hard", &remote_ref])?;
         }
         // An empty repository (no commits yet) simply has nothing to
         // merge; the first push creates the branch.
@@ -380,6 +393,8 @@ fn git_round(
             let blob = std::fs::read(&snapshot_path).map_err(|e| e.to_string())?;
             pulled = oryxis_sync::merge_snapshot(&vault, &blob, secret)
                 .map_err(|e| e.to_string())?;
+        } else if !may_start_group {
+            return Err(t("sync_passphrase_short").to_string());
         }
         // Compare the LOGICAL content, not the bytes: an unchanged
         // vault re-seals to a different blob every time.
@@ -400,24 +415,24 @@ fn git_round(
         std::fs::write(&snapshot_path, &rebuilt).map_err(|e| e.to_string())?;
         std::fs::write(&signature_path, &signature).map_err(|e| e.to_string())?;
 
-        git(Some(&dir), &["add", SNAPSHOT_NAME, SIGNATURE_NAME])?;
-        if git(Some(&dir), &["diff", "--cached", "--quiet"]).is_ok() {
+        git(Some(dir), &["add", SNAPSHOT_NAME, SIGNATURE_NAME])?;
+        if git(Some(dir), &["diff", "--cached", "--quiet"]).is_ok() {
             return Ok(pulled);
         }
         let message = format!("oryxis: sync from {device}");
         git(
-            Some(&dir),
+            Some(dir),
             &[
                 "-c",
-                "user.name=Oryxis",
+                "user.name=Cryptimus",
                 "-c",
-                "user.email=sync@oryxis.app",
+                "user.email=sync@cryptimus.invalid",
                 "commit",
                 "-m",
                 &message,
             ],
         )?;
-        match git(Some(&dir), &["push", "origin", &format!("HEAD:{branch}")]) {
+        match git(Some(dir), &["push", "origin", &format!("HEAD:{branch}")]) {
             Ok(_) => return Ok(pulled),
             Err(e) => {
                 last_err = e;
@@ -437,17 +452,29 @@ fn git_round(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oryxis_vault::VaultStore;
 
-    /// The clone directory is derived from the URL, stable across runs
-    /// and different per remote.
     #[test]
-    fn each_remote_gets_its_own_stable_directory() {
-        let a = clone_dir("git@example.com:me/vault.git");
-        let b = clone_dir("git@example.com:me/other.git");
-        assert_ne!(a, b);
-        assert_eq!(a, clone_dir("git@example.com:me/vault.git"));
-        // Whitespace around the URL is the same remote.
-        assert_eq!(a, clone_dir("  git@example.com:me/vault.git  "));
+    fn a_start_deletes_the_working_copies_of_dead_processes() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = format!("{}-own", std::process::id());
+        // One a version before kept between rounds, a dead process's, a live
+        // one's, this one's.
+        for name in ["0123456789abcdef", "11-dead", "22-live", &own] {
+            std::fs::create_dir_all(dir.path().join(name).join(".git")).unwrap();
+        }
+        let left = || {
+            let mut names: Vec<String> =
+                std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+        sweep_clones_in(dir.path(), false, |pid| pid == 22);
+        let mut kept = vec!["22-live".to_string(), own];
+        kept.sort();
+        assert_eq!(left(), kept);
+        sweep_clones_in(dir.path(), true, |pid| pid == 22);
+        assert_eq!(left(), ["22-live"]);
     }
 
     /// A local bare repository is a real remote, which makes the whole
@@ -472,7 +499,7 @@ mod tests {
             v.save_connection(&conn, None).unwrap();
         }
         let secret = oryxis_vault::derive_sync_secret("group").unwrap();
-        let pulled = git_round(&remote_url, &vault_a, Some(zeroize::Zeroizing::new("pw".into())), &secret, "device-a")
+        let pulled = git_round(&remote_url, &vault_a, &crate::sync_runtime::keys_of(&vault_a, "pw"), &secret, true, "device-a")
             .expect("first round");
         assert_eq!(pulled, 0, "nothing to pull on the first round");
 
@@ -487,7 +514,7 @@ mod tests {
             let mut v = VaultStore::open(&vault_b).unwrap();
             v.set_master_password("pw2").unwrap();
         }
-        let pulled = git_round(&remote_url, &vault_b, Some(zeroize::Zeroizing::new("pw2".into())), &secret, "device-b")
+        let pulled = git_round(&remote_url, &vault_b, &crate::sync_runtime::keys_of(&vault_b, "pw2"), &secret, true, "device-b")
             .expect("second round");
         assert!(pulled > 0, "the second device merged the first one's records");
         let mut v = VaultStore::open(&vault_b).unwrap();
@@ -514,17 +541,17 @@ mod tests {
             v.set_master_password("pw").unwrap();
         }
         let secret = oryxis_vault::derive_sync_secret("group").unwrap();
-        git_round(&remote_url, &vault, Some(zeroize::Zeroizing::new("pw".into())), &secret, "d").unwrap();
+        git_round(&remote_url, &vault, &crate::sync_runtime::keys_of(&vault, "pw"), &secret, true, "d").unwrap();
         let before = git(None, &["--git-dir", remote.to_str().unwrap(), "rev-list", "--count", "HEAD"]).unwrap();
-        git_round(&remote_url, &vault, Some(zeroize::Zeroizing::new("pw".into())), &secret, "d").unwrap();
+        git_round(&remote_url, &vault, &crate::sync_runtime::keys_of(&vault, "pw"), &secret, true, "d").unwrap();
         let after = git(None, &["--git-dir", remote.to_str().unwrap(), "rev-list", "--count", "HEAD"]).unwrap();
         assert_eq!(before.trim(), after.trim(), "an idle round committed anyway");
     }
 
-    /// A clone that has been deleted, or that points somewhere else, is
-    /// repaired rather than reported: it is a cache.
+    /// A passphrase too short to be the vault's own must not seal the first
+    /// snapshot; one another device set may still be joined with.
     #[test]
-    fn a_broken_clone_is_re_cloned() {
+    fn a_short_passphrase_joins_a_group_and_starts_none() {
         if !git_available() {
             eprintln!("git not installed, skipping");
             return;
@@ -533,12 +560,18 @@ mod tests {
         let remote = dir.path().join("remote.git");
         git(None, &["init", "--bare", "--initial-branch=main", remote.to_str().unwrap()]).unwrap();
         let remote_url = remote.to_string_lossy().into_owned();
-        let work = dir.path().join("work");
-        // Not a repository at all.
-        std::fs::create_dir_all(&work).unwrap();
-        std::fs::write(work.join("junk.txt"), b"not a repo").unwrap();
-        ensure_clone(&remote_url, &work).expect("repaired");
-        assert!(work.join(".git").is_dir());
-        assert!(!work.join("junk.txt").exists(), "the old contents went away");
+        let vault = dir.path().join("v.db");
+        VaultStore::open(&vault).unwrap().set_master_password("pw").unwrap();
+        let secret = oryxis_vault::derive_sync_secret("a").unwrap();
+        let round = |may_start| {
+            git_round(&remote_url, &vault, &crate::sync_runtime::keys_of(&vault, "pw"), &secret, may_start, "d")
+        };
+        assert_eq!(round(false).unwrap_err(), t("sync_passphrase_short"));
+        round(true).unwrap();
+        round(false).unwrap();
+        // No round leaves its working copy.
+        let ours = dir.path().file_name().unwrap().to_str().unwrap();
+        let left = std::fs::read_dir(clone_root()).into_iter().flatten().flatten().map(|e| e.path().join(".git/config"));
+        assert!(!left.filter_map(|c| std::fs::read_to_string(c).ok()).any(|config| config.contains(ours)));
     }
 }

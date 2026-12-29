@@ -889,7 +889,7 @@ async fn zip_copy_out_job(
     let (root, staged) = match &dest {
         CopyDest::Local(dir) => (dir.clone(), false),
         CopyDest::Remote(..) => (
-            std::env::temp_dir().join(format!("oryxis-zipcopy-{}", uuid::Uuid::new_v4())),
+            crate::edit_copies::scratch(&format!("oryxis-zipcopy-{}", uuid::Uuid::new_v4())).map_err(|e| e.to_string())?,
             true,
         ),
     };

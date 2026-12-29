@@ -31,6 +31,8 @@ pub enum MultiVaultMessage {
     /// The target vault was written; a move finishes here. `Err` = why
     /// not (said in the dialog).
     HostTransferDone(Result<crate::state::HostTransferReport, String>),
+    /// The password for this target vault was wrong.
+    HostTransferRefused(Uuid),
     CancelHostTransfer,
     /// Settings > Vaults: the icon picker for vault `id`'s icon and colour.
     ShowVaultIconPicker(Uuid),

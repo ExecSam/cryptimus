@@ -90,7 +90,12 @@ impl Oryxis {
                 _ => format!("{} · {}", address, auth_label),
             }
         } else {
-            auth_label.to_string()
+            // "ssh, sam": how it connects and as whom.
+            let proto = conn.protocol.to_string().to_lowercase();
+            match username.as_deref().filter(|u| !u.is_empty()) {
+                Some(user) if !self.privacy_active(conn) => format!("{proto}, {user}"),
+                _ => proto,
+            }
         };
 
         // Resolve icon + brand color from detected OS (if any). Disconnected
@@ -99,7 +104,7 @@ impl Oryxis {
         let default_fallback = if is_connected {
             OryxisColors::t().success
         } else {
-            OryxisColors::t().accent
+            crate::theme::tile_bg()
         };
         let (os_glyph, icon_color) = crate::os_icon::resolve_for(
             conn.detected_os.as_deref(),
@@ -121,13 +126,13 @@ impl Oryxis {
             .or(conn.color.as_deref())
             .and_then(crate::widgets::parse_hex_color)
             .unwrap_or(icon_color);
-        let glyph_el: Element<'_, Message> = os_glyph.view(18.0, Color::WHITE);
+        let glyph_el: Element<'_, Message> = os_glyph.view(20.0, Color::WHITE);
         let icon_box = crate::widgets::host_icon(
             host_style,
             badge_color,
             &display_label,
             Some(glyph_el),
-            32.0,
+            40.0,
         );
 
         // Floating ⋮ kebab: lives in a Stack overlay on the trailing
@@ -159,9 +164,9 @@ impl Oryxis {
         let rtl = crate::i18n::is_rtl_layout();
         let pad_trailing = 24.0_f32;
         let card_padding = if rtl {
-            Padding { top: 8.0, right: 2.0, bottom: 8.0, left: pad_trailing }
+            Padding { top: 5.0, right: 2.0, bottom: 5.0, left: pad_trailing }
         } else {
-            Padding { top: 8.0, right: pad_trailing, bottom: 8.0, left: 2.0 }
+            Padding { top: 5.0, right: pad_trailing, bottom: 5.0, left: 2.0 }
         };
 
         // Cloud-origin badge: small brand glyph that used to sit
@@ -224,7 +229,8 @@ impl Oryxis {
             });
             dir_row(vec![
                 text(display_label.clone())
-                    .size(13)
+                    .size(14)
+                    .font(crate::theme::system_ui_medium())
                     .color(label_color)
                     .wrapping(iced::widget::text::Wrapping::None)
                     .boxed(),
@@ -235,7 +241,8 @@ impl Oryxis {
             .boxed()
         } else {
             text(display_label.clone())
-                .size(13)
+                .size(14)
+                .font(crate::theme::system_ui_medium())
                 .color(label_color)
                 .wrapping(iced::widget::text::Wrapping::None)
                 .boxed()
@@ -251,8 +258,8 @@ impl Oryxis {
                     glyph.view(10.0, *color),
                     Space::new().width(6).boxed(),
                     text(subtitle)
-                        .size(10)
-                        .color(OryxisColors::t().text_muted)
+                        .size(11)
+                        .color(OryxisColors::t().text_secondary)
                         .wrapping(iced::widget::text::Wrapping::None)
                         .boxed(),
                 ])
@@ -260,8 +267,8 @@ impl Oryxis {
                 .boxed()
             }
             None => text(subtitle)
-                .size(10)
-                .color(OryxisColors::t().text_muted)
+                .size(11)
+                .color(OryxisColors::t().text_secondary)
                 .wrapping(iced::widget::text::Wrapping::None)
                 .boxed(),
         };
@@ -284,7 +291,7 @@ impl Oryxis {
             row_cells.push(Space::new().width(10).boxed());
         }
         row_cells.push(icon_box);
-        row_cells.push(Space::new().width(8).boxed());
+        row_cells.push(Space::new().width(10).boxed());
         row_cells.push(
             iced::widget::Column::with_children(vec![
                 label_el,
@@ -323,15 +330,13 @@ impl Oryxis {
             // accent wash) instead of a connected divider list. The
             // keyboard-selection highlight is drawn as an outer ring in
             // the assembly, not here.
-            let (bc, bw) = match status {
-                _ if selected => (OryxisColors::t().accent, 1.5),
-                BtnStatus::Hovered => (OryxisColors::t().accent, 1.5),
-                BtnStatus::Pressed => (OryxisColors::t().accent, 2.0),
-                _ => (OryxisColors::t().border, 1.0),
+            let (bc, bw) = match () {
+                _ if selected => (OryxisColors::t().accent, 2.0),
+                _ => (Color::TRANSPARENT, 0.0),
             };
             button::Style {
                 background: Some(Background::Color(bg)),
-                border: Border { radius: Radius::from(10.0), color: bc, width: bw },
+                border: Border { radius: Radius::from(12.0), color: bc, width: bw },
                 ..Default::default()
             }
         });

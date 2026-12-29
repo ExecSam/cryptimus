@@ -160,7 +160,18 @@ pub fn distribute_card_grid<'a, M: 'a>(
         }
         grid_rows.push(dir_row(row_buf).spacing(h_gap).boxed());
     }
-    column(grid_rows).width(Length::Fill).boxed()
+    column(grid_rows).width(card_grid_width(cols, h_gap)).boxed()
+}
+
+/// Cards keep their design width: a wider page leaves the slack at the
+/// end of the row instead of stretching them. A single column (a list, a
+/// narrow window) still fills.
+fn card_grid_width(cols: usize, gap: f32) -> Length {
+    if cols < 2 {
+        Length::Fill
+    } else {
+        Length::Fill.max(cols as f32 * crate::app::CARD_WIDTH + (cols - 1) as f32 * gap)
+    }
 }
 
 /// Rows per block of [`windowed_rows`]: the unit that is built or left as
@@ -251,7 +262,32 @@ pub fn windowed_card_grid<'a, M: 'a>(
             .collect();
         dir_row(cells).spacing(gap).height(card_h).boxed()
     });
-    iced::widget::Column::with_children(rows).spacing(gap).width(Length::Fill).boxed()
+    iced::widget::Column::with_children(rows)
+        .spacing(gap)
+        .width(card_grid_width(cols, gap))
+        .boxed()
+}
+
+/// The app's vertical scrollbar: a thin quiet bar with no track.
+pub(crate) fn thin_scroll() -> iced::widget::scrollable::Direction {
+    iced::widget::scrollable::Direction::Vertical(
+        iced::widget::scrollable::Scrollbar::new().width(5.0).scroller_width(4.0).margin(1.0),
+    )
+}
+
+/// Style that goes with [`thin_scroll`].
+pub(crate) fn thin_scroll_style(
+    theme: &Theme,
+    status: iced::widget::scrollable::Status,
+) -> iced::widget::scrollable::Style {
+    let mut style = iced::widget::scrollable::default(theme, status);
+    for rail in [&mut style.vertical_rail, &mut style.horizontal_rail] {
+        rail.background = None;
+        rail.border = Border::default();
+        rail.scroller.background = Background::Color(crate::theme::faint_text());
+        rail.scroller.border = Border { radius: Radius::from(2.0), ..Default::default() };
+    }
+    style
 }
 
 #[cfg(test)]

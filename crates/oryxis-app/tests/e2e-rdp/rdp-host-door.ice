@@ -10,7 +10,7 @@ mode: Zen
 # the next open goes straight in. A host with no stored password asks for
 # one, and the typed password survives the certificate question.
 # Run by the `rdp` CI job, not the E2E shards: it needs the server built.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"

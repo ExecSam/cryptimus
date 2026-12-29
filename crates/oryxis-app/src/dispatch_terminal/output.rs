@@ -1420,7 +1420,7 @@ impl Oryxis {
                                 // and a refusal comes back later as this
                                 // same body in a toast.
                                 if !win_focused {
-                                    self.push_os_notice("Oryxis", body, Some(body.to_string()));
+                                    self.push_os_notice("Cryptimus", body, Some(body.to_string()));
                                 }
                                 false
                             }
@@ -1462,7 +1462,7 @@ impl Oryxis {
                         && self.cur_view() == crate::state::View::Terminal;
                     let private = self.privacy_active_for_label(&label);
                     let (title, text) = if private {
-                        ("Oryxis".to_string(), redacted)
+                        ("Cryptimus".to_string(), redacted)
                     } else {
                         (label, body)
                     };

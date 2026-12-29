@@ -13,7 +13,8 @@ pub(crate) use crate::state::{SftpEntryKind, SftpPaneSide};
 pub(crate) use crate::theme::OryxisColors;
 pub(crate) use crate::widgets::dir_align_x;
 
-pub(crate) const ROW_HEIGHT: f32 = 28.0;
+pub(crate) const ROW_HEIGHT: f32 = 40.0;
+
 
 /// Which pane-anchored popover is open (layered at the view level so its
 /// dismiss scrim covers the whole view).
@@ -50,13 +51,20 @@ impl Oryxis {
         // it (shared with the chat-sidebar resize plumbing). The two panes
         // split the width by `sftp_split_ratio`.
         let divider: Element<'_, Message> = MouseArea::new(
-            container(Space::new().width(Length::Fixed(5.0)).height(Length::Fill))
-                .width(Length::Fixed(5.0))
-                .height(Length::Fill)
-                .style(|_| container::Style {
-                    background: Some(Background::Color(OryxisColors::t().border)),
-                    ..Default::default()
+            container(
+                container(Space::new()).width(Length::Fixed(1.0)).height(Length::Fill).style(|_| {
+                    container::Style {
+                        background: Some(Background::Color(OryxisColors::t().border)),
+                        ..Default::default()
+                    }
                 }),
+            )
+            .width(Length::Fixed(5.0))
+            .height(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(Background::Color(OryxisColors::t().bg_primary)),
+                ..Default::default()
+            }),
         )
         .on_press(Message::Sftp(SftpMessage::SftpSplitResizeStart))
         .interaction(iced::mouse::Interaction::ResizingHorizontally)
@@ -125,7 +133,9 @@ impl Oryxis {
             body_col = body_col.push(sftp_log_divider());
             body_col = body_col.push(sftp_log_panel(&self.cur_sftp().log, self.cur_sftp().log_height));
         }
-        body_col = body_col.push(sftp_log_bar(self.cur_sftp().log_open, self.cur_sftp().log.len()));
+        if self.cur_sftp().log_open || !self.cur_sftp().log.is_empty() {
+            body_col = body_col.push(sftp_log_bar(self.cur_sftp().log_open, self.cur_sftp().log.len()));
+        }
         let body: Element<'_, Message> = body_col.boxed();
 
         // Pane-anchored popovers (the `⋮` actions menu and the collapsed
@@ -224,7 +234,7 @@ impl Oryxis {
                     pane.vnc.is_some(),
                 ),
                 228.0,
-                48.0,
+                46.0,
             ),
             PanePopover::Filter => (filter_card(side, &pane.filter), 232.0, 46.0),
         };
@@ -276,7 +286,7 @@ impl Oryxis {
         let view_top = if self.immersive_fullscreen() || self.top_bar_hidden() {
             0.0
         } else {
-            41.0
+            crate::views::tab_bar::BAR_HEIGHT + 1.0
         };
         let gx = (self.cur_mouse().x - rail + 12.0).max(0.0);
         let gy = (self.cur_mouse().y - view_top - 4.0).max(0.0);
@@ -393,6 +403,19 @@ impl Oryxis {
         })
     }
 
+    /// Width the file list of a pane has to itself.
+    pub(crate) fn sftp_pane_width(&self, side: SftpPaneSide) -> f32 {
+        let content_w = (self.cur_window_size().width
+            - self.vault_rail_width()
+            - self.side_strip_reserve())
+        .max(1.0);
+        let share = match side {
+            SftpPaneSide::Left => self.sftp_chrome.split_ratio,
+            SftpPaneSide::Right => 1.0 - self.sftp_chrome.split_ratio,
+        };
+        (content_w * share - 6.0).max(1.0)
+    }
+
     fn view_sftp_pane(&self, side: SftpPaneSide) -> Element<'_, Message> {
         let pane = self.cur_sftp().pane(side);
         let is_remote = pane.is_remote;
@@ -400,24 +423,14 @@ impl Oryxis {
         // content area split by the divider ratio). When the visible columns
         // overflow, the layout switches the rows to a fixed width and the list
         // gets a horizontal scrollbar.
-        let pane_avail = {
-            let content_w = (self.cur_window_size().width
-            - self.vault_rail_width()
-            - self.side_strip_reserve())
-        .max(1.0);
-            let w = match side {
-                SftpPaneSide::Left => content_w * self.sftp_chrome.split_ratio,
-                SftpPaneSide::Right => content_w * (1.0 - self.sftp_chrome.split_ratio),
-            };
-            (w - 6.0).max(1.0)
-        };
+        let pane_avail = self.sftp_pane_width(side);
         // Narrow panes collapse the inline filter to an icon and let the host
         // chip shrink so the kebab is never pushed off the toolbar.
         let compact = pane_avail < 430.0;
         // Per-pane columns: ordered visible set + widths, plus the active
         // reorder drag / hover for header feedback.
         let ordered_cols = pane.columns.ordered_visible();
-        let col_widths = pane.columns.width;
+        let col_widths = pane.columns.width.spread(&ordered_cols, pane_avail);
         let cols_total = cols_total_width(&ordered_cols, col_widths);
         let layout = ColLayout::resolve(cols_total, pane_avail);
         // The outer horizontal scrollable exists only in the overflow
@@ -454,17 +467,7 @@ impl Oryxis {
         // pane. Local panes show a monitor badge + "Local"; remote panes
         // show the host's OS badge + label + a chevron.
         let chip_icon: Element<'_, Message> = if !is_remote {
-            container(
-                iced_fonts::lucide::monitor().size(12).color(Color::WHITE),
-            )
-            .center_x(Length::Fixed(20.0))
-            .center_y(Length::Fixed(20.0))
-            .style(|_| container::Style {
-                background: Some(Background::Color(OryxisColors::t().accent)),
-                border: Border { radius: Radius::from(4.0), ..Default::default() },
-                ..Default::default()
-            })
-            .boxed()
+            host_tile(crate::ui_icons::Ico::Terminal.view(14.0, Color::WHITE), crate::theme::tile_bg())
         } else {
             let mounted_conn = pane.host_label.as_ref().and_then(|label| {
                 self.vaults.cur().connections.iter().find(|c| &c.label == label)
@@ -472,26 +475,11 @@ impl Oryxis {
             if let Some(conn) = mounted_conn {
                 let (glyph, badge_color) = crate::os_icon::resolve_icon(
                     conn.detected_os.as_deref(),
-                    OryxisColors::t().accent,
+                    crate::theme::tile_bg(),
                 );
-                container(glyph.view(14.0, Color::WHITE))
-                    .center_x(Length::Fixed(20.0))
-                    .center_y(Length::Fixed(20.0))
-                    .style(move |_| container::Style {
-                        background: Some(Background::Color(badge_color)),
-                        border: Border { radius: Radius::from(4.0), ..Default::default() },
-                        ..Default::default()
-                    })
-                    .boxed()
+                host_tile(glyph.view(14.0, Color::WHITE), badge_color)
             } else {
-                container(
-                    iced_fonts::lucide::server()
-                        .size(12)
-                        .color(OryxisColors::t().text_muted),
-                )
-                .center_x(Length::Fixed(20.0))
-                .center_y(Length::Fixed(20.0))
-                .boxed()
+                host_tile(crate::ui_icons::Ico::Hosts.view(14.0, Color::WHITE), crate::theme::tile_bg())
             }
         };
         let chip_label = if !is_remote {
@@ -505,22 +493,17 @@ impl Oryxis {
         // shrinks instead of pushing the filter / kebab off the toolbar; in a
         // wide pane it keeps its natural width with a Fill spacer after it.
         let chip_len = if compact { Length::Fill } else { Length::Shrink };
-        let mut chip_row = row![
+        let chip_row = row![
             chip_icon,
-            Space::new().width(8),
+            Space::new().width(10),
             text(chip_label)
                 .size(14)
+                .font(crate::theme::system_ui_medium())
                 .color(OryxisColors::t().text_primary)
                 .width(chip_len)
                 .wrapping(iced::widget::text::Wrapping::None),
         ]
         .align_y(iced::Alignment::Center);
-        chip_row = chip_row.push(Space::new().width(8).boxed());
-        chip_row = chip_row.push(
-            iced_fonts::lucide::chevron_down()
-                .size(10)
-                .color(OryxisColors::t().text_muted).boxed(),
-        );
         let header_title: Element<'_, Message> = button(chip_row)
             .padding(Padding { top: 4.0, right: 8.0, bottom: 4.0, left: 4.0 })
             .width(chip_len)
@@ -538,7 +521,7 @@ impl Oryxis {
             })
             .boxed();
 
-        let actions_btn: Element<'_, Message> = pane_actions_btn(Message::Sftp(SftpMessage::SftpToggleActions(side)));
+        let actions_btn: Element<'_, Message> = pane_actions_btn(compact, Message::Sftp(SftpMessage::SftpToggleActions(side)));
 
         // Narrow panes collapse the inline filter to a search icon (the
         // floating input opens on click), so the kebab is never pushed off
@@ -569,17 +552,26 @@ impl Oryxis {
         } else {
             // Sized to match the system-standard search field (size 13 +
             // 9/12 padding, see `layout.rs` sub-nav search).
-            let mut filter_input = text_input(t("filter_placeholder"), &pane.filter)
+            // Reads as a "Filter" button until it is typed in.
+            let mut filter_input = text_input(t("sftp_filter"), &pane.filter)
                 .on_input(move |s| Message::Sftp(SftpMessage::SftpFilter(side, s)))
-                .padding(Padding { top: 9.0, right: 12.0, bottom: 9.0, left: 12.0 })
-                .size(13)
-                .width(200)
-                .style(crate::widgets::rounded_input_style)
+                .padding(Padding { top: 6.0, right: 6.0, bottom: 6.0, left: 30.0 })
+                .size(14)
+                .line_height(iced::Pixels(18.0))
+                .font(crate::theme::system_ui_medium())
+                .width(if pane.filter.is_empty() { 80 } else { 200 })
+                .style(filter_field_style)
                 .align_x(dir_align_x());
             if is_remote {
                 filter_input = filter_input.id(iced::widget::Id::new("search-sftp-remote"));
             }
-            filter_input.boxed()
+            iced::widget::stack![
+                filter_input,
+                container(iced_fonts::lucide::search().size(15).color(OryxisColors::t().text_primary))
+                    .padding(Padding { top: 0.0, right: 0.0, bottom: 0.0, left: 8.0 })
+                    .center_y(Length::Fill),
+            ]
+            .boxed()
         };
 
         // Wide pane: natural-width chip + a Fill spacer pushes filter/kebab to
@@ -599,7 +591,8 @@ impl Oryxis {
             actions_btn,
         ]
         .align_y(iced::Alignment::Center)
-        .padding(Padding { top: 12.0, right: 14.0, bottom: 8.0, left: 14.0 });
+        .height(Length::Fixed(54.0))
+        .padding(Padding { top: 6.0, right: 8.0, bottom: 0.0, left: 10.0 });
 
         // The path bar swaps between a clickable breadcrumb and a text
         // input, same area, two modes, like Finder / Files / Explorer.
@@ -615,20 +608,12 @@ impl Oryxis {
                 .on_input(move |s| Message::Sftp(SftpMessage::SftpEditPath(side, s)))
                 .on_submit(Message::Sftp(SftpMessage::SftpCommitPath(side)))
                 .padding(Padding { top: 4.0, right: 8.0, bottom: 4.0, left: 8.0 })
-                .size(11)
+                .size(13)
                 .style(crate::widgets::rounded_input_style)
                 .align_x(dir_align_x())
                 .boxed()
         } else {
-            let crumbs: Element<'_, Message> = if let Some(zip) = &pane.zip {
-                // Zip-browse mode: parent dir + accent archive chip +
-                // virtual inner segments.
-                zip_breadcrumb(side, is_remote, zip)
-            } else if is_remote {
-                remote_breadcrumb(side, &pane.remote_path)
-            } else {
-                local_breadcrumb(side, &pane.local_path)
-            };
+            let crumbs = breadcrumb(side, pane, pane_avail - 110.0);
             MouseArea::new(container(crumbs).width(Length::Fill))
                 .on_press(Message::Sftp(SftpMessage::SftpStartEditPath(side)))
                 .boxed()
@@ -636,17 +621,19 @@ impl Oryxis {
 
         // Combo-box arrow: only once this pane has somewhere to go back
         // to, so a fresh pane doesn't show a control that opens nothing.
-        let path_bar: Element<'_, Message> = if pane.path_history.is_empty() {
-            path_inner
-        } else {
-            crate::widgets::dir_row(vec![
-                container(path_inner).width(Length::Fill).boxed(),
-                Space::new().width(4).boxed(),
-                path_history_button(side, pane.path_history_open),
-            ])
-            .align_y(iced::Alignment::Center)
-            .boxed()
-        };
+        let mut path_items = vec![
+            nav_arrow(side, true, !pane.nav_back.is_empty()),
+            Space::new().width(10).boxed(),
+            nav_arrow(side, false, !pane.nav_fwd.is_empty()),
+            Space::new().width(8).boxed(),
+            container(path_inner).width(Length::Fill).clip(true).boxed(),
+        ];
+        if !pane.path_history.is_empty() {
+            path_items.push(Space::new().width(4).boxed());
+            path_items.push(path_history_button(side, pane.path_history_open));
+        }
+        let path_bar: Element<'_, Message> =
+            crate::widgets::dir_row(path_items).align_y(iced::Alignment::Center).boxed();
 
         let window = crate::widgets::ListWindow {
             scroll: pane.list_scroll_y,
@@ -663,7 +650,8 @@ impl Oryxis {
         let mut band_content = column![
             toolbar,
             container(path_bar)
-                .padding(Padding { top: 0.0, right: 14.0, bottom: 8.0, left: 14.0 })
+                .padding(Padding { top: 0.0, right: 12.0, bottom: 0.0, left: 10.0 })
+                .center_y(Length::Fixed(46.0))
                 .width(Length::Fill),
         ]
         .width(Length::Fill);
@@ -686,8 +674,9 @@ impl Oryxis {
                 .width(Length::Fill).boxed(),
             );
         }
+        let mut header_band = column![pane_header_band(band_content)].width(Length::Fill);
         if !layout.overflow {
-            band_content = band_content.push(column_headers(
+            header_band = header_band.push(column_headers(
                 side,
                 pane.sort,
                 &ordered_cols,
@@ -697,7 +686,6 @@ impl Oryxis {
                 col_hovered,
             ));
         }
-        let header_band = pane_header_band(band_content);
 
         let body: Element<'_, Message> = if !is_remote {
             let mut col = column![].spacing(0);
@@ -789,7 +777,7 @@ impl Oryxis {
                         entry.name.clone(),
                         entry.is_dir,
                         entry.is_symlink,
-                        if entry.is_dir { String::new() } else { format_size(entry.size) },
+                        if entry.is_dir { "- -".to_string() } else { format_size(entry.size) },
                         entry.modified,
                         entry.mode,
                         entry.uid,
@@ -883,28 +871,31 @@ impl Oryxis {
             // the host picker, instead of a lone line of muted text in the
             // corner. The picker no longer auto-opens on boot, so this is the
             // user's entry point into mounting a host.
+            let c = OryxisColors::t();
             container(
                 column![
-                    iced_fonts::lucide::server()
-                        .size(44)
-                        .color(OryxisColors::t().text_muted),
-                    Space::new().height(16),
-                    text(t("pick_host_to_start"))
-                        .size(15)
-                        .color(OryxisColors::t().text_primary),
-                    Space::new().height(16),
-                    crate::widgets::styled_button(
-                        t("pick_a_host"),
+                    crate::widgets::empty_state_icon(
+                        crate::ui_icons::Ico::FolderFlat.view(20.0, c.text_primary),
+                    ),
+                    Space::new().height(24),
+                    text(t("sftp_connect_title"))
+                        .size(18)
+                        .font(crate::theme::system_ui_semibold())
+                        .color(c.text_primary),
+                    Space::new().height(8),
+                    text(t("sftp_connect_desc"))
+                        .size(14)
+                        .color(c.text_secondary)
+                        .align_x(iced::alignment::Horizontal::Center),
+                    Space::new().height(18),
+                    crate::widgets::soft_button(
+                        t("sftp_select_host").to_string(),
                         Message::Sftp(SftpMessage::SftpOpenPicker(side)),
-                        OryxisColors::t().accent,
                     ),
                 ]
                 .align_x(iced::Alignment::Center),
             )
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
+            .center(Length::Fill)
             .boxed()
         } else {
             let mut col = column![].spacing(0);
@@ -984,7 +975,7 @@ impl Oryxis {
                     entry.name.clone(),
                     entry.is_dir,
                     entry.is_symlink,
-                    if entry.is_dir { String::new() } else { format_size(entry.size) },
+                    if entry.is_dir { "- -".to_string() } else { format_size(entry.size) },
                     entry.mtime,
                     entry.permissions,
                     entry.uid,
@@ -1190,7 +1181,7 @@ impl Oryxis {
             let fallback = if active {
                 OryxisColors::t().success
             } else {
-                OryxisColors::t().accent
+                crate::theme::tile_bg()
             };
             let (glyph, default_color) =
                 crate::os_icon::resolve_icon(conn.detected_os.as_deref(), fallback);
@@ -1325,5 +1316,37 @@ impl Oryxis {
             .width(Length::Fill)
             .height(Length::Fill)
             .boxed()
+    }
+}
+
+/// The 24px rounded tile ahead of a pane's host name.
+fn host_tile<'a>(glyph: Element<'a, Message>, bg: Color) -> Element<'a, Message> {
+    container(glyph)
+        .center_x(Length::Fixed(24.0))
+        .center_y(Length::Fixed(24.0))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border { radius: Radius::from(7.0), ..Default::default() },
+            ..Default::default()
+        })
+        .boxed()
+}
+
+/// A field that looks like a flat header button until it has the focus.
+fn filter_field_style(theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
+    let c = OryxisColors::t();
+    let base = crate::widgets::rounded_input_style(theme, status);
+    if matches!(status, text_input::Status::Focused { .. }) {
+        return base;
+    }
+    text_input::Style {
+        background: Background::Color(if matches!(status, text_input::Status::Hovered) {
+            c.bg_hover
+        } else {
+            Color::TRANSPARENT
+        }),
+        border: Border { width: 0.0, ..base.border },
+        placeholder: c.text_primary,
+        ..base
     }
 }

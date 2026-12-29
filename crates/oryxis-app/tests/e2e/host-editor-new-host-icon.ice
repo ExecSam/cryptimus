@@ -11,7 +11,8 @@ expect "Create host"
 click "Continue"
 expect "New Host"
 absent "Custom icon"
-click (830, 436)
+# The badge left of the Address field.
+click (907, 185)
 settle 250
 expect "Custom icon"
 expect "Reset to auto"

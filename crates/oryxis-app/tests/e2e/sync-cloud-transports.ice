@@ -8,24 +8,24 @@ mode: Zen
 # and "Sync now" stays off until an account is connected. The sign-in
 # itself needs the real services: the crate tests play their APIs, the
 # owner's QA runs them.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle
 # Sync is a feature toggle: enable it on the Plugins screen first (same
 # coordinates as sync-passphrase-reopen.ice).
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 click "Features & Plugins"
 settle
-click (1338, 207)
+click (1340, 223)
 # The engine keeps running from here on: each instruction waits out the
 # per-instruction timeout instead of reporting done.
 timeout 1500
 settle
-click (60, 487)
+click "Sync"
 settle
 # A vault's first visit to Sync opens the setup assistant: skipped here.
 click "Skip setup"
@@ -38,7 +38,7 @@ expect "Your own server"
 expect "No server"
 click "OneDrive"
 settle
-expect "Keeps the encrypted snapshot in your OneDrive, in Apps › Oryxis. Oryxis reaches only that folder, and Microsoft only ever stores ciphertext."
+expect "Keeps the encrypted snapshot in your OneDrive, in Apps › Oryxis. Cryptimus reaches only that folder, and Microsoft only ever stores ciphertext."
 expect "This build has no OneDrive app registration, so it cannot sign in."
 expect "Sync Now"
 absent "Connect OneDrive"

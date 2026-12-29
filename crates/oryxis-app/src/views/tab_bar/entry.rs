@@ -33,8 +33,7 @@ pub(crate) struct StripCtx {
 }
 
 impl Oryxis {
-    /// Icon-only Home area tab: the route back to the vault surface
-    /// (the vault identity / switcher lives on the contextual sub-nav).
+    /// The Home area tab: the route back to the vault surface.
     /// It stays selected across every vault sub-section, mirroring the
     /// `in_vault_area` family used in `layout.rs`. Rendered by the
     /// combined top bar and, in side-dock mode, by the slim chrome bar
@@ -43,10 +42,9 @@ impl Oryxis {
     /// a permanent slot.
     ///
     /// With the switcher in the tab bar (`vault_switcher_in_tabs`), the
-    /// Home tab carries the window's vault: its name, and a chevron that
-    /// opens the switcher. `compact` is the side-docked strip's narrow
+    /// active Home tab carries a chevron that opens the switcher. `compact` is the side-docked strip's narrow
     /// header, where the name moves into a tooltip.
-    pub(crate) fn home_area_tab(&self, solid_fill: bool, compact: bool) -> Element<'_, Message> {
+    pub(crate) fn home_area_tab(&self, compact: bool) -> Element<'_, Message> {
         let nav_active = self.cur_active_tab().is_none();
         let in_vault_area = matches!(
             self.cur_view(),
@@ -59,36 +57,86 @@ impl Oryxis {
                 | View::KnownHosts
                 | View::History
         );
-        if self.vault_switcher_in_tabs() {
-            let menu_open = self
-                .cur_overlay()
-                .is_some_and(|o| matches!(o.content, crate::state::OverlayContent::VaultSwitcher));
-            return vault_home_tab(
-                self.vault_name(self.vaults.cur().id),
-                self.vault_entry(self.vaults.cur().id),
-                nav_active && in_vault_area,
-                solid_fill,
-                compact,
-                menu_open,
-                self.vault_tab_bounds.clone(),
-            );
-        }
-        area_tab(
-            "",
-            iced_fonts::lucide::house(),
-            Message::Navigation(NavigationMessage::GoHome),
+        let menu_open = self
+            .cur_overlay()
+            .is_some_and(|o| matches!(o.content, crate::state::OverlayContent::VaultSwitcher));
+        vault_home_tab(
+            self.home_area_label(),
+            self.vault_entry(self.vaults.cur().id),
             nav_active && in_vault_area,
-            solid_fill,
+            compact,
+            self.vault_switcher_in_tabs(),
+            !self.vaults.cur().sync.enabled,
+            menu_open,
+            self.vault_tab_bounds.clone(),
         )
     }
 
-    /// The Home tab's width in the horizontal strip's budget.
-    pub(crate) fn home_area_tab_width(&self) -> f32 {
-        if self.vault_switcher_in_tabs() {
-            vault_home_tab_width(&self.vault_name(self.vaults.cur().id), false)
+    /// "Vaults", or the open vault's own name once there are several to
+    /// tell apart.
+    fn home_area_label(&self) -> String {
+        if self.vault_count() > 1 {
+            self.vault_name(self.vaults.cur().id)
         } else {
-            TAB_ROW_HEIGHT
+            crate::i18n::t("vaults").to_string()
         }
+    }
+
+    /// The Home tab's width in the horizontal strip's budget, sized for
+    /// its active form so opening a tab never re-lays the strip.
+    pub(crate) fn home_area_tab_width(&self) -> f32 {
+        let name = self.home_area_label();
+        (10.0 + TAB_ICON_SLOT + 6.0 + label_px_width(&name) + 10.0).max(AREA_PILL_W)
+            + VAULT_PILL_EXTRA_W
+    }
+
+    /// The fixed "SFTP" pill beside the vault's: it stands for the first
+    /// SFTP tab, and opens one when there is none. Its right-click menu is
+    /// that tab's own, so it reads the name that menu's "Rename Tab" gave
+    /// it ([`Self::sftp_area_label`]).
+    pub(crate) fn sftp_area_tab(&self) -> Element<'_, Message> {
+        let active = self.cur_active_tab().is_none()
+            && self.cur_view() == View::Sftp
+            && self.cur_active_sftp() == Some(0);
+        let look = chrome_look();
+        let fg = if active { look.ink } else { look.quiet };
+        let open = !self.sftp_tabs.is_empty();
+        let pill = area_pill(
+            self.sftp_area_label(),
+            crate::ui_icons::Ico::Folder.view(14.0, fg),
+            Message::Sftp(if open { SftpMessage::SelectSftpTab(0) } else { SftpMessage::NewSftpTab }),
+            active,
+        );
+        if open {
+            MouseArea::new(pill)
+                .on_right_press(Message::Sftp(SftpMessage::ShowSftpTabMenu(0)))
+                .boxed()
+        } else {
+            pill
+        }
+    }
+
+    /// "SFTP", or the name the user gave the tab the pill stands for. Only
+    /// in the window that shows that tab: elsewhere the pill is the way to
+    /// it, not the tab. A mounted host does not rename the pill.
+    fn sftp_area_label(&self) -> String {
+        let named = self
+            .sftp_tabs
+            .first()
+            .filter(|_| self.shows_sftp_tab(0))
+            .and_then(|t| t.custom_name.as_deref().map(|name| (t, name)));
+        match named {
+            Some((tab, name)) => {
+                let shown = self.privacy_display_label(&tab.label, name, &self.privacy_terms());
+                truncate_label(&shown, TAB_NATURAL_WIDTH)
+            }
+            None => crate::i18n::t("sftp").to_string(),
+        }
+    }
+
+    /// The SFTP pill's width in the horizontal strip's budget.
+    pub(crate) fn sftp_area_tab_width(&self) -> f32 {
+        area_pill_width(&self.sftp_area_label())
     }
 
     /// Whether the active tab drag (if any) picked up a pinned tab. In
@@ -195,7 +243,6 @@ impl Oryxis {
                 self.cur_nav().hover.panel_tab == Some(kind) && ctx.close_armed,
                 width,
                 ctx.close_on_right,
-                ctx.solid_fill,
                 number,
             );
         }
@@ -438,7 +485,7 @@ impl Oryxis {
         let is_local_pane =
             matches!(tab.active().origin, crate::state::PaneOrigin::Local(_));
         let lt_entry = if is_local_pane {
-            self.local_terminals
+            self.vaults.cur().local_terminals
                 .as_deref()
                 .and_then(|list| list.iter().find(|e| e.label == base_label))
         } else {

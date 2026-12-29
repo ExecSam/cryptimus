@@ -106,7 +106,7 @@ impl Oryxis {
         if ctx.terminal_theme.is_none()
             && let Some(theme) = defaults.terminal_theme.clone().filter(|t| !t.is_empty())
         {
-            ctx.terminal_theme = Some((theme, label.to_string()));
+            ctx.terminal_theme = Some((self.terminal_theme_name_now(&theme), label.to_string()));
         }
         if ctx.startup_snippet.is_none()
             && let Some(id) = defaults.startup_snippet_id

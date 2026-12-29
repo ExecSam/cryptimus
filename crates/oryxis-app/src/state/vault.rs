@@ -59,6 +59,13 @@ pub(crate) struct VaultUi {
     /// The open failed on a damaged file (`VaultError::Corrupt`): the
     /// error screen offers the rebuild (`oryxis_vault::rebuild_vault`).
     pub(crate) open_corrupt: bool,
+    /// The vault file or its key file is not there, or they do not belong
+    /// together. The error screen says to put the file back and offers
+    /// another try, nothing that would replace either.
+    pub(crate) open_files_lost: bool,
+    /// Another process is converting or deleting the file: the open is
+    /// tried again until it is done.
+    pub(crate) open_busy: bool,
     /// Where that rebuild stands.
     pub(crate) rebuild: VaultRebuild,
     /// Password typed on the lock / setup screen.
@@ -106,16 +113,31 @@ pub(crate) struct VaultUi {
     pub(crate) password_error: Option<String>,
     /// Two-step confirm latch for the destroy-vault action.
     pub(crate) destroy_confirm: bool,
+    /// What the user typed to prove they mean to destroy the vault (the
+    /// word, or the vault's name).
+    pub(crate) destroy_input: String,
+    /// Wrong passwords in a row on the lock screen, in memory only.
+    pub(crate) failed_unlocks: u32,
+    /// While in the future, the lock screen refuses another try
+    /// ([`unlock_delay`]).
+    pub(crate) retry_at: Option<std::time::Instant>,
     /// Lock screen: the user asked for the typed-password form even though
     /// biometric unlock is offered (biometric-first layout). Also flipped
     /// on automatically when the OS prompt fails or is cancelled, so the
     /// user is never stuck without an input. Reset on every lock and on a
     /// successful unlock, so the next lock screen leads with biometrics.
     pub(crate) password_fallback: bool,
+    /// The vault has a password and its file is still not encrypted, and
+    /// why. Drawn over every screen of the open vault; the next unlock
+    /// tries again.
+    pub(crate) not_sealed: Option<String>,
+    /// What the biometric opt-in in Settings waits for: the password, asked
+    /// again (the app does not keep it).
+    pub(crate) biometric_ask: bool,
     /// Set-password forms (Settings and the onboarding final slide):
     /// whether the "also enable biometric unlock" opt-in is checked.
-    /// Seeded to platform availability when the form opens / at boot, so
-    /// the convenience layer is offered at password-creation time (the
+    /// Seeded when the form opens / at boot (`biometric::setup_preticked`),
+    /// so the convenience layer is offered at password-creation time (the
     /// market-standard moment) without another trip to Settings.
     pub(crate) setup_enable_biometric: bool,
     /// E1: a set / change-password flow is calibrating the Argon2id KDF
@@ -131,4 +153,56 @@ pub(crate) struct VaultUi {
     /// cleared buffer would rotate to the empty-string key). A cancel path
     /// drops this snapshot instead, which aborts the pending apply.
     pub(crate) pending_kdf_pw: Option<String>,
+}
+
+impl VaultUi {
+    /// Overwrite every password a lock screen or password form holds.
+    pub(crate) fn wipe_passwords(&mut self) {
+        use zeroize::Zeroize as _;
+        self.password_input.zeroize();
+        self.password_visible = false;
+        self.current_password.zeroize();
+        self.new_password.zeroize();
+        self.confirm_password.zeroize();
+        if let Some(mut pw) = self.pending_kdf_pw.take() {
+            pw.zeroize();
+        }
+    }
+
+    /// A wrong password on the lock screen: count it, and past the free
+    /// tries make the next one wait.
+    pub(crate) fn unlock_missed(&mut self, now: std::time::Instant) {
+        self.failed_unlocks = self.failed_unlocks.saturating_add(1);
+        self.retry_at = unlock_delay(self.failed_unlocks).map(|d| now + d);
+    }
+
+    /// How long the lock screen still refuses a try, `None` when it takes
+    /// one.
+    pub(crate) fn unlock_wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.retry_at.map(|at| at.saturating_duration_since(now)).filter(|d| !d.is_zero())
+    }
+}
+
+/// The pause after the `misses`-th wrong password in a row: none for the
+/// first four, then 5 s doubling up to five minutes.
+pub(crate) fn unlock_delay(misses: u32) -> Option<std::time::Duration> {
+    let over = misses.checked_sub(5)?;
+    let secs = 5u64.saturating_mul(1 << over.min(10)).min(300);
+    Some(std::time::Duration::from_secs(secs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unlock_delay;
+
+    /// Free for a slip, slower with every further guess, never for ever.
+    #[test]
+    fn the_pause_grows_from_the_fifth_miss() {
+        let secs = |n| unlock_delay(n).map(|d| d.as_secs());
+        assert_eq!((0..=8).map(secs).collect::<Vec<_>>(), [
+            None, None, None, None, None, Some(5), Some(10), Some(20), Some(40)
+        ]);
+        assert_eq!(secs(11), Some(300));
+        assert_eq!(secs(u32::MAX), Some(300));
+    }
 }

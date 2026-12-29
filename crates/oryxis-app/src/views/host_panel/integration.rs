@@ -257,7 +257,7 @@ impl Oryxis {
                 .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                 .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                 .width(120)
-                .padding(10)
+                .padding(crate::widgets::FIELD_PADDING)
                 .style(crate::widgets::rounded_pick_list_style)
                 .boxed(),
         );
@@ -405,7 +405,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(200)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
                 ),
@@ -426,7 +426,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(120)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
                 ),
@@ -467,7 +467,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(200)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
                 ),
@@ -545,7 +545,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(200)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
             ),
@@ -591,7 +591,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(200)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
             ),
@@ -722,7 +722,7 @@ impl Oryxis {
                             .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                             .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                             .width(200)
-                            .padding(10)
+                            .padding(crate::widgets::FIELD_PADDING)
                             .style(crate::widgets::rounded_pick_list_style)
                             .boxed(),
                     ),
@@ -751,7 +751,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(200)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
             ),

@@ -1288,9 +1288,7 @@ async fn move_over_marker(
             // one, if something else already took the source).
             if let Err(e) = tokio::fs::remove_file(src).await {
                 tracing::warn!(
-                    "{} was copied to {} but could not be removed: {e}",
-                    src.display(),
-                    path.display()
+                    "a received file was copied but its source could not be removed: {e}"
                 );
             }
             Ok(())

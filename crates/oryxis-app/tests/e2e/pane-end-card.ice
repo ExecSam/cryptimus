@@ -10,11 +10,11 @@ mode: Zen
 # the origin that opened the shell must not decide whether it appears.
 # `timeout 500` once the PTY is live, like terminal-search.ice: the
 # zen emulator never quiesces with a running shell.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
-click (160, 20)
+click (289, 24)
 expect "Local Shell"
 timeout 500
 click "Local Shell"

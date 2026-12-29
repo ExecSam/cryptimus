@@ -74,8 +74,7 @@ impl MirrorWriter {
                         MirrorRequest::Write(job) => {
                             if let Err(e) = append_mirror_file(&job.path, &job.bytes, &job.palette) {
                                 tracing::warn!(
-                                    "session log file append failed for {}: {e}",
-                                    job.path.display()
+                                    "session log file append failed: {e}"
                                 );
                                 let _ = failure_tx.send(job.log_id);
                             }
@@ -235,7 +234,7 @@ fn append_mirror_file(
         // session's; the vault row holds that one.
         writeln!(
             file,
-            "# Oryxis session log (plain-text mirror), mirror started {}\n# Not encrypted.\n",
+            "# Cryptimus session log (plain-text mirror), mirror started {}\n# Not encrypted.\n",
             chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
         )?;
     }

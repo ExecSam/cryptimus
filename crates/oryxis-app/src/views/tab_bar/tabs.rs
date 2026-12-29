@@ -8,197 +8,188 @@ use crate::state::TabSurface;
 /// Resolved by `Oryxis::tab_surface` / `tab_next_surface`, so the strip
 /// never decides for itself which surfaces a tab has.
 pub(crate) type TabModeChip = (TabSurface, TabSurface);
-pub(crate) fn area_tab<'a>(
-    label: &'a str,
-    glyph: iced::widget::Text<'a>,
-    on_press: Message,
-    is_active: bool,
-    solid_fill: bool,
-) -> Element<'a, Message> {
-    let fg = if is_active {
-        OryxisColors::t().accent
-    } else {
-        // text_secondary (not text_muted) so the inactive area icon stays
-        // lively over the top-bar accent wash instead of reading as a dull
-        // grey glyph.
-        OryxisColors::t().text_secondary
-    };
-    // Same "lit from above" vertical gradient as the active session
-    // tab, in the app accent, so the strip carries exactly one visual
-    // language for "active" (issue #38: the old flat teal pill read as
-    // a different kind of element next to gradient session tabs).
-    let bg: Background = if is_active {
-        active_tab_bg(OryxisColors::t().accent, solid_fill)
-    } else {
-        Background::Color(Color::TRANSPARENT)
-    };
-    let style = move |_: &iced::Theme, status: BtnStatus| {
-        let hover_bg: Background = match status {
-            BtnStatus::Hovered if !is_active => {
-                Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.06))
-            }
-            _ => bg,
-        };
-        button::Style {
-            background: Some(hover_bg),
-            border: Border { radius: Radius::from(6.0), ..Default::default() },
-            ..Default::default()
-        }
-    };
-    // Icon-only (e.g. the Home tab): a square button (side == the
-    // labeled tabs' rendered height, TAB_HEIGHT + the button's default
-    // 5px top/bottom padding) so the frame echoes the square glyph
-    // instead of stretching wide. Zero padding so the square is exact.
-    let btn: Element<'a, Message> = if label.is_empty() {
-        const SQUARE: f32 = TAB_ROW_HEIGHT;
-        button(
-            container(glyph.size(16).color(fg))
-                .center_x(Length::Fixed(SQUARE))
-                .center_y(Length::Fixed(SQUARE)),
-        )
-        .padding(0)
-        .on_press(on_press)
-        .style(style)
-        .boxed()
-    } else {
-        button(
-            container(
-                crate::widgets::dir_row(vec![
-                    container(glyph.size(14).color(fg))
-                        .center_x(Length::Fixed(TAB_ICON_SLOT))
-                        .center_y(Length::Fixed(TAB_ICON_SLOT))
-                        .boxed(),
-                    Space::new().width(6).boxed(),
-                    text(label)
-                        .size(12)
-                        .line_height(1.0)
-                        .wrapping(iced::widget::text::Wrapping::None)
-                        .font(crate::theme::system_ui_semibold())
-                        .color(fg)
-                        .boxed(),
-                ])
-                .align_y(iced::Alignment::Center),
-            )
-            .center_y(Length::Fixed(TAB_HEIGHT))
-            .padding(Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 6.0 }),
-        )
-        .on_press(on_press)
-        .style(style)
-        .boxed()
-    };
-    btn
+
+/// The width [`area_pill`] draws `label` at: `AREA_PILL_W` is the floor,
+/// not the size, so a longer name grows its pill.
+pub(crate) fn area_pill_width(label: &str) -> f32 {
+    (18.0 + 14.0 + 8.0 + label_px_width(label)).max(AREA_PILL_W)
 }
 
-/// The Home tab when it carries the vault (`VaultSwitcherPlace::Tabs`,
-/// Termius's shape): the house and the vault's name go home, the chevron
-/// beside them opens the switcher. One pill, two buttons, the same
-/// active wash as every other area tab. `compact` (the narrow header of
-/// the side-docked strip) keeps the house and the chevron, the name in
-/// the house's tooltip. `pill_cell` reports where the whole pill was
+/// One of the bar's fixed area pills: glyph + label on the pill fill.
+pub(crate) fn area_pill<'a>(
+    label: String,
+    glyph: Element<'a, Message>,
+    on_press: Message,
+    is_active: bool,
+) -> Element<'a, Message> {
+    let look = chrome_look();
+    let fg = if is_active { look.ink } else { look.quiet };
+    let pad = area_pill_width(&label) - (18.0 + 14.0 + 8.0 + label_px_width(&label));
+    button(
+        // `AREA_PILL_W` is the floor, not the size: a longer vault name
+        // grows its pill.
+        crate::widgets::dir_row(vec![
+            container(area_pill_label(label, glyph, fg))
+                .center_y(Length::Fixed(TAB_ROW_HEIGHT))
+                .padding(Padding { top: 0.0, right: 10.0, bottom: 0.0, left: 8.0 })
+                .boxed(),
+            Space::new().width(pad).boxed(),
+        ]),
+    )
+    .padding(0)
+    .on_press(on_press)
+    .style(pill_style(look, is_active))
+    .boxed()
+}
+
+fn area_pill_label<'a>(
+    label: String,
+    glyph: Element<'a, Message>,
+    fg: Color,
+) -> Element<'a, Message> {
+    crate::widgets::dir_row(vec![
+        glyph,
+        Space::new().width(8).boxed(),
+        text(label)
+            .size(14)
+            .line_height(1.0)
+            .wrapping(iced::widget::text::Wrapping::None)
+            .font(crate::theme::system_ui_semibold())
+            .color(fg)
+            .boxed(),
+    ])
+    .align_y(iced::Alignment::Center)
+    .boxed()
+}
+
+/// A pill's fill at rest and under the pointer.
+fn pill_style(look: ChromeLook, is_active: bool) -> impl Fn(&iced::Theme, BtnStatus) -> button::Style {
+    move |_, status| button::Style {
+        background: Some(Background::Color(match status {
+            _ if is_active => look.pill_active,
+            BtnStatus::Hovered | BtnStatus::Pressed => {
+                crate::theme::mix(look.pill, look.pill_active, 0.6)
+            }
+            _ => look.pill,
+        })),
+        border: Border { radius: Radius::from(PILL_RADIUS), ..Default::default() },
+        ..Default::default()
+    }
+}
+
+pub(crate) const PILL_RADIUS: f32 = 10.0;
+
+/// The vault pill. Inactive it is one plain pill that goes home; active
+/// it also carries the sync-off glyph (which leads to the sync settings)
+/// and the chevron that opens the switcher. `compact` (the narrow header
+/// of the side-docked strip) keeps the glyph and the chevron, the name in
+/// the glyph's tooltip. `pill_cell` reports where the whole pill was
 /// drawn: the switcher hangs from its leading edge.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn vault_home_tab<'a>(
     name: String,
     // The vault's registry entry: its icon and colour (issue #304).
     entry: Option<oryxis_vault::device::VaultEntry>,
     is_active: bool,
-    solid_fill: bool,
     compact: bool,
+    switcher: bool,
+    sync_off: bool,
     menu_open: bool,
     pill_cell: crate::widgets::BoundsCell,
 ) -> Element<'a, Message> {
-    let c = OryxisColors::t();
-    let fg = if is_active { c.accent } else { c.text_secondary };
+    let look = chrome_look();
+    let fg = if is_active { look.ink } else { look.quiet };
     // The vault's mark keeps its own colour in both states; without one
     // it follows the label.
     let mark = crate::views::vault_switcher::vault_color(entry.as_ref()).unwrap_or(fg);
-    let glyph = |size: f32| crate::views::vault_switcher::vault_glyph(entry.as_ref(), size, mark);
-    let part_style = move |pressed_look: bool| {
-        move |_: &iced::Theme, status: BtnStatus| {
-            let tint = match status {
-                BtnStatus::Pressed => Some(Color::from_rgba(1.0, 1.0, 1.0, 0.10)),
-                BtnStatus::Hovered => Some(Color::from_rgba(1.0, 1.0, 1.0, 0.06)),
-                _ if pressed_look => Some(Color::from_rgba(1.0, 1.0, 1.0, 0.10)),
-                _ => None,
-            };
-            button::Style {
-                background: tint.map(Background::Color),
-                text_color: fg,
-                border: Border { radius: Radius::from(6.0), ..Default::default() },
-                ..Default::default()
-            }
-        }
+    let glyph: Element<'a, Message> = match entry.as_ref().and_then(|e| e.icon.as_deref()) {
+        Some(_) => crate::views::vault_switcher::vault_glyph(entry.as_ref(), 14.0, mark),
+        None => crate::ui_icons::Ico::Vault.view(14.0, mark),
     };
-    let home_inner: Element<'a, Message> = if compact {
-        container(glyph(16.0))
-            .center_x(Length::Fixed(TAB_ROW_HEIGHT))
-            .center_y(Length::Fixed(TAB_ROW_HEIGHT))
-            .boxed()
-    } else {
-        container(
-            crate::widgets::dir_row(vec![
-                container(glyph(15.0))
-                    .center_x(Length::Fixed(TAB_ICON_SLOT))
-                    .center_y(Length::Fixed(TAB_ICON_SLOT))
-                    .boxed(),
-                Space::new().width(6).boxed(),
-                text(name.clone())
-                    .size(12)
-                    .line_height(1.0)
-                    .wrapping(iced::widget::text::Wrapping::None)
-                    .font(crate::theme::system_ui_semibold())
-                    .color(fg)
-                    .boxed(),
-            ])
-            .align_y(iced::Alignment::Center),
+    let home: Element<'a, Message> = if compact {
+        let btn = button(
+            container(glyph)
+                .center_x(Length::Fixed(TAB_ROW_HEIGHT))
+                .center_y(Length::Fixed(TAB_ROW_HEIGHT)),
         )
-        .center_y(Length::Fixed(TAB_ROW_HEIGHT))
-        .padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 8.0 })
-        .boxed()
-    };
-    let home = button(home_inner)
         .padding(0)
         .on_press(Message::Navigation(NavigationMessage::GoHome))
-        .style(part_style(false));
-    let home: Element<'a, Message> = if compact {
-        crate::views::terminal::icon_tooltip_owned(home.boxed(), name)
+        .style(pill_style(look, is_active));
+        crate::views::terminal::icon_tooltip_owned(btn.boxed(), name)
     } else {
-        home.boxed()
+        area_pill(name, glyph, Message::Navigation(NavigationMessage::GoHome), is_active)
     };
-    let chevron = button(
-        container(iced_fonts::lucide::chevron_down().size(12).color(fg))
-            .center_x(Length::Fixed(20.0))
-            .center_y(Length::Fixed(TAB_ROW_HEIGHT)),
-    )
-    .padding(0)
-    .on_press(Message::MultiVault(crate::app::MultiVaultMessage::ShowVaultSwitcher(
-        crate::dispatch_multi_vault::VaultChipPlace::Tabs,
-    )))
-    .style(part_style(menu_open));
-    // No tooltip while its own menu is open: it would sit over the
-    // menu's first row.
-    let chevron: Element<'a, Message> = if menu_open {
-        chevron.boxed()
-    } else {
-        crate::views::terminal::icon_tooltip(chevron.boxed(), crate::i18n::t("vault_switcher_tooltip"))
+    if !(is_active || compact) {
+        return crate::widgets::bounds_reporter(home, pill_cell);
+    }
+    let mut parts = vec![home];
+    // A part of the active pill: transparent, so the pill reads as one.
+    let part = |glyph: Element<'a, Message>, w: f32, msg: Message, lit: bool| {
+        button(
+            container(glyph)
+                .center_x(Length::Fixed(w))
+                .center_y(Length::Fixed(TAB_ROW_HEIGHT)),
+        )
+        .padding(0)
+        .on_press(msg)
+        .style(move |_: &iced::Theme, status| {
+            let hot = lit || matches!(status, BtnStatus::Hovered | BtnStatus::Pressed);
+            button::Style {
+                background: hot
+                    .then_some(Background::Color(Color { a: 0.08, ..look.ink })),
+                border: Border { radius: Radius::from(PILL_RADIUS), ..Default::default() },
+                ..Default::default()
+            }
+        })
+        .boxed()
     };
-    let bg: Option<Background> = is_active.then(|| active_tab_bg(OryxisColors::t().accent, solid_fill));
-    let pill = container(crate::widgets::dir_row(vec![home, chevron]).align_y(iced::Alignment::Center))
+    if sync_off && !compact {
+        parts.push(crate::views::terminal::icon_tooltip(
+            part(
+                crate::ui_icons::Ico::CloudOff.view(14.0, Color { a: 0.45, ..fg }),
+                28.0,
+                Message::Tabs(TabsMessage::OpenSettingsSection(crate::state::SettingsSection::Sync)),
+                false,
+            ),
+            crate::i18n::t("sync"),
+        ));
+    }
+    if switcher {
+        if !compact {
+            parts.push(
+                container(Space::new().width(1).height(TAB_ROW_HEIGHT))
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(look.bg)),
+                        ..Default::default()
+                    })
+                    .boxed(),
+            );
+        }
+        let chevron = part(
+            iced_fonts::lucide::chevron_down().size(16).color(fg).boxed(),
+            if compact { 20.0 } else { 31.0 },
+            Message::MultiVault(crate::app::MultiVaultMessage::ShowVaultSwitcher(
+                crate::dispatch_multi_vault::VaultChipPlace::Tabs,
+            )),
+            menu_open,
+        );
+        // No tooltip while its own menu is open: it would sit over the
+        // menu's first row.
+        parts.push(if menu_open {
+            chevron
+        } else {
+            crate::views::terminal::icon_tooltip(chevron, crate::i18n::t("vault_switcher_tooltip"))
+        });
+    }
+    let fill = if is_active { look.pill_active } else { look.pill };
+    let pill = container(crate::widgets::dir_row(parts).align_y(iced::Alignment::Center))
         .style(move |_: &iced::Theme| container::Style {
-            background: bg,
-            border: Border { radius: Radius::from(6.0), ..Default::default() },
+            background: Some(Background::Color(fill)),
+            border: Border { radius: Radius::from(PILL_RADIUS), ..Default::default() },
             ..Default::default()
         })
         .boxed();
     crate::widgets::bounds_reporter(pill, pill_cell)
-}
-
-/// What [`vault_home_tab`] takes from the strip, for the strip's width
-/// budget: the house slot, the gaps, the chevron, and the name at 12 px.
-pub(crate) fn vault_home_tab_width(name: &str, compact: bool) -> f32 {
-    if compact {
-        return TAB_ROW_HEIGHT + 20.0;
-    }
-    8.0 + TAB_ICON_SLOT + 6.0 + name.chars().count() as f32 * 7.0 + 4.0 + 20.0
 }
 
 /// The label a numbered tab renders: `"12. foo"` under the prefix style,
@@ -264,24 +255,23 @@ pub(crate) fn sftp_session_tab<'a>(
     // The contrast-validated (issue #79) gated accent is what may render
     // as text, border and gradient wash over the strip; the raw brand
     // colour fills the badge (white glyph on top stays legible).
+    let look = chrome_look();
     let effective_accent = crate::theme::readable_accent_on(
         host_accent.unwrap_or_else(|| OryxisColors::t().accent),
-        OryxisColors::t().bg_sidebar,
+        look.bg,
     );
-    let active_fg = if accent_text {
+    // A host's own accent may tint its tab; without one the tab follows
+    // the bar.
+    let active_fg = if accent_text && host_accent.is_some() {
         effective_accent
     } else {
-        OryxisColors::t().text_primary
+        look.ink
     };
-    let fg = if is_active {
-        active_fg
-    } else {
-        OryxisColors::t().text_muted
-    };
-    let bg: Background = if is_active {
-        active_tab_bg(effective_accent, solid_fill)
-    } else {
-        Background::Color(Color::TRANSPARENT)
+    let fg = if is_active { active_fg } else { look.quiet };
+    let bg: Background = match host_accent {
+        Some(_) if is_active => active_tab_bg(effective_accent, solid_fill),
+        _ if is_active => Background::Color(look.pill_active),
+        _ => Background::Color(look.pill),
     };
     // Badge: always the folder glyph (so an SFTP tab stays recognizable as
     // SFTP, not mistaken for a terminal), tinted with the mounted host's color
@@ -302,10 +292,10 @@ pub(crate) fn sftp_session_tab<'a>(
     let show_close = true;
     let label_width = (width - TAB_ICON_SLOT - TAB_ICON_SLOT - 12.0).max(0.0);
     let label_text = text(truncate_label(&numbered_label(label, number), label_width))
-        .size(12)
+        .size(TAB_LABEL_SIZE)
         .line_height(1.0)
         .wrapping(iced::widget::text::Wrapping::None)
-        .font(crate::theme::system_ui_semibold())
+        .font(crate::theme::system_ui_medium())
         .color(fg)
         .width(Length::Fill);
     // Close X as a MouseArea (so it nests inside the select button), inside the
@@ -313,23 +303,14 @@ pub(crate) fn sftp_session_tab<'a>(
     let trailing: Element<'_, Message> = if show_close {
         MouseArea::new(
             container(
-                iced_fonts::lucide::x().size(11).color(if is_active {
+                iced_fonts::lucide::x().size(16).color(if is_active {
                     active_fg
                 } else {
-                    OryxisColors::t().text_secondary
+                    look.quiet
                 }),
             )
             .center_x(Length::Fixed(TAB_ICON_SLOT))
-            .center_y(Length::Fixed(TAB_ICON_SLOT))
-            .style(move |_| container::Style {
-                background: Some(Background::Color(if is_active {
-                    Color::TRANSPARENT
-                } else {
-                    OryxisColors::t().bg_hover
-                })),
-                border: Border { radius: Radius::from(4.0), ..Default::default() },
-                ..Default::default()
-            }),
+            .center_y(Length::Fixed(TAB_ICON_SLOT)),
         )
         .on_press(Message::Sftp(SftpMessage::CloseSftpTab(idx)))
         .boxed()
@@ -354,14 +335,14 @@ pub(crate) fn sftp_session_tab<'a>(
     .style(move |_, status| {
         let hover_bg: Background = match status {
             BtnStatus::Hovered if !is_active => {
-                Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.06))
+                Background::Color(crate::theme::mix(look.pill, look.pill_active, 0.6))
             }
             _ => bg,
         };
         let border = if pinned {
-            Border { radius: Radius::from(6.0), color: effective_accent, width: 1.5 }
+            Border { radius: Radius::from(PILL_RADIUS), color: effective_accent, width: 1.5 }
         } else {
-            Border { radius: Radius::from(6.0), ..Default::default() }
+            Border { radius: Radius::from(PILL_RADIUS), ..Default::default() }
         };
         button::Style { background: Some(hover_bg), border, ..Default::default() }
     });
@@ -408,23 +389,15 @@ pub(crate) fn panel_tab<'a>(
     close_revealed: bool,
     width: f32,
     close_on_right: bool,
-    solid_fill: bool,
     number: Option<TabNumber>,
 ) -> Element<'a, Message> {
     let accent = crate::theme::readable_accent_on(
         OryxisColors::t().accent,
         OryxisColors::t().bg_sidebar,
     );
-    let fg = if is_active {
-        OryxisColors::t().text_primary
-    } else {
-        OryxisColors::t().text_muted
-    };
-    let bg: Background = if is_active {
-        active_tab_bg(accent, solid_fill)
-    } else {
-        Background::Color(Color::TRANSPARENT)
-    };
+    let look = chrome_look();
+    let fg = if is_active { look.ink } else { look.quiet };
+    let bg = Background::Color(if is_active { look.pill_active } else { look.pill });
     let badge = || {
         // Under `tab_number_style = "icon"` the strip position takes the
         // badge slot here too, so the Settings chip is numbered like
@@ -453,21 +426,17 @@ pub(crate) fn panel_tab<'a>(
     // setting rather than pinned to the right.
     let close_btn = || -> Element<'a, Message> {
         button(
-            container(iced_fonts::lucide::x().size(11).color(if is_active {
-                OryxisColors::t().text_primary
+            container(iced_fonts::lucide::x().size(16).color(if is_active {
+                look.ink
             } else {
-                OryxisColors::t().text_secondary
+                look.quiet
             }))
             .center_x(Length::Fixed(TAB_ICON_SLOT))
             .center_y(Length::Fixed(TAB_ICON_SLOT)),
         )
         .padding(0)
         .style(move |_, status| {
-            let rest = if is_active {
-                Color::TRANSPARENT
-            } else {
-                OryxisColors::t().bg_hover
-            };
+            let rest = Color::TRANSPARENT;
             let bg = match status {
                 BtnStatus::Hovered => Color { a: 0.18, ..OryxisColors::t().error },
                 BtnStatus::Pressed => Color { a: 0.34, ..OryxisColors::t().error },
@@ -489,10 +458,10 @@ pub(crate) fn panel_tab<'a>(
     // reserve has to match `panel_tab_width` exactly.
     let label_width = (width - TAB_ICON_SLOT - 4.0).max(0.0);
     let label_text = text(truncate_label(&numbered_label(label, number), label_width))
-        .size(12)
+        .size(TAB_LABEL_SIZE)
         .line_height(1.0)
         .wrapping(iced::widget::text::Wrapping::None)
-        .font(crate::theme::system_ui_semibold())
+        .font(crate::theme::system_ui_medium())
         .color(fg)
         .width(Length::Fill);
     let mut items: Vec<Element<'a, Message>> = vec![
@@ -516,20 +485,20 @@ pub(crate) fn panel_tab<'a>(
     let tab_btn = button(
         container(inner_row)
             .center_y(Length::Fixed(TAB_HEIGHT))
-            .padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 2.0 }),
+            .padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 3.0 }),
     )
     .width(Length::Fixed(width))
     .on_press(Message::Navigation(NavigationMessage::ChangeView(kind.view())))
     .style(move |_, status| {
         let hover_bg: Background = match status {
             BtnStatus::Hovered if !is_active => {
-                Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.06))
+                Background::Color(crate::theme::mix(look.pill, look.pill_active, 0.6))
             }
             _ => bg,
         };
         button::Style {
             background: Some(hover_bg),
-            border: Border { radius: Radius::from(6.0), ..Default::default() },
+            border: Border { radius: Radius::from(PILL_RADIUS), ..Default::default() },
             ..Default::default()
         }
     });
@@ -591,7 +560,7 @@ pub(crate) fn sftp_pinned_chip<'a>(idx: usize, is_active: bool, badge_accent: Co
         };
         button::Style {
             background: Some(hover_bg),
-            border: Border { radius: Radius::from(6.0), ..Default::default() },
+            border: Border { radius: Radius::from(PILL_RADIUS), ..Default::default() },
             ..Default::default()
         }
     });
@@ -720,22 +689,19 @@ pub(crate) fn session_tab<'a>(
     // tab's TEXT (plus borders and the gradient wash) over the strip, so
     // a too-dark brand colour (AlmaLinux black, macOS grey) is repaired
     // toward readability. The OS badge below keeps the raw brand colour.
+    let look = chrome_look();
     let effective_accent = crate::theme::readable_accent_on(
         host_accent.unwrap_or_else(|| OryxisColors::t().accent),
-        OryxisColors::t().bg_sidebar,
+        look.bg,
     );
     // Neutral-text mode keeps the accent in the wash / border / dots
     // but paints the label and X like any other primary text.
-    let active_fg = if accent_text {
+    let active_fg = if accent_text && host_accent.is_some() {
         effective_accent
     } else {
-        OryxisColors::t().text_primary
+        look.ink
     };
-    let fg = if is_active {
-        active_fg
-    } else {
-        OryxisColors::t().text_muted
-    };
+    let fg = if is_active { active_fg } else { look.quiet };
     // Active tab paints a vertical gradient JetBrains-style: a
     // saturated tint at the top (highlight, ~0.28 alpha) fading to
     // almost transparent at the bottom (~0.04 alpha). Pairs with the
@@ -743,10 +709,10 @@ pub(crate) fn session_tab<'a>(
     // as "lit from above" instead of a flat chip. Inactive tabs stay
     // transparent so hover gets the only visible cue. The active fill
     // honours the user's gradient/solid choice via `active_tab_bg`.
-    let bg: Background = if is_active {
-        active_tab_bg(effective_accent, solid_fill)
-    } else {
-        Background::Color(Color::TRANSPARENT)
+    let bg: Background = match host_accent {
+        Some(_) if is_active => active_tab_bg(effective_accent, solid_fill),
+        _ if is_active => Background::Color(look.pill_active),
+        _ => Background::Color(look.pill),
     };
 
     let is_disconnected = label.ends_with(" (disconnected)");
@@ -867,13 +833,13 @@ pub(crate) fn session_tab<'a>(
         let icon_color = if is_active {
             active_fg
         } else {
-            OryxisColors::t().text_secondary
+            look.quiet
         };
         // A real `button` (not a bare `MouseArea`) so the tab only closes on
         // release-over-the-button: pressing then dragging off cancels the
         // close, and `Status::Hovered`/`Pressed` give the highlight for free.
         button(
-            container(iced_fonts::lucide::x().size(11).color(icon_color))
+            container(iced_fonts::lucide::x().size(16).color(icon_color))
                 .center_x(Length::Fixed(TAB_ICON_SLOT))
                 .center_y(Length::Fixed(TAB_ICON_SLOT)),
         )
@@ -882,11 +848,7 @@ pub(crate) fn session_tab<'a>(
             // At rest the inactive tab carries a subtle fill so the X reads
             // as a button; the active tab stays transparent. Hover/press tint
             // toward the error colour to signal the destructive action.
-            let rest = if is_active {
-                Color::TRANSPARENT
-            } else {
-                OryxisColors::t().bg_hover
-            };
+            let rest = Color::TRANSPARENT;
             let bg = match status {
                 BtnStatus::Hovered => Color { a: 0.18, ..OryxisColors::t().error },
                 BtnStatus::Pressed => Color { a: 0.34, ..OryxisColors::t().error },
@@ -917,10 +879,10 @@ pub(crate) fn session_tab<'a>(
     };
 
     let label_text = text(display_label.clone())
-        .size(12)
+        .size(TAB_LABEL_SIZE)
         .line_height(1.0)
         .wrapping(iced::widget::text::Wrapping::None)
-        .font(crate::theme::system_ui_semibold())
+        .font(crate::theme::system_ui_medium())
         .color(fg)
         .width(Length::Fill);
 
@@ -1005,7 +967,7 @@ pub(crate) fn session_tab<'a>(
     let tab_btn = button(
         container(inner_row)
             .center_y(Length::Fixed(TAB_HEIGHT))
-            .padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 2.0 }),
+            .padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 3.0 }),
     )
     .width(Length::Fixed(width))
     .clip(true)
@@ -1013,22 +975,22 @@ pub(crate) fn session_tab<'a>(
     .style(move |_, status| {
         let hover_bg: Background = match status {
             BtnStatus::Hovered if !is_active => {
-                Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.06))
+                Background::Color(crate::theme::mix(look.pill, look.pill_active, 0.6))
             }
             _ => bg,
         };
         // Full-style pinned tabs get a distinct accent outline; an
         // inactive chip under the Border style gets a subtle neutral one.
         let border = if pinned {
-            Border { radius: Radius::from(6.0), color: effective_accent, width: 1.5 }
+            Border { radius: Radius::from(PILL_RADIUS), color: effective_accent, width: 1.5 }
         } else if inactive_border {
             Border {
-                radius: Radius::from(6.0),
+                radius: Radius::from(PILL_RADIUS),
                 color: crate::views::tab_bar::InactiveTabStyle::Border.cue_color(),
                 width: 1.0,
             }
         } else {
-            Border { radius: Radius::from(6.0), ..Default::default() }
+            Border { radius: Radius::from(PILL_RADIUS), ..Default::default() }
         };
         button::Style {
             background: Some(hover_bg),
@@ -1121,7 +1083,7 @@ impl iced::widget::canvas::Program<Message, iced::Theme> for TabProgressBorder {
         let (ox, oy) = (inset, inset);
         let w = (bounds.width - 2.0 * inset).max(0.0);
         let h = (bounds.height - 2.0 * inset).max(0.0);
-        let r = 6.0_f32.min(w / 2.0).min(h / 2.0).max(0.0);
+        let r = PILL_RADIUS.min(w / 2.0).min(h / 2.0).max(0.0);
 
         let arc = FRAC_PI_2 * r; // length of one rounded corner
         let edge_top = (w - 2.0 * r).max(0.0);
@@ -1241,7 +1203,7 @@ pub(crate) fn tab_mode_chip<'a>(idx: usize, mode: TabModeChip, fg: Color) -> Ele
             .style(|_| container::Style {
                 background: Some(Background::Color(OryxisColors::t().bg_surface)),
                 border: Border {
-                    radius: Radius::from(6.0),
+                    radius: Radius::from(PILL_RADIUS),
                     color: OryxisColors::t().border,
                     width: 1.0,
                 },
@@ -1457,7 +1419,7 @@ pub(crate) fn pinned_tab_chip<'a>(
             BtnStatus::Hovered => Background::Color(Color::from_rgba(1.0, 1.0, 1.0, 0.06)),
             _ => Background::Color(Color::TRANSPARENT),
         };
-        let border = Border { radius: Radius::from(6.0), ..Default::default() };
+        let border = Border { radius: Radius::from(PILL_RADIUS), ..Default::default() };
         button::Style { background: Some(bg), border, ..Default::default() }
     });
     let btn = crate::widgets::press_publisher(btn.boxed(), move |at| {

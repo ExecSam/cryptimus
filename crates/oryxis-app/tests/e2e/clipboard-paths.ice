@@ -16,7 +16,7 @@ mode: Zen
 #
 # The emulated clipboard is the oracle: since the app writes through the
 # runtime, `clipboard is "..."` sees the app's own copies.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -31,17 +31,15 @@ clipboard is "kept on the hosts screen"
 # 2. Paste into the SFTP path bar (the crashing gesture). The path input
 #    is a text_input, so the runtime performs the read; the value is not
 #    text-selectable, hence the screenshot.
-click (160, 20)
-expect "SFTP"
 click "SFTP"
 settle
-expect "Select a host"
-click (785, 166)
-settle
+expect "Connect to host"
 clipboard "/tmp"
-click (300, 105)
+# A click on the path bar's empty end, past the breadcrumb, turns it into
+# the input; the second click focuses it.
+click (550, 130)
 settle
-click (300, 108)
+click (550, 130)
 type ctrl+v
 settle
 screenshot sftp-path-paste
@@ -55,7 +53,8 @@ screenshot sftp-path-paste
 #    instead of saying it grabbed the wrong row. Filling the screen with
 #    the SAME line removes the dependency: any row in the block yields
 #    the same text. `clear` puts the block at a known top.
-click (402, 20)
+# The new-tab button, a coordinate as it carries no text.
+click (230, 26)
 expect "Local Shell"
 # Before the click that spawns the shell: that click already leaves the
 # never-ending PTY task pending and would burn the default 20 s itself.
@@ -75,6 +74,8 @@ wait 4000
 #    a mis-aimed grab reports the seed rather than a value an earlier
 #    step left.
 clipboard "seeded"
+# The pointer gets there first, so the press lands on the cell under it.
+move (8, 123)
 press (8, 123)
 move (60, 123)
 move (95, 123)

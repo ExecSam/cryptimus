@@ -1785,6 +1785,8 @@ impl Oryxis {
 
         let messages_scroll = scrollable::<_, _, iced::Theme>(messages_col)
             .id(iced::widget::Id::new("chat-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .on_scroll(|scroll| Message::Ai(AiMessage::ChatScrolled(scroll.viewport.relative_offset().y)))
             .width(Length::Fill)
             .height(Length::Fill);

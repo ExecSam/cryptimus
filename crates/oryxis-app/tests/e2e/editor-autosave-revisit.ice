@@ -17,7 +17,7 @@ click "Type IP or Hostname"
 type "web01"
 click "Continue"
 settle 250
-click "My Server"
+click "Label"
 type "web01"
 settle 250
 click "Save"
@@ -30,9 +30,10 @@ click "Keychain"
 settle 250
 click "Hosts"
 settle 250
-click (1120.00, 183.00)
+click #editor-label
 type "9"
 settle 250
-click (1169.00, 72.00)
+# The panel's close arrow, top right.
+click (1176.00, 80.00)
 settle 250
 expect "web019"

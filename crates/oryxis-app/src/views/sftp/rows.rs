@@ -17,21 +17,20 @@ pub(crate) fn parent_row<'a>(
     // Same fixed slot as the file rows so the name column aligns; no icon
     // door here, unlike a folder's: the row's double click is the way up.
     let icon = icon_slot(
-        iced_fonts::lucide::folder()
-            .size(13)
-            .color(OryxisColors::t().text_muted),
+        file_icon(true, false),
         None,
     );
     let label = text("..")
-        .size(12)
-        .color(OryxisColors::t().text_muted)
+        .size(CELL_TEXT_SIZE)
+        .font(crate::theme::system_ui_semibold())
+        .color(OryxisColors::t().text_primary)
         .width(Length::Fill)
         .boxed();
     // Blank trailing cells keep the ".." row aligned with the columns.
     let children = row_cells(visible, widths, icon, label, None, |_| String::new());
     let inner = iced::widget::Row::with_children(children).align_y(iced::Alignment::Center);
     let btn = button(inner)
-        .padding(Padding { top: 4.0, right: 12.0, bottom: 4.0, left: 12.0 })
+        .padding(0)
         .width(layout.row_len)
         .height(Length::Fixed(ROW_HEIGHT))
         .on_press(msg)
@@ -64,14 +63,14 @@ pub(crate) fn data_cell<'a>(value: String, width: f32, color: Color) -> Element<
     // a right inset on the inner text keeps an ellipsis off the divider.
     container(
         text(value)
-            .size(11)
+            .size(CELL_TEXT_SIZE)
             .color(color)
             .width(Length::Fill)
             .wrapping(iced::widget::text::Wrapping::None)
             .ellipsis(iced::widget::text::Ellipsis::End),
     )
     .width(Length::Fixed(width))
-    .padding(Padding { top: 0.0, right: CELL_PAD_RIGHT, bottom: 0.0, left: 0.0 })
+    .padding(Padding { top: 0.0, right: CELL_PAD_RIGHT, bottom: 0.0, left: CELL_PAD_LEFT })
     .boxed()
 }
 
@@ -85,14 +84,14 @@ pub(crate) fn name_cell<'a>(
     full_name: Option<String>,
     width: f32,
 ) -> Element<'a, Message> {
-    let inner = row![icon, Space::new().width(8), label]
+    let inner = row![icon, Space::new().width(ICON_GAP), label]
         .width(Length::Fill)
         .align_y(iced::Alignment::Center);
     let cell = container(inner)
         .width(Length::Fixed(width))
         // Right inset so a truncated filename's ellipsis breathes off the
         // divider, matching the data cells.
-        .padding(Padding { top: 0.0, right: CELL_PAD_RIGHT, bottom: 0.0, left: 0.0 })
+        .padding(Padding { top: 0.0, right: CELL_PAD_RIGHT, bottom: 0.0, left: NAME_PAD_LEFT })
         // Clip so an un-ellipsised child (e.g. the rename input) can't bleed
         // past the cell into the next column.
         .clip(true);
@@ -145,7 +144,7 @@ pub(crate) fn name_label_widget<'a>(
             .on_input(|v| Message::Sftp(SftpMessage::SftpRenameInput(v)))
             .on_submit(Message::Sftp(SftpMessage::SftpRenameCommit))
             .padding(Padding { top: 2.0, right: 6.0, bottom: 2.0, left: 6.0 })
-            .size(11)
+            .size(CELL_TEXT_SIZE)
             .style(crate::widgets::rounded_input_style)
             .align_x(dir_align_x())
             .width(Length::Fill)
@@ -153,7 +152,8 @@ pub(crate) fn name_label_widget<'a>(
         return (w, None);
     }
     let label = text(name.to_string())
-        .size(12)
+        .size(CELL_TEXT_SIZE)
+        .font(crate::theme::system_ui_semibold())
         .color(OryxisColors::t().text_primary)
         .width(Length::Fill)
         .wrapping(iced::widget::text::Wrapping::None)
@@ -163,15 +163,15 @@ pub(crate) fn name_label_widget<'a>(
     // the leading icon area, the inter-column gap, and the right inset (the
     // same assumptions auto-fit's `extra` uses, so an auto-fit column
     // resolves to "fits" here too).
-    let avail = widths.get(SftpColumn::Name) - ICON_COL_W - 8.0 - CELL_PAD_RIGHT;
+    let avail = widths.get(SftpColumn::Name) - NAME_PAD_LEFT - ICON_SLOT_W - ICON_GAP - CELL_PAD_RIGHT;
     // Two-tier: the cheap proportional estimate gates the expensive accurate
     // measure, so only borderline rows pay for shaping (every row on screen
     // runs this on every view). The estimate is biased high, so
     // it never misses a truncation; the accurate measure then rejects the
     // false positives (e.g. a column just auto-fit to the value's real
     // width, which previously kept showing a tooltip).
-    let tooltip = (approx_text_width(name, 12.0) > avail
-        && measure_text_width(name, 12.0) > avail)
+    let tooltip = (approx_text_width(name, CELL_TEXT_SIZE) > avail
+        && measure_text_width(name, CELL_TEXT_SIZE) > avail)
         .then(|| name.to_string());
     let Some((side, path)) = hover_target else {
         return (label, tooltip);
@@ -187,7 +187,7 @@ pub(crate) fn name_label_widget<'a>(
     // underneath. `approx_text_width` is the same cheap per-row estimate the
     // tooltip gate above already runs, biased high, so the probe errs a few
     // pixels wide rather than cutting off the end of the name.
-    let hit_w = approx_text_width(name, 12.0).min(avail).max(1.0);
+    let hit_w = approx_text_width(name, CELL_TEXT_SIZE).min(avail).max(1.0);
     let probe = MouseArea::new(Space::new().width(Length::Fixed(hit_w)).height(Length::Fill))
         .on_enter(Message::Sftp(SftpMessage::SftpNameHovered(side, path.clone())))
         .on_exit(Message::Sftp(SftpMessage::SftpNameUnhovered(side, path)));
@@ -327,7 +327,7 @@ pub(crate) fn file_row_local<'a>(
     layout: ColLayout,
 ) -> Element<'a, Message> {
     use crate::state::SftpColumn;
-    let icon = file_icon(&name, is_dir, is_symlink);
+    let icon = file_icon(is_dir, is_symlink);
     // Folder icons open on a single click (see `icon_slot`); disabled
     // mid-rename so a click near the input can't navigate away.
     let icon = icon_slot(
@@ -381,7 +381,7 @@ pub(crate) fn file_row_local<'a>(
     };
     let path_for_enter = path_str.clone();
     let mut btn = button(inner)
-        .padding(Padding { top: 4.0, right: 12.0, bottom: 4.0, left: 12.0 })
+        .padding(0)
         .width(layout.row_len)
         .height(Length::Fixed(ROW_HEIGHT))
         .style(move |_, status| {
@@ -438,7 +438,7 @@ pub(crate) fn file_row_remote<'a>(
     layout: ColLayout,
 ) -> Element<'a, Message> {
     use crate::state::SftpColumn;
-    let icon = file_icon(&name, is_dir, is_symlink);
+    let icon = file_icon(is_dir, is_symlink);
     // Folder (and symlink, treated as nav target) icons open on a single
     // click, mirroring the local rows. A link is entered only once the
     // server says it leads to a folder.
@@ -493,7 +493,7 @@ pub(crate) fn file_row_remote<'a>(
         .height(Length::Fill)
         .align_y(iced::Alignment::Center);
     let mut btn = button(inner)
-        .padding(Padding { top: 4.0, right: 12.0, bottom: 4.0, left: 12.0 })
+        .padding(0)
         .width(layout.row_len)
         .height(Length::Fixed(ROW_HEIGHT))
         .style(move |_, status| {
@@ -535,13 +535,12 @@ pub(crate) fn file_row_remote<'a>(
 /// and rows mid-rename keep the plain glyph. Both variants share the
 /// same slot width so the name column aligns across rows.
 pub(crate) fn icon_slot<'a>(
-    icon: iced::widget::Text<'a>,
+    icon: Element<'a, Message>,
     open: Option<Message>,
 ) -> Element<'a, Message> {
-    const SLOT_W: f32 = 20.0;
     let Some(msg) = open else {
         return container(icon)
-            .width(Length::Fixed(SLOT_W))
+            .width(Length::Fixed(ICON_SLOT_W))
             .align_x(iced::alignment::Horizontal::Center)
             .boxed();
     };
@@ -551,7 +550,7 @@ pub(crate) fn icon_slot<'a>(
             .align_x(iced::alignment::Horizontal::Center),
     )
     .padding(Padding { top: 2.0, right: 0.0, bottom: 2.0, left: 0.0 })
-    .width(Length::Fixed(SLOT_W))
+    .width(Length::Fixed(ICON_SLOT_W))
     .on_press(msg)
     .style(|_, status| {
         let bg = match status {
@@ -572,79 +571,16 @@ pub(crate) fn icon_slot<'a>(
     .boxed()
 }
 
-pub(crate) fn file_icon<'a>(name: &str, is_dir: bool, is_symlink: bool) -> iced::widget::Text<'a> {
-    // A link that leads to a folder (a Local pane follows it to know)
-    // still says it is a link.
-    if is_dir && is_symlink {
-        return iced_fonts::lucide::folder_symlink()
-            .size(13)
-            .color(OryxisColors::t().accent);
-    }
-    if is_dir {
-        return iced_fonts::lucide::folder()
-            .size(13)
-            .color(OryxisColors::t().accent);
-    }
+/// A folder, a link or a document, as the file list draws it.
+pub(crate) fn file_icon<'a>(is_dir: bool, is_symlink: bool) -> Element<'a, Message> {
+    use crate::ui_icons::Ico;
+    let c = OryxisColors::t();
+    let blue = crate::theme::mix(c.accent, c.text_primary, 0.4);
     if is_symlink {
-        return iced_fonts::lucide::file_symlink()
-            .size(13)
-            .color(OryxisColors::t().accent);
+        Ico::LinkArrow.view(18.0, blue)
+    } else if is_dir {
+        Ico::Folder.view(20.0, blue)
+    } else {
+        Ico::File.view(18.0, c.text_primary)
     }
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-    let (glyph, color) = match ext.as_deref() {
-        Some("rs") | Some("ts") | Some("js") | Some("py") | Some("go") | Some("c") | Some("cpp")
-        | Some("h") | Some("hpp") | Some("java") | Some("kt") | Some("rb") | Some("php")
-        | Some("sh") | Some("bash") | Some("zsh") | Some("fish") | Some("vim") | Some("lua") => (
-            iced_fonts::lucide::file_code(),
-            OryxisColors::t().success,
-        ),
-        Some("json") | Some("yaml") | Some("yml") | Some("toml") | Some("ini") | Some("env")
-        | Some("conf") | Some("cfg") => (
-            iced_fonts::lucide::file_cog(),
-            OryxisColors::t().warning,
-        ),
-        Some("md") | Some("txt") | Some("rst") | Some("log") => (
-            iced_fonts::lucide::file_text(),
-            OryxisColors::t().text_secondary,
-        ),
-        Some("png") | Some("jpg") | Some("jpeg") | Some("gif") | Some("svg") | Some("webp")
-        | Some("bmp") | Some("ico") => (
-            iced_fonts::lucide::file_image(),
-            OryxisColors::t().accent,
-        ),
-        Some("mp4") | Some("mkv") | Some("mov") | Some("avi") | Some("webm") => (
-            iced_fonts::lucide::file_video(),
-            OryxisColors::t().accent,
-        ),
-        Some("mp3") | Some("wav") | Some("flac") | Some("ogg") | Some("m4a") => (
-            iced_fonts::lucide::file_audio(),
-            OryxisColors::t().accent,
-        ),
-        Some("zip") | Some("tar") | Some("gz") | Some("bz2") | Some("xz") | Some("7z")
-        | Some("rar") | Some("deb") | Some("rpm") => (
-            iced_fonts::lucide::file_archive(),
-            OryxisColors::t().warning,
-        ),
-        Some("pdf") => (
-            iced_fonts::lucide::file_text(),
-            OryxisColors::t().error,
-        ),
-        Some("csv") | Some("xlsx") | Some("xls") => (
-            iced_fonts::lucide::file_spreadsheet(),
-            OryxisColors::t().success,
-        ),
-        Some("html") | Some("htm") | Some("css") | Some("scss") => (
-            iced_fonts::lucide::file_code(),
-            OryxisColors::t().accent,
-        ),
-        Some("key") | Some("pem") | Some("crt") | Some("cer") => (
-            iced_fonts::lucide::file_key(),
-            OryxisColors::t().warning,
-        ),
-        _ => (
-            iced_fonts::lucide::file(),
-            OryxisColors::t().text_muted,
-        ),
-    };
-    glyph.size(13).color(color)
 }

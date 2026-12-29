@@ -101,7 +101,7 @@ pub(crate) fn presets(shell_integration_body: &str) -> Vec<Snippet> {
         ),
         mk(
             TMUX_PASSTHROUGH_ID,
-            "tmux passthrough for Oryxis marks",
+            "tmux passthrough for Cryptimus marks",
             "Lets tmux 3.3+ pass the integration sequences through to the \
              terminal (allow-passthrough), in ~/.tmux.conf and on the \
              running server. Without it the marks stop inside tmux.",

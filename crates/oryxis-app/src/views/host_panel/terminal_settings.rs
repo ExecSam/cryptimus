@@ -94,7 +94,7 @@ impl Oryxis {
         .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
         .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
         .width(170)
-        .padding(10)
+        .padding(crate::widgets::FIELD_PADDING)
         .style(crate::widgets::rounded_pick_list_style);
         // Focusable select (Tab + Enter/Space, widget-owned keys).
         let icon_row: Element<'_, Message> = dir_row(vec![
@@ -128,7 +128,7 @@ impl Oryxis {
             .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
             .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
             .width(170)
-            .padding(10)
+            .padding(crate::widgets::FIELD_PADDING)
             .style(crate::widgets::rounded_pick_list_style);
         // Focusable select, same treatment as the icon row.
         let encoding_row: Element<'_, Message> = dir_row(vec![
@@ -165,7 +165,7 @@ impl Oryxis {
         // it follows, and a truncated "Auto (follow enco..." is exactly
         // the half of the answer nobody needs.
         .width(210)
-        .padding(10)
+        .padding(crate::widgets::FIELD_PADDING)
         .style(crate::widgets::rounded_pick_list_style);
         let ambiguous_row: Element<'_, Message> = dir_row(vec![
             text(crate::i18n::t("host_ambiguous_width")).size(13).color(OryxisColors::t().text_secondary).boxed(),
@@ -208,7 +208,7 @@ impl Oryxis {
             .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
             .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
             .width(170)
-            .padding(10)
+            .padding(crate::widgets::FIELD_PADDING)
             .style(crate::widgets::rounded_pick_list_style);
         // Focusable select, same treatment as the icon row.
         let term_row: Element<'_, Message> = dir_row(vec![
@@ -418,7 +418,7 @@ impl Oryxis {
             .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
             .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
             .width(200)
-            .padding(10)
+            .padding(crate::widgets::FIELD_PADDING)
             .style(crate::widgets::rounded_pick_list_style);
         dir_row(vec![
             text(label)
@@ -499,7 +499,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(120)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
             ),
@@ -536,7 +536,7 @@ impl Oryxis {
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     .width(120)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
             ),
@@ -649,7 +649,7 @@ impl Oryxis {
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
                     // Wide enough for the longest label ("Control-? (127)").
                     .width(160.0)
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
             ),

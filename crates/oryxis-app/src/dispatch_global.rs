@@ -76,8 +76,18 @@ pub(crate) fn read_primary_text(
 pub(crate) fn serve_terminal_clipboard_requests() -> Option<Task<Message>> {
     use oryxis_terminal::ClipboardRequest;
 
+    // Behind the lock screen a remote neither reads nor writes this
+    // machine's clipboard. A read is still answered, with nothing.
+    let open = crate::lock_outside::clipboard_open();
     oryxis_terminal::take_clipboard_requests()
         .into_iter()
+        .filter_map(|request| match request {
+            ClipboardRequest::Read(sink) if !open => {
+                sink.deliver("");
+                None
+            }
+            request => open.then_some(request),
+        })
         .map(|request| match request {
             ClipboardRequest::Write(text) => write_clipboard_text(text),
             // Queued only where a PRIMARY selection exists (the terminal
@@ -94,6 +104,7 @@ pub(crate) fn serve_terminal_clipboard_requests() -> Option<Task<Message>> {
                 Task::none()
             }),
         })
+        .chain(crate::lock_outside::clear_copied_secret())
         .reduce(Task::chain)
 }
 
@@ -172,7 +183,20 @@ impl Oryxis {
     /// inside `update` that thread is the one drawing the window and
     /// hosting winit's event handler, so the call is left to the
     /// blocking task [`Oryxis::take_os_notice_tasks`] spawns.
+    ///
+    /// A session behind a locked vault keeps running and still notifies,
+    /// without a word of what it says: the popup stands on the desktop, and
+    /// Windows keeps it in its notification history.
     pub(crate) fn push_os_notice(&mut self, title: &str, body: &str, fallback: Option<String>) {
+        if !self.vault_shown_outside(self.vaults.current_id()) {
+            self.os_notices.push(OsNotice {
+                title: self.title(),
+                body: crate::i18n::t("os_notice_locked").to_string(),
+                fallback: None,
+                click: None,
+            });
+            return;
+        }
         self.os_notices.push(OsNotice {
             title: title.to_string(),
             body: body.to_string(),
@@ -192,6 +216,11 @@ impl Oryxis {
         click: crate::util::NoticeClick,
         on_click: NoticeAction,
     ) {
+        let (title, body) = if self.vault_shown_outside(self.vaults.current_id()) {
+            (title, body)
+        } else {
+            ("Cryptimus", crate::i18n::t("os_notice_locked"))
+        };
         self.os_notices.push(OsNotice {
             title: title.to_string(),
             body: body.to_string(),
@@ -214,6 +243,7 @@ impl Oryxis {
     /// the OS refused, as a `ToastShow` of the notice's fallback.
     pub(crate) fn take_os_notice_tasks(&mut self) -> Vec<Task<Message>> {
         use crate::util::NoticeShown;
+        self.note_outside_state();
         let shows = std::mem::take(&mut self.os_notices).into_iter().map(|notice| {
             Task::perform(
                 async move {
@@ -263,7 +293,8 @@ impl Oryxis {
 
             Message::OpenUrl(url) => {
                 if let Err(e) = crate::util::open_in_browser(&url) {
-                    tracing::warn!("open_in_browser({url}) failed: {e}");
+                    // Not the address: a console link carries the server's.
+                    tracing::warn!("open_in_browser failed: {e}");
                 }
             }
             Message::CopyToClipboard(content) => {

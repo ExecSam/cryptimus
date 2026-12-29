@@ -17,19 +17,20 @@
 //! owner's decision is that Touch ID unlock must work on the ad-hoc
 //! signed build we ship today, so the gate moved to the app.
 //!
-//! That leaves the exact shape Windows already has and that shipped with
-//! this feature: raise the platform presence prompt first
-//! (`UserConsentVerifier` there, `LAContext` here), then read the secret
-//! out of the per-user OS store (Credential Manager there, the login
-//! Keychain here). LocalAuthentication needs no entitlement of any kind.
+//! So the presence prompt (`LAContext`, which needs no entitlement of any
+//! kind) is raised first, and then the secret is read out of the login
+//! Keychain.
 //!
-//! Two things follow, both deliberate. The gate is app logic, so an
-//! attacker already running code AS this app on an unlocked Mac is not
-//! stopped by it (they are equally unstopped on Windows, and on Linux
-//! where the login keyring has no prompt at all). And the Keychain's own
-//! ACL is keyed on the app's code identity, so an ad-hoc signed build
-//! that changes identity on every update makes macOS ask for the login
-//! password once after an update ("Always Allow" settles it).
+//! Two things follow. The Touch ID gate is app logic: the item itself is
+//! NOT bound to it, unlike the Windows secret, which cannot be decrypted
+//! without a Hello gesture. What stands between the item and another
+//! program is the Keychain's own ACL, which makes macOS ask for the login
+//! password when a program other than this one reads it; code running AS
+//! this app is not stopped. That is why the app never turns this on by
+//! itself on macOS. And that ACL is keyed on the app's code identity, so
+//! an ad-hoc signed build that changes identity on every update makes
+//! macOS ask for the login password once after an update ("Always Allow"
+//! settles it).
 //!
 //! # Attribute hygiene
 //!
@@ -58,6 +59,7 @@ use core_foundation_sys::string::CFStringRef;
 use objc2::runtime::Bool;
 use objc2_foundation::{NSError, NSString};
 use objc2_local_authentication::{LAContext, LAError, LAPolicy};
+use zeroize::Zeroizing;
 
 use crate::provider::{BioError, BiometricProvider};
 
@@ -248,9 +250,8 @@ impl BiometricProvider for TouchId {
         }
     }
 
-    fn retrieve(&self, account: &str, prompt: &str) -> Result<String, BioError> {
-        // Presence first, secret second: the same order Windows uses, and
-        // the order that makes the prompt mean something. A refusal never
+    fn retrieve(&self, account: &str, prompt: &str) -> Result<Zeroizing<String>, BioError> {
+        // Presence first, secret second: the order that makes the prompt mean something. A refusal never
         // reaches the Keychain at all.
         presence_check(prompt)?;
 
@@ -268,6 +269,7 @@ impl BiometricProvider for TouchId {
             ERR_SEC_SUCCESS if !result.is_null() => {
                 let data = unsafe { CFData::wrap_under_create_rule(result as _) };
                 String::from_utf8(data.to_vec())
+                    .map(Zeroizing::new)
                     .map_err(|e| BioError::Backend(format!("stored secret not UTF-8: {e}")))
             }
             ERR_SEC_ITEM_NOT_FOUND => Err(BioError::NotEnrolled),

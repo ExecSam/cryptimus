@@ -1,4 +1,5 @@
 use super::*;
+use crate::device::LOCK_HINT_KEYS;
 
 impl VaultStore {
     // -----------------------------------------------------------------------
@@ -14,19 +15,77 @@ impl VaultStore {
 
     /// Get a plain-text setting: a device key from the device store
     /// (`crate::device`), any other from the vault's settings table.
+    ///
+    /// A sealed vault answers three more keys while it is locked, the ones
+    /// its lock screen is drawn with (`crate::device::LOCK_HINT_KEYS`),
+    /// from the device's copy of them; the rest is [`VaultError::Locked`].
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, VaultError> {
         if let Some(device) = self.device_for(key) {
             return Ok(device.get(key));
         }
-        let val: Option<String> = self
+        if self.sealed && key == "has_user_password" {
+            return Ok(Some("1".to_owned()));
+        }
+        if self.sealed
+            && self.is_locked()
+            && LOCK_HINT_KEYS.contains(&key)
+            && let Some(device) = &self.device
+        {
+            return Ok(device.lock_hint(&self.db_path, key));
+        }
+        Ok(self
             .db
-            .query_row(
-                "SELECT value FROM settings WHERE key = ?1",
-                params![key],
-                |row| row.get(0),
-            )
-            .ok();
-        Ok(val)
+            .query_row("SELECT value FROM settings WHERE key = ?1", params![key], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// Bring the device's copy of the lock screen's settings in step with
+    /// this vault: at every unlock of a sealed vault and whenever one of
+    /// them changes. Best effort: a stale theme on the lock screen is not
+    /// worth an error.
+    pub(super) fn refresh_lock_hints(&self) {
+        let Some(device) = &self.device else {
+            return;
+        };
+        if !self.sealed || self.is_locked() {
+            return;
+        }
+        // The user named a custom theme, and the lock screen cannot draw it:
+        // its colours are in the vault.
+        let custom = self.list_custom_ui_themes().unwrap_or_default();
+        let hints = LOCK_HINT_KEYS
+            .iter()
+            .filter_map(|key| Some(((*key).to_owned(), self.get_setting(key).ok()??)))
+            .filter(|(key, value)| key != "app_theme" || !custom.iter().any(|t| t.name == *value))
+            .collect();
+        if let Err(e) = device.set_lock_hints(&self.db_path, hints) {
+            tracing::warn!("could not keep the lock screen's settings: {e}");
+        }
+    }
+
+    /// Settings that were the device's in versions before and are a vault's
+    /// now: this vault, the first to open since, takes them over, and
+    /// `device.json`, which is plain, loses them.
+    pub fn take_over_from_device(&self, keys: &[&str]) -> Result<(), VaultError> {
+        let Some(device) = &self.device else {
+            return Ok(());
+        };
+        for key in keys {
+            if let Some(value) = device.get(key) {
+                self.set_setting(key, &value)?;
+                device.remove(key).map_err(|e| VaultError::Io(std::io::Error::other(e)))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Forget them: the vault is plain now and answers for itself, or gone.
+    pub(super) fn clear_lock_hints(&self) {
+        if let Some(device) = &self.device
+            && let Err(e) = device.set_lock_hints(&self.db_path, Default::default())
+        {
+            tracing::warn!("could not clear the lock screen's settings: {e}");
+        }
     }
 
     /// Set a plain-text setting: a device key in the device store, any
@@ -39,6 +98,9 @@ impl VaultStore {
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
             params![key, value],
         )?;
+        if LOCK_HINT_KEYS.contains(&key) {
+            self.refresh_lock_hints();
+        }
         Ok(())
     }
 

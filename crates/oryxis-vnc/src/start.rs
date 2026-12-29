@@ -174,7 +174,7 @@ where
                             if redirects > 5 {
                                 return Err(VncError::Protocol("the server redirected the session more than 5 times".into()));
                             }
-                            tracing::info!(%host, port, "vnc: the server redirected the session");
+                            tracing::info!(port, "vnc: the server redirected the session");
                             let _ = events.send(DesktopEvent::Redirected { host: host.clone(), port });
                             config.server_name = host.clone();
                             target = Some((host, port));

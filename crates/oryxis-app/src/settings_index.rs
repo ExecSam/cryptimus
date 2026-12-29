@@ -371,7 +371,6 @@ pub(crate) static DEVICE_ROWS: &[(&str, &str)] = &[
     ("middle_click_paste", "middle_click_paste"),
     // The Ctrl+wheel chord, likewise.
     ("wheel_zoom", "hotkey_font_zoom_in"),
-    ("local_terminals", "local_terminals"),
     ("sync_device_name", "sync_device_name"),
     ("sync_listen_port", "sync_listen_port"),
     ("setting_default_editor", "sftp_default_editor"),

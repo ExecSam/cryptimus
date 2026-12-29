@@ -12,7 +12,9 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle 250
-click (1175.00, 64.00)
+click (24, 24)
+settle 300
+click "Settings"
 settle 250
 type ctrl+f
 type "persian"

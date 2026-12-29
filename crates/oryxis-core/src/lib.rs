@@ -8,6 +8,7 @@ pub mod jump_route;
 pub mod login_script;
 pub mod net;
 pub mod quick_target;
+pub mod redact;
 pub mod ssh_target;
 pub mod totp;
 

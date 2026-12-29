@@ -681,7 +681,7 @@ impl VaultStore {
                 params![id.to_string()],
                 |row| row.get(0),
             )
-            .map_err(|_| VaultError::NotFound(format!("Connection {}", id)))?;
+            .map_err(VaultError::not_found_or(|| format!("Connection {}", id)))?;
         Ok(data.is_some_and(|d| !d.is_empty()))
     }
 
@@ -695,7 +695,7 @@ impl VaultStore {
                 params![id.to_string()],
                 |row| row.get(0),
             )
-            .map_err(|_| VaultError::NotFound(format!("Connection {}", id)))?;
+            .map_err(VaultError::not_found_or(|| format!("Connection {}", id)))?;
 
         match data {
             Some(encrypted) => Ok(Some(self.decrypt_field(&encrypted)?)),
@@ -759,7 +759,7 @@ impl VaultStore {
                 params![id.to_string()],
                 |row| row.get(0),
             )
-            .map_err(|_| VaultError::NotFound(format!("Connection {}", id)))?;
+            .map_err(VaultError::not_found_or(|| format!("Connection {}", id)))?;
 
         match data {
             Some(encrypted) => Ok(Some(self.decrypt_field(&encrypted)?)),
@@ -801,7 +801,7 @@ impl VaultStore {
                 params![id.to_string()],
                 |row| row.get(0),
             )
-            .map_err(|_| VaultError::NotFound(format!("Connection {}", id)))?;
+            .map_err(VaultError::not_found_or(|| format!("Connection {}", id)))?;
 
         match data {
             Some(encrypted) => Ok(Some(self.decrypt_field(&encrypted)?)),
@@ -819,7 +819,7 @@ impl VaultStore {
                 params![id.to_string()],
                 |row| row.get(0),
             )
-            .map_err(|_| VaultError::NotFound(format!("Connection {}", id)))?;
+            .map_err(VaultError::not_found_or(|| format!("Connection {}", id)))?;
 
         match data {
             Some(encrypted) => Ok(Some(self.decrypt_field(&encrypted)?)),

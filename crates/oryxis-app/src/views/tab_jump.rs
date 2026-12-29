@@ -255,6 +255,8 @@ impl Oryxis {
             )
             // Stable id so the keyboard selection can be kept in view.
             .id(iced::widget::Id::new("tab-jump-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .height(Length::Fixed(420.0))
             .boxed()
         };

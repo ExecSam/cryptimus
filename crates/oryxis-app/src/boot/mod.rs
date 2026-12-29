@@ -8,7 +8,7 @@ use iced::{Point, Task};
 
 use oryxis_vault::VaultStore;
 
-use crate::app::{TabsMessage, SshMessage, UpdateMessage, Message, Oryxis, AUTO_CONNECT, AUTO_PASSWORD};
+use crate::app::{TabsMessage, SshMessage, UpdateMessage, Message, Oryxis, AUTO_CONNECT, INHERITED_KEYS};
 use crate::state::{SettingsSection, VaultState, View};
 
 mod load;
@@ -31,10 +31,14 @@ impl Oryxis {
         // Already shape-checked in main.rs; routed below once the vault
         // state is known, and re-stashed by its handler while locked.
         let pending_connect_target = crate::app::PENDING_CONNECT_TARGET.get().cloned();
-        // Inherited master password from the parent's stdin pipe, used
+        // The open vault's keys from the process this one replaces, used
         // to silently unlock the vault below so the user doesn't have to
-        // re-type for the spawned window.
-        let inherited_password = AUTO_PASSWORD.lock().ok().and_then(|mut pw| pw.take());
+        // re-type.
+        let inherited_keys = INHERITED_KEYS
+            .lock()
+            .ok()
+            .and_then(|mut keys| keys.take())
+            .and_then(|text| oryxis_vault::VaultKeys::from_handover(&text));
 
         // A vault that cannot be opened leaves `vault_state` at `Loading`,
         // which the root view draws as the error screen: the error goes
@@ -52,21 +56,17 @@ impl Oryxis {
             }
             None => (oryxis_vault::device::FIRST_VAULT_ID, VaultStore::default_path()),
         };
-        let (mut vault, vault_open_error, vault_open_read_only, vault_open_corrupt) =
-            match VaultStore::open_boot_at(boot_vault_path.clone()) {
-                Ok(v) => (Some(v), None, false, false),
-                Err(e) => {
-                    tracing::error!("vault open failed: {e}");
-                    eprintln!("oryxis: vault open failed: {e}");
-                    let source = match &e {
-                        oryxis_vault::VaultError::Open { source, .. } => Some(&**source),
-                        _ => None,
-                    };
-                    let read_only = matches!(source, Some(oryxis_vault::VaultError::ReadOnly));
-                    let corrupt = matches!(source, Some(oryxis_vault::VaultError::Corrupt(_)));
-                    (None, Some(e.to_string()), read_only, corrupt)
-                }
-            };
+        // This thread draws: it does not wait out another process's
+        // conversion of the vault.
+        VaultStore::open_waits_briefly_here();
+        let (mut vault, vault_open_error) = match VaultStore::open_boot_at(boot_vault_path.clone()) {
+            Ok(v) => (Some(v), None),
+            Err(e) => {
+                tracing::error!("vault open failed: {e}");
+                eprintln!("oryxis: vault open failed: {e}");
+                (None, Some(e))
+            }
+        };
         let mut vault_state = VaultState::Loading;
         let mut vault_has_user_password = false;
         // Biometric-unlock state, hydrated pre-unlock (like theme /
@@ -108,9 +108,22 @@ impl Oryxis {
         // it below; the persisted "auto" keeps it.
         crate::i18n::Language::set_active(crate::i18n::detect_os_language());
 
+        // What the retired Windows Hello format stored for any vault of the
+        // registry goes now, whether or not that vault opens today: it is
+        // the master password, readable by every process of the user.
+        if let Some(path) = &boot_vault_path {
+            crate::biometric::purge_legacy_of(path);
+        }
+        if let Some(device) = oryxis_vault::device::installed() {
+            for entry in device.vaults() {
+                crate::biometric::purge_legacy_of(&device.resolve(&entry));
+            }
+        }
+
         if let Some(v) = &mut vault {
             (vault_state, vault_has_user_password) =
-                crate::vault_slots::initial_lock_state(v, inherited_password.as_ref().map(|pw| pw.as_str()));
+                crate::vault_slots::initial_lock_state(v, inherited_keys.as_ref());
+            crate::vault_slots::mark_vault_locked(boot_vault_id, vault_state == VaultState::Locked);
             // Theme + language live in the plaintext `settings` table,
             // not behind the encryption key, so we can hydrate them
             // *before* the unlock so the lock screen / setup screen
@@ -147,10 +160,11 @@ impl Oryxis {
             // now, so the lock screen can show the affordance before the
             // vault is unlocked. Availability is a provider-level check
             // (no vault account needed) and stable for the session.
-            if let Ok(Some(flag)) = v.get_setting("biometric_unlock_enabled") {
-                biometric_unlock_enabled = flag == "true";
-            }
             biometric_available = oryxis_biometric::default_provider().is_available();
+            if let Ok(Some(flag)) = v.get_setting("biometric_unlock_enabled") {
+                biometric_unlock_enabled =
+                    crate::biometric::opt_in_stands(v.db_path(), flag == "true", biometric_available);
+            }
             if let Ok(Some(flag)) = v.get_setting("auto_check_updates") {
                 auto_check_updates = flag == "true";
             }
@@ -290,6 +304,12 @@ impl Oryxis {
         let (mut app, task) = (
             Self {
                 vaults: crate::vault_slots::VaultSlots::single({
+                    // Opened with inherited keys, there is no password to
+                    // encrypt a file with that is still plain.
+                    let not_sealed = vault
+                        .as_ref()
+                        .is_some_and(|v| v.needs_sealing())
+                        .then(|| crate::i18n::t("vault_not_sealed_reason_restart").to_string());
                     let mut first = crate::vault_slots::OpenVault::new(boot_vault_id, vault);
                     // Hydrated before the unlock (the lock screen runs
                     // while the vault can still be locked), so it comes
@@ -297,23 +317,14 @@ impl Oryxis {
                     first.prefs.biometric_unlock_enabled = biometric_unlock_enabled;
                     first.vault_ui = crate::state::VaultUi {
                         state: vault_state,
-                        open_error: vault_open_error,
-                        open_read_only: vault_open_read_only,
-                        open_corrupt: vault_open_corrupt,
+                        not_sealed,
                         has_user_password: vault_has_user_password,
-                        // Pre-check the onboarding form's biometric opt-in
-                        // whenever the platform can service it.
-                        setup_enable_biometric: biometric_available,
+                        setup_enable_biometric: crate::biometric::setup_preticked(biometric_available),
                         ..Default::default()
                     };
-                    // Keep the inherited password in memory only when the
-                    // unlock above actually succeeded, otherwise the user is
-                    // about to type their own at the lock screen.
-                    first.master_password = if vault_state == VaultState::Unlocked {
-                        inherited_password
-                    } else {
-                        None
-                    };
+                    if let Some(e) = &vault_open_error {
+                        first.refuse(e);
+                    }
                     first.path = boot_vault_path;
                     first
                 }),
@@ -327,7 +338,7 @@ impl Oryxis {
                 tabs: Vec::new(),
                 inline_edit_anchors: Vec::new(),
                 open_tabs_signature: 0,
-                zmodem_swept: false,
+                zmodem_swept: Default::default(),
                 pending_tab_placement: None,
                 pending_pane_split: None,
                 quick_connect_protocol:
@@ -586,9 +597,7 @@ impl Oryxis {
                 loaded_cjk_fonts: std::collections::HashSet::new(),
                 loaded_pack_fonts: std::collections::HashSet::new(),
                 error_dialog: None,
-                local_terminals: None,
                 local_terminals_scanning: false,
-                local_terminal_default: None,
                 local_terminal_form: crate::state::LocalTerminalForm::default(),
                 local_terminal_add_open: false,
                 local_shell_picker_open: false,
@@ -622,6 +631,7 @@ impl Oryxis {
         let open_now = !app.start_picker && app.vaults.cur().vault_ui.state == VaultState::Unlocked;
         if open_now {
             app.load_data_from_vault();
+            app.vaults.cur_mut().note_file_facts();
         }
 
         // If we were launched with `--connect <uuid>` AND the vault is
@@ -788,6 +798,10 @@ impl Oryxis {
         // Credential Manager entries a crashed process staged for mstsc
         // and never removed (no-op on Unix, issue #251).
         crate::remote_desktop::sweep_stale_credentials();
+        crate::lock_outside::on_boot_sweep(app.vaults.current_id(), open_now);
+        if open_now {
+            crate::lock_outside::on_unlock(&mut app);
+        }
         // Recording rows a previous process spooled under its soft lock
         // are sealed under a key that died with it (`session_spool`).
         crate::session_spool::SessionSpool::sweep_stale();
@@ -897,7 +911,7 @@ impl Oryxis {
         // Connect, or the host would resolve to nothing on a machine
         // that simply never looked. The rescan merges and persists; it
         // never opens a shell.
-        if app.local_terminals.is_none()
+        if app.vaults.cur().local_terminals.is_none()
             && app.vaults.cur().connections.iter().any(|c| {
                 c.protocol == oryxis_core::models::connection::ConnectionProtocol::Local
             })

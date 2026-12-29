@@ -8,7 +8,7 @@ mode: Zen
 # Only the entries are asserted here; what the windows show after a move
 # is tab-move-windows.ice. Dragging a tab or a card past the window's
 # edge is owner QA: the harness has no press-move-release.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle 250
@@ -16,7 +16,7 @@ click "Type IP or Hostname"
 type "web01"
 click "Continue"
 settle 250
-click "My Server"
+click "Label"
 type "web01"
 click "Save"
 settle 250
@@ -28,7 +28,7 @@ type escape
 settle 250
 absent "Connect in New Window"
 # A local shell from the `+` popover, then its chip's menu.
-click (161, 20)
+click (289, 24)
 expect "Local Shell"
 timeout 800
 click "Local Shell"

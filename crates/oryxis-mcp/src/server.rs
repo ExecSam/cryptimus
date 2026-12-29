@@ -1,7 +1,9 @@
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{json, Value};
 use tokio::sync::watch;
+use zeroize::Zeroizing;
 
 use oryxis_vault::VaultStore;
 
@@ -55,7 +57,28 @@ pub struct Served {
     /// the first answer, which may be a session grant it can reuse,
     /// instead of stacking a second dialog for the same host.
     pub sudo_gate: tokio::sync::Mutex<()>,
+    app_lock: Option<AppLock>,
+    /// The vault is closed because the app locked it.
+    locked: watch::Sender<bool>,
+    /// The key file, by the time it was written, that the password this
+    /// process was started with does not fit: not worth a second try.
+    outdated: Mutex<Option<Option<std::time::SystemTime>>>,
 }
+
+/// How a vault served here follows the lock of the app.
+struct AppLock {
+    /// `oryxis_vault::change_notice::lock_marker` of the vault.
+    marker: PathBuf,
+    /// What it opens with again; empty for a vault without a password.
+    password: Zeroizing<String>,
+}
+
+/// What a call answers for a vault the app locked.
+const LOCKED: &str = "The vault is locked in Cryptimus. Unlock it in the app, then try again.";
+
+/// The same once the app opened it again and the password here is old.
+const OUTDATED: &str = "The vault's password was changed in Cryptimus. Put the new one into the environment \
+     variable the MCP server gets it from, then restart the server (your AI client does that when it restarts).";
 
 impl Served {
     pub fn new(id: uuid::Uuid, slug: String, label: String, vault: VaultStore) -> Self {
@@ -68,6 +91,80 @@ impl Served {
             refusals: Arc::new(crate::hostkey::RefusalLog::default()),
             sudo_grants: Mutex::default(),
             sudo_gate: tokio::sync::Mutex::new(()),
+            app_lock: None,
+            locked: watch::Sender::new(false),
+            outdated: Mutex::default(),
+        }
+    }
+
+    /// Close the vault whenever the app locks it, told by `marker`, and
+    /// open it with `password` again afterwards.
+    pub fn following(mut self, marker: PathBuf, password: Zeroizing<String>) -> Self {
+        self.app_lock = Some(AppLock { marker, password });
+        self
+    }
+
+    pub fn is_locked(&self) -> bool {
+        *self.locked.borrow()
+    }
+
+    /// Why the vault is closed, for the caller.
+    fn why_locked(&self) -> &'static str {
+        let app_locked =
+            self.app_lock.as_ref().is_some_and(|l| oryxis_vault::change_notice::is_marked_locked(&l.marker));
+        if !app_locked && lock_or_recover(&self.outdated).is_some() { OUTDATED } else { LOCKED }
+    }
+
+    /// Follow the app: with its marker there, close the vault, its
+    /// connections and what was granted for this session. With the marker
+    /// gone, `reopen` opens the vault again. Only a call does: that runs
+    /// Argon2, too much for a timer if the password no longer fits.
+    pub async fn follow_app_lock(&self, reopen: bool) {
+        let Some(lock) = &self.app_lock else {
+            return;
+        };
+        // `locked` and the store only change together, under the store's
+        // mutex: the timer and any number of calls come through here.
+        if oryxis_vault::change_notice::is_marked_locked(&lock.marker) {
+            let closed = {
+                let mut vault = self.vault();
+                let was_open = !vault.is_locked();
+                if was_open {
+                    vault.release();
+                }
+                self.locked.send_replace(true);
+                was_open
+            };
+            if closed {
+                tracing::info!(vault = %self.slug, "locked in the app: vault and connections closed");
+                lock_or_recover(&self.sudo_grants).clear();
+                self.pool.shutdown().await;
+            }
+        } else if reopen && self.is_locked() {
+            let mut vault = self.vault();
+            let key_file = format!("{}.key", vault.db_path().display());
+            let key_file = std::fs::metadata(key_file).and_then(|m| m.modified()).ok();
+            if *lock_or_recover(&self.outdated) == Some(key_file) {
+                return;
+            }
+            let opened = if !vault.is_locked() {
+                Ok(())
+            } else if lock.password.is_empty() {
+                vault.open_without_password()
+            } else {
+                vault.unlock(&lock.password)
+            };
+            match opened {
+                Ok(()) => {
+                    *lock_or_recover(&self.outdated) = None;
+                    self.locked.send_replace(false);
+                }
+                Err(oryxis_vault::VaultError::InvalidPassword) => {
+                    tracing::warn!(vault = %self.slug, "the password in the environment is out of date");
+                    *lock_or_recover(&self.outdated) = Some(key_file);
+                }
+                Err(e) => tracing::warn!(vault = %self.slug, "did not open again after the app's lock: {e}"),
+            }
         }
     }
 
@@ -93,8 +190,11 @@ impl Served {
 
     /// Its own `mcp_server_enabled`, read per call so the toggle in
     /// Settings takes effect on the next request without a restart.
+    /// A vault locked in the app is off, whatever it says.
     pub fn enabled(&self) -> bool {
-        self.vault()
+        !self.is_locked()
+            && self
+                .vault()
             .get_setting("mcp_server_enabled")
             .ok()
             .flatten()
@@ -176,10 +276,13 @@ impl Server {
             None => Ok(enabled),
             Some(slug) => match enabled.into_iter().find(|v| v.slug == slug) {
                 Some(v) => Ok(vec![v]),
-                None => Err(format!(
-                    "No vault \"{slug}\" is served with MCP on; served: {}.",
-                    self.slugs_with_mcp_on()
-                )),
+                None => Err(match self.vaults.iter().find(|v| v.slug == slug && v.is_locked()) {
+                    Some(v) => v.why_locked().to_string(),
+                    None => format!(
+                        "No vault \"{slug}\" is served with MCP on; served: {}.",
+                        self.slugs_with_mcp_on()
+                    ),
+                }),
             },
         }
     }
@@ -200,7 +303,10 @@ impl Server {
             .collect();
         match holding.as_slice() {
             [one] => Ok(one),
-            [] => Err("Host not found or not MCP-enabled".to_string()),
+            [] => Err(match self.vaults.iter().find(|v| v.is_locked()) {
+                Some(v) => format!("Host not found or not MCP-enabled in an open vault. {}", v.why_locked()),
+                None => "Host not found or not MCP-enabled".to_string(),
+            }),
             several => Err(format!(
                 "Host {id} is in more than one vault ({}); pass `vault`.",
                 several.iter().map(|v| v.slug.as_str()).collect::<Vec<_>>().join(", ")
@@ -219,6 +325,27 @@ impl Server {
                 "Several vaults are served ({}); pass `vault` to say which one.",
                 several.iter().map(|v| v.slug.as_str()).collect::<Vec<_>>().join(", ")
             )),
+        }
+    }
+
+    /// [`Served::follow_app_lock`] in every vault.
+    pub async fn follow_app_locks(&self, reopen: bool) {
+        for v in &self.vaults {
+            v.follow_app_lock(reopen).await;
+        }
+    }
+
+    /// Resolves when the vault holding the host `arguments` name is locked
+    /// in the app; never for a call that names none.
+    async fn locked_under(&self, arguments: Option<&Value>) {
+        let id = arguments
+            .and_then(|p| p.get("id"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| uuid::Uuid::parse_str(s).ok());
+        let holding = id.and_then(|id| self.holding_host(arguments, id).ok());
+        match holding {
+            Some(v) => drop(v.locked.subscribe().wait_for(|locked| *locked).await),
+            None => std::future::pending().await,
         }
     }
 
@@ -337,18 +464,23 @@ impl Server {
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
                 let arguments = params.and_then(|p| p.get("arguments"));
+                self.follow_app_locks(true).await;
 
                 // Check if MCP is enabled, per vault, read per call so the
                 // toggle in Settings takes effect on the next request
                 // without a restart of the client. Every vault off is the
                 // whole server off.
                 if !self.vaults.iter().any(Served::enabled) {
+                    let text = match self.vaults.iter().find(|v| v.is_locked()) {
+                        Some(v) => v.why_locked(),
+                        None => "MCP server is disabled. Enable it in Oryxis Settings > Security.",
+                    };
                     return JsonRpcResponse::success(
                         id,
                         json!({
                             "content": [{
                                 "type": "text",
-                                "text": "MCP server is disabled. Enable it in Oryxis Settings > Security."
+                                "text": text
                             }],
                             "isError": true
                         }),
@@ -362,7 +494,7 @@ impl Server {
                         .ok_or_else(|| "Missing required parameter: id".to_string())?;
                     uuid::Uuid::parse_str(id_str).map_err(|_| "Invalid UUID".to_string())
                 };
-                let result = match tool_name {
+                let run = async { match tool_name {
                     "list_vaults" => Ok(self.list_vaults()),
                     "list_hosts" => self.listed(arguments, |v| handlers::handle_list_hosts(v, arguments)),
                     "get_host" => host_id().and_then(|id| {
@@ -387,6 +519,12 @@ impl Server {
                     "create_host" => crate::writes::handle_create_host(self, arguments),
                     "update_host" => crate::writes::handle_update_host(self, arguments),
                     _ => Err(format!("Unknown tool: {}", tool_name)),
+                } };
+                // Dropping the call closes its channel and the connection.
+                let result = tokio::select! {
+                    biased;
+                    () = self.locked_under(arguments) => Err(LOCKED.to_string()),
+                    result = run => result,
                 };
 
                 match result {

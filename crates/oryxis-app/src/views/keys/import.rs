@@ -16,27 +16,21 @@ impl Oryxis {
         let panel_title = if self.vaults.cur().keys_ui.import_form.editing_id.is_some() { t("edit_key") } else { t("add_key") };
 
         // Panel header
-        let panel_header = container(
-            dir_row(vec![
-                text(panel_title).size(crate::widgets::PANEL_TITLE_SIZE).color(OryxisColors::t().text_primary).boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                crate::widgets::panel_close_button(Message::Keys(KeysMessage::HideKeyPanel)),
-            ])
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 20.0, right: 20.0, bottom: 16.0, left: 20.0 });
+        let panel_header = crate::widgets::panel_header(
+            panel_title,
+            Vec::new(),
+            Message::Keys(KeysMessage::HideKeyPanel),
+        );
 
         // Name field
         let name_field = column![
-            text(t("name")).size(12).color(OryxisColors::t().text_secondary),
-            Space::new().height(6),
             self.panel_nav_slot(
                 crate::keynav::RowAction::input(iced::widget::Id::new("panel-key-import-name")),
                 10.0,
-                text_input("my-server-key", &self.vaults.cur().keys_ui.import_form.label).size(crate::widgets::FIELD_TEXT_SIZE)
+                text_input(t("label"), &self.vaults.cur().keys_ui.import_form.label).size(crate::widgets::FIELD_TEXT_SIZE)
                     .id(iced::widget::Id::new("panel-key-import-name"))
                     .on_input(|v| Message::Keys(KeysMessage::KeyImportLabelChanged(v)))
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style).align_x(dir_align_x())
                     .boxed(),
             ),
@@ -47,26 +41,6 @@ impl Oryxis {
         // File selector: the same small "Browse..." affordance the
         // Certificate section header uses, so all three sections share
         // one visual pattern (label leading, Browse trailing).
-        let browse_btn = self.panel_nav_slot(
-            crate::keynav::RowAction::activate(Message::Keys(KeysMessage::BrowseKeyFile)),
-            6.0,
-            button(text(t("cert_browse")).size(12).color(OryxisColors::t().accent))
-                .on_press(Message::Keys(KeysMessage::BrowseKeyFile))
-                .padding(Padding { top: 6.0, right: 10.0, bottom: 6.0, left: 10.0 })
-                .style(|_, status| {
-                    let bg = match status {
-                        BtnStatus::Hovered => Color { a: 0.1, ..OryxisColors::t().accent },
-                        BtnStatus::Pressed => Color { a: 0.18, ..OryxisColors::t().accent },
-                        _ => Color::TRANSPARENT,
-                    };
-                    button::Style {
-                        background: Some(Background::Color(bg)),
-                        border: Border { radius: Radius::from(6.0), ..Default::default() },
-                        ..Default::default()
-                    }
-                })
-                .boxed(),
-        );
 
         // Status indicator
         let file_status: Element<'_, Message> = if has_content {
@@ -98,9 +72,10 @@ impl Oryxis {
                 .id(iced::widget::Id::new("panel-key-import-content"))
                 .on_action(|v| Message::Keys(KeysMessage::KeyContentAction(v)))
                 .padding(10)
-                .height(180)
-                .font(iced::Font::MONOSPACE)
-                .size(11)
+                .height(90)
+                .placeholder(t("private_key_ph"))
+                .font(key_field_font(&self.vaults.cur().keys_ui.import_content).0)
+                .size(key_field_font(&self.vaults.cur().keys_ui.import_content).1)
                 .style(crate::widgets::rounded_editor_style)
                 .boxed(),
         );
@@ -158,25 +133,21 @@ impl Oryxis {
         // rather than a one-line input: OpenSSH public lines are far
         // wider than the panel.
         let public_section = column![
-            Space::new().height(16),
-            text(t("public_key")).size(12).color(OryxisColors::t().text_secondary),
-            Space::new().height(6),
+            Space::new().height(10),
             self.panel_nav_slot(
                 crate::keynav::RowAction::input(iced::widget::Id::new("panel-key-import-public")),
                 10.0,
                 text_editor(&self.vaults.cur().keys_ui.import_public_content)
                     .id(iced::widget::Id::new("panel-key-import-public"))
                     .on_action(|v| Message::Keys(KeysMessage::KeyImportPublicAction(v)))
-                    .placeholder("ssh-ed25519 AAAA...")
+                    .placeholder(t("public_key"))
                     .padding(10)
-                    .height(72)
-                    .font(iced::Font::MONOSPACE)
-                    .size(11)
+                    .height(90)
+                    .font(key_field_font(&self.vaults.cur().keys_ui.import_public_content).0)
+                    .size(key_field_font(&self.vaults.cur().keys_ui.import_public_content).1)
                     .style(crate::widgets::rounded_editor_style)
                     .boxed(),
             ),
-            Space::new().height(4),
-            text(t("public_key_auto_hint")).size(11).color(OryxisColors::t().text_muted),
         ]
         .width(Length::Fill)
         .align_x(dir_align_x());
@@ -185,51 +156,39 @@ impl Oryxis {
         // button for a signed `-cert.pub` user certificate. Optional; the
         // auto-probe on file pick prefills it and raises the hint below.
         // Keyboard rows record in build order: Browse, then the field.
-        let cert_browse_btn = self.panel_nav_slot(
-            crate::keynav::RowAction::activate(Message::Keys(KeysMessage::BrowseCertFile)),
-            6.0,
-            button(text(t("cert_browse")).size(12).color(OryxisColors::t().accent))
-                .on_press(Message::Keys(KeysMessage::BrowseCertFile))
-                .padding(Padding { top: 6.0, right: 10.0, bottom: 6.0, left: 10.0 })
-                .style(|_, status| {
-                    let bg = match status {
-                        BtnStatus::Hovered => Color { a: 0.1, ..OryxisColors::t().accent },
-                        BtnStatus::Pressed => Color { a: 0.18, ..OryxisColors::t().accent },
-                        _ => Color::TRANSPARENT,
-                    };
-                    button::Style {
-                        background: Some(Background::Color(bg)),
-                        border: Border { radius: Radius::from(6.0), ..Default::default() },
-                        ..Default::default()
-                    }
-                })
-                .boxed(),
-        );
         let mut cert_section = column![
-            Space::new().height(16),
-            dir_row(vec![
-                text(t("certificate")).size(12).color(OryxisColors::t().text_secondary).boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                cert_browse_btn,
-            ]).align_y(iced::Alignment::Center),
-            Space::new().height(6),
+            Space::new().height(10),
             self.panel_nav_slot(
                 crate::keynav::RowAction::input(iced::widget::Id::new("panel-key-import-cert")),
                 10.0,
                 text_editor(&self.vaults.cur().keys_ui.import_cert_content)
                     .id(iced::widget::Id::new("panel-key-import-cert"))
                     .on_action(|v| Message::Keys(KeysMessage::KeyImportCertAction(v)))
-                    .placeholder("ssh-ed25519-cert-v01@openssh.com AAAA...")
+                    .placeholder(t("certificate"))
                     .padding(10)
-                    .height(72)
-                    .font(iced::Font::MONOSPACE)
-                    .size(11)
+                    .height(90)
+                    .font(key_field_font(&self.vaults.cur().keys_ui.import_cert_content).0)
+                    .size(key_field_font(&self.vaults.cur().keys_ui.import_cert_content).1)
                     .style(crate::widgets::rounded_editor_style)
                     .boxed(),
             ),
         ]
         .width(Length::Fill)
         .align_x(dir_align_x());
+        cert_section = cert_section.push(Space::new().height(4).boxed()).push(self.panel_nav_slot(
+            crate::keynav::RowAction::activate(Message::Keys(KeysMessage::BrowseCertFile)),
+            6.0,
+            button(text(t("cert_browse_file")).size(12).color(OryxisColors::t().text_secondary))
+                .on_press(Message::Keys(KeysMessage::BrowseCertFile))
+                .padding(Padding { top: 4.0, right: 6.0, bottom: 4.0, left: 6.0 })
+                .style(|_, status| button::Style {
+                    background: matches!(status, BtnStatus::Hovered | BtnStatus::Pressed)
+                        .then(|| Background::Color(OryxisColors::t().bg_hover)),
+                    border: Border { radius: Radius::from(6.0), ..Default::default() },
+                    ..Default::default()
+                })
+                .boxed(),
+        ));
         if self.vaults.cur().keys_ui.import_form.cert_detected {
             cert_section = cert_section.push(Space::new().height(6).boxed()).push(
                 dir_row(vec![
@@ -241,15 +200,38 @@ impl Oryxis {
                     text(t("cert_detected_hint")).size(11).color(OryxisColors::t().success).boxed(),
                 ]).align_y(iced::Alignment::Center).boxed(),
             );
-        } else {
-            cert_section = cert_section.push(Space::new().height(4).boxed()).push(
-                text(t("certificate_desc")).size(11).color(OryxisColors::t().text_muted).boxed(),
-            );
         }
 
         // Shared form chrome: inline error above the footer, disabled
         // Save while there is no key content (structural gating
         // instead of the old color-only hint that still took clicks).
+        let browse_btn = self.panel_nav_slot(
+            crate::keynav::RowAction::activate(Message::Keys(KeysMessage::BrowseKeyFile)),
+            6.0,
+            button(
+                container(
+                    text(t("import_from_key_file"))
+                        .size(14)
+                        .font(crate::theme::system_ui_bold())
+                        .color(OryxisColors::t().button_text),
+                )
+                .center_x(Length::Fill)
+                .center_y(Length::Fixed(36.0)),
+            )
+            .on_press(Message::Keys(KeysMessage::BrowseKeyFile))
+            .padding(0)
+            .width(Length::Fill)
+            .style(|_, status| button::Style {
+                background: Some(Background::Color(match status {
+                    BtnStatus::Hovered | BtnStatus::Pressed => OryxisColors::t().button_bg_hover,
+                    _ => OryxisColors::t().button_bg,
+                })),
+                border: Border { radius: Radius::from(8.0), ..Default::default() },
+                ..Default::default()
+            })
+            .boxed(),
+        );
+
         let panel_error = crate::widgets::form_error(self.vaults.cur().keys_ui.error.as_deref());
         let save_label = if self.vaults.cur().keys_ui.import_form.editing_id.is_some() { t("update_key") } else { t("save_key") };
         let footer = crate::widgets::form_footer(
@@ -270,39 +252,71 @@ impl Oryxis {
 
         let panel_content = column![
             panel_header,
-            container(
+            scrollable(
                 column![
-                    name_field,
-                    Space::new().height(16),
-                    // Section header matches the Certificate one: label
-                    // leading, small Browse trailing.
-                    dir_row(vec![
-                        text(t("private_key"))
-                            .size(12)
-                            .color(OryxisColors::t().text_secondary)
-                            .boxed(),
-                        Space::new().width(Length::Fill).boxed(),
+                    crate::widgets::panel_section(column![
+                        name_field,
+                        Space::new().height(10),
+                        editor,
+                        file_status,
+                        passphrase_section,
+                        public_section,
+                        cert_section,
+                    ]),
+                    Space::new().height(15),
+                    crate::widgets::panel_section(column![
+                        key_drop_zone(self.os_drop_hover),
+                        Space::new().height(20),
                         browse_btn,
-                    ])
-                    .align_y(iced::Alignment::Center),
-                    Space::new().height(6),
-                    editor,
-                    Space::new().height(4),
-                    file_status,
-                    passphrase_section,
-                    public_section,
-                    cert_section,
+                    ]),
                 ]
-                .width(Length::Fill)
-                .align_x(dir_align_x()),
+                .padding(Padding { top: 0.0, right: 15.0, bottom: 15.0, left: 15.0 }),
             )
-            .padding(Padding { top: 0.0, right: 20.0, bottom: 0.0, left: 20.0 })
+            .id(iced::widget::Id::new("side-panel-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .height(Length::Fill),
             panel_error,
             footer,
         ]
         .height(Length::Fill);
 
-        crate::widgets::side_panel_frame(panel_content.boxed(), OryxisColors::t().bg_sidebar, self.vaults.cur().panel_width)
+        crate::widgets::side_panel_frame(panel_content.boxed(), self.vaults.cur().panel_width)
+    }
+}
+
+/// Where a private key file can be dropped, lit while one hovers. The
+/// whole panel takes the drop; this says so.
+fn key_drop_zone<'a>(hover: bool) -> Element<'a, Message> {
+    let c = OryxisColors::t();
+    let ink = if hover { c.accent } else { c.text_secondary };
+    container(
+        column![
+            iced_fonts::lucide::file_key().size(30).color(ink),
+            Space::new().height(12),
+            text(t("key_drop_hint")).size(12).color(ink),
+        ]
+        .align_x(iced::Alignment::Center),
+    )
+    .center_x(Length::Fill)
+    .center_y(Length::Fixed(110.0))
+    .style(move |_| container::Style {
+        border: Border {
+            radius: Radius::from(8.0),
+            color: if hover { OryxisColors::t().accent } else { OryxisColors::t().bg_selected },
+            width: 1.0,
+        },
+        ..Default::default()
+    })
+    .boxed()
+}
+
+/// Key material reads in a fixed-width face; the empty field's
+/// placeholder like every other one.
+fn key_field_font(content: &text_editor::Content) -> (iced::Font, f32) {
+    if content.is_empty() {
+        (crate::theme::system_ui(), crate::widgets::FIELD_TEXT_SIZE)
+    } else {
+        (iced::Font::MONOSPACE, 11.0)
     }
 }

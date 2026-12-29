@@ -478,6 +478,8 @@ impl Oryxis {
             // Stable id so the keyboard router can keep the selected
             // row scrolled into view.
             .id(iced::widget::Id::new("history-list-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .height(Length::Fill)
             .boxed()
         };
@@ -883,7 +885,7 @@ impl Oryxis {
         let detected_os = conn.and_then(|c| c.detected_os.as_deref());
         let (glyph, default_color) = crate::os_icon::resolve_icon(
             detected_os,
-            OryxisColors::t().accent,
+            crate::theme::tile_bg(),
         );
         let icon_color = conn
             .and_then(|c| c.custom_color.as_deref().or(c.color.as_deref()))

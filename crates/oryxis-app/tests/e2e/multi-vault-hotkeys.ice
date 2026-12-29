@@ -10,7 +10,7 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle 250
-click (133, 21)
+click (170, 24)
 settle 250
 click "New vault…"
 settle 250
@@ -23,25 +23,26 @@ click "Create Vault"
 settle 250
 wait 3000
 settle 250
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 click "Vaults"
 settle 250
 # Personal's Record, then Work's.
-click (368, 229)
+click (360, 239)
 settle
 type ctrl+alt+1
 settle 250
 expect "Ctrl + Alt + 1"
-click (368, 412)
+click (360, 421)
 settle
 type ctrl+alt+2
 settle 250
 expect "Ctrl + Alt + 2"
 # The command palette's chord is the table's: refused, nothing changes.
-click (462, 229)
+# Its button moved right once the row read the chord.
+click (446, 239)
 settle
 type ctrl+shift+p
 settle 250
@@ -52,7 +53,7 @@ settle 250
 expect "Ctrl + Alt + 1"
 absent "Ctrl + Shift + P"
 # Home, then to Personal and back by chord.
-click (70, 20)
+click (92, 24)
 settle 250
 type ctrl+alt+1
 settle 250
@@ -66,7 +67,7 @@ click (600, 650)
 settle 250
 expect "Work"
 # Work locked: its chord-less lock screen still answers Personal's.
-click (114, 21)
+click (170, 24)
 settle 250
 click "Lock all vaults"
 settle 250

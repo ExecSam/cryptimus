@@ -10,20 +10,41 @@ mode: Zen
 # as block glyphs: the winget table, the pandoc version line, PING and
 # RFC1918); the expects keep the flow honest. Starts from first-run:
 # the batch runner wipes the sandbox before every test.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
 
 # Enable Privacy Mode (Settings > Security & Privacy). The toggle is
 # addressed by coordinate; the fixed viewport keeps it stable. Row
-# moved 410 -> 450 with the themed settings cards (8ca62618).
-click (1175, 64)
+# sits at y=455 in the redesigned layout.
+click (24, 24)
+settle 300
+click "Settings"
+settle 300
 expect "Security & Privacy"
 click "Security & Privacy"
 expect "Privacy mode"
-click (1140, 450)
+click (1145, 455)
 settle 800
+
+# The status bar is off by default and the shell's segment is read below:
+# turn it on through the settings search.
+click #search-settings
+type "show status bar"
+settle 400
+expect "Show status bar"
+type enter
+settle 500
+# Scrolled from the top, not where the search leaves it: the page ends in a
+# tray section on Windows only, which moves a row reached from the bottom.
+scroll (0, 60) (600, 400)
+settle 200
+scroll pixels (0, -1200) (600, 400)
+settle 300
+click (1145, 579)
+settle 300
+expect "No active connection"
 
 # Open a local shell; a live PTY never quiesces, so drop the
 # per-instruction timeout first. The picker moved off Ctrl+K onto

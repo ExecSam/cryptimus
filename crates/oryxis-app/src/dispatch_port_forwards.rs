@@ -537,7 +537,6 @@ impl Oryxis {
             return Task::none();
         };
         let host_id = rule.host_id;
-        let rule_label = rule.label.clone();
         // The host's connection is this vault's: the same id in another
         // vault is another host (an import keeps ids).
         let key = (self.vaults.current_id(), host_id);
@@ -603,7 +602,7 @@ impl Oryxis {
         self.pf_aborted_pending.remove(&key);
 
         if boot_auto_start {
-            tracing::info!("auto-starting port forward {} ({})", rule_label, id);
+            tracing::info!("auto-starting port forward {}", id);
             // Approvals resolved here, on the UI thread, and answered
             // from that snapshot inside the task: this dial fires at
             // boot with nobody watching, which is precisely where a
@@ -968,7 +967,7 @@ impl Oryxis {
         let rules: Vec<(Uuid, Uuid, Uuid)> = self
             .vaults
             .all()
-            .flat_map(|v| v.port_forward_rules.iter().map(move |r| (r.id, r.host_id, v.id)))
+            .flat_map(|v| v.forward_owners().map(move |r| (r.rule, r.host, v.id)))
             .collect();
         let active = &self.active_forwards;
         let starting = &self.port_forward_starting;
@@ -1007,7 +1006,8 @@ impl Oryxis {
     /// closes. The soft lock keeps them, like it keeps the terminals.
     /// Auto-start rules come back with the vault's next unlock.
     pub(crate) fn stop_vault_forwards(&mut self) -> Task<Message> {
-        let ids: Vec<Uuid> = self.vaults.cur().port_forward_rules.iter().map(|r| r.id).collect();
+        // Also of a vault the soft lock closed before.
+        let ids: Vec<Uuid> = self.vaults.cur().forward_owners().map(|r| r.rule).collect();
         let vault = self.vaults.current_id();
         let mut sessions = Vec::new();
         for id in &ids {
@@ -1038,7 +1038,7 @@ impl Oryxis {
         let Some(owner) = self.vault_of_forward_rule(id) else {
             return;
         };
-        let is_auto = owner.port_forward_rules.iter().any(|r| r.id == id && r.auto_start);
+        let is_auto = owner.forward_owners().any(|r| r.rule == id && r.auto_start);
         let auto_reconnect = owner.prefs.auto_reconnect;
         let allowed = match cause {
             // A forward that was UP and fell over is the same event as a
@@ -1153,7 +1153,7 @@ impl Oryxis {
 
     /// The open vault holding forward rule `id`.
     pub(crate) fn vault_of_forward_rule(&self, id: Uuid) -> Option<&crate::vault_slots::OpenVault> {
-        self.vaults.all().find(|v| v.port_forward_rules.iter().any(|r| r.id == id))
+        self.vaults.all().find(|v| v.forward_owners().any(|r| r.rule == id))
     }
 
     /// Whether a pending retry could run now: its rule's vault is open
@@ -1177,9 +1177,8 @@ impl Oryxis {
         for id in ids {
             let owner = self.vault_of_forward_rule(id).map(|v| {
                 let wanted = v
-                    .port_forward_rules
-                    .iter()
-                    .any(|r| r.id == id && pf_retry_still_wanted(r.auto_start, v.prefs.auto_reconnect));
+                    .forward_owners()
+                    .any(|r| r.rule == id && pf_retry_still_wanted(r.auto_start, v.prefs.auto_reconnect));
                 (v.id, wanted, v.vault_ui.state == crate::state::VaultState::Unlocked)
             });
             let Some((vault, true, unlocked)) = owner else {

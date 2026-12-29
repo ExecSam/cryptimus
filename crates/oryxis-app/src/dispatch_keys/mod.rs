@@ -31,6 +31,7 @@ impl Oryxis {
             | KeysMessage::KeyImportLabelChanged(..)
             | KeysMessage::KeyContentAction(..)
             | KeysMessage::BrowseKeyFile
+            | KeysMessage::KeyFileDropped(..)
             | KeysMessage::KeyFileLoaded(..)
             | KeysMessage::KeyFileBrowseError(..)
             | KeysMessage::KeyImportPassphraseChanged(..)
@@ -64,7 +65,8 @@ impl Oryxis {
             | KeysMessage::KeyGenExportPassphraseConfirmChanged(..)
             | KeysMessage::KeyGenExportPassphraseToggleVisibility
             | KeysMessage::KeyGenExportPassphraseConfirmToggleVisibility
-            | KeysMessage::ExportGeneratedPrivateKey) => self
+            | KeysMessage::ExportGeneratedPrivateKey
+            | KeysMessage::WriteGeneratedPrivateKey(..)) => self
                 .handle_keys_generate(m)
                 .unwrap_or_else(crate::dispatch::unrouted),
             m @ (KeysMessage::KeyImportCertAction(..)

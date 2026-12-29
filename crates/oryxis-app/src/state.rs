@@ -482,6 +482,23 @@ pub(crate) struct ConnectionProgress {
     /// `abort_on_drop`: the same task carries the session after it
     /// connects, when this card is dropped.
     pub dial_task: Option<iced::task::Handle>,
+    /// The log is unfolded under the progress line. A failed dial shows
+    /// it whatever this says.
+    pub show_logs: bool,
+}
+
+impl ConnectionStep {
+    /// How far along the dial is, 0 to 1.
+    pub fn fraction(self) -> f32 {
+        match self {
+            Self::Starting => 0.08,
+            Self::Connecting => 0.25,
+            Self::Handshake => 0.45,
+            Self::Authenticating => 0.63,
+            Self::Authenticated => 0.8,
+            Self::OpeningSession => 0.92,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -412,6 +412,9 @@ impl Oryxis {
                     self.load_data_from_vault();
                 }
                 if let Some(path) = owned_kubeconfig {
+                    if let Some(dir) = path.parent() {
+                        crate::kubeconfig_file::forget_sealed(dir, self.vaults.current_id(), &path);
+                    }
                     let _ = std::fs::remove_file(path);
                 }
             }

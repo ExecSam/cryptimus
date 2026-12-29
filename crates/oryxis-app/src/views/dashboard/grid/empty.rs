@@ -3,22 +3,16 @@
 use super::*;
 use iced::widget::column;
 
-/// Width of the whole centered block (input, Continue, the "or"
-/// divider and every secondary action), so the column reads as one
-/// object instead of a stack of differently sized parts.
+/// Width of the centered input and its button.
 const BLOCK_WIDTH: f32 = 380.0;
 
 impl Oryxis {
-    /// Centered empty state shown when no hosts/groups/session groups exist.
-    ///
-    /// No toolbar here: with an empty vault there is nothing to search,
-    /// sort, filter or re-layout, and the add menu's entries render as
-    /// real buttons below instead (same catalog, `add_host_actions`).
-    /// Matches the other empty vault views (see `view_history`).
+    /// Centered empty state shown when no hosts/groups/session groups
+    /// exist, under the page header and its actions.
     pub(crate) fn dashboard_empty_state(&self) -> Element<'_, Message> {
         // Termius-style empty state, centered "Create host" with input
         let has_input = !self.cur_nav().quick_host_input.is_empty();
-        let btn_bg = if has_input { OryxisColors::t().success } else { OryxisColors::t().bg_surface };
+        let btn_bg = if has_input { OryxisColors::t().button_bg } else { OryxisColors::t().bg_selected };
         // An explicit connect target (user@, a port, an IP literal)
         // makes Enter / the button quick-connect directly instead of
         // opening the editor (issue #97, see `QuickHostContinue`), so
@@ -29,31 +23,22 @@ impl Oryxis {
         .is_some_and(|t| t.is_explicit())
             && self.quick_connect_target(self.cur_nav().quick_host_input.trim()).is_some();
 
-        // The toolbar's recording is from a previous frame (a host was
-        // just deleted); the toolbar isn't on screen, so drop it and
-        // blank the anchor cells its dropdowns would point at. The
-        // content zone was cleared by the caller and is re-recorded
-        // below, in display order.
-        self.keynav_toolbar_reset();
-        self.keynav_toolbar_zero_trigger_bounds();
-
-        let mut items: Vec<Element<'_, Message>> = vec![
-            // Icon
-            container(iced_fonts::lucide::server().size(32).color(OryxisColors::t().text_muted))
-                .padding(16)
-                .style(|_| container::Style {
-                    background: Some(Background::Color(OryxisColors::t().bg_surface)),
-                    border: Border { radius: Radius::from(12.0), ..Default::default() },
-                    ..Default::default()
-                })
-                .boxed(),
+        let toolbar = self.dashboard_toolbar();
+        let items: Vec<Element<'_, Message>> = vec![
+            crate::widgets::empty_state_icon(
+                crate::ui_icons::Ico::Hosts.view(28.0, OryxisColors::t().text_primary),
+            ),
             Space::new().height(20).boxed(),
             text(crate::i18n::t("create_host_title"))
-                .size(20)
+                .size(18)
+                .font(crate::theme::system_ui_semibold())
                 .color(OryxisColors::t().text_primary)
                 .boxed(),
             Space::new().height(8).boxed(),
-            text(crate::i18n::t("create_host_desc")).size(13).color(OryxisColors::t().text_muted).boxed(),
+            text(crate::i18n::t("create_host_desc"))
+                .size(14)
+                .color(OryxisColors::t().text_secondary)
+                .boxed(),
             Space::new().height(24).boxed(),
             // Hostname input. Enter on its keyboard row focuses it (the
             // id), typing then submits with the same Enter.
@@ -76,7 +61,7 @@ impl Oryxis {
                         (!self.side_panel_open())
                             .then(|| Message::Navigation(NavigationMessage::QuickHostContinue)),
                     )
-                    .padding(14)
+                    .padding(11)
                     .width(BLOCK_WIDTH)
                     .style(crate::widgets::rounded_input_style)
                     .align_x(dir_align_x())
@@ -97,7 +82,7 @@ impl Oryxis {
                         .size(14)
                         .color(OryxisColors::t().text_primary),
                     )
-                    .padding(Padding { top: 12.0, right: 0.0, bottom: 12.0, left: 0.0 })
+                    .padding(Padding { top: 5.0, right: 0.0, bottom: 5.0, left: 0.0 })
                     .width(BLOCK_WIDTH)
                     .center_x(BLOCK_WIDTH),
                 )
@@ -108,7 +93,7 @@ impl Oryxis {
                     // (idle surface and the input-filled success fill).
                     let bg = match status {
                         BtnStatus::Hovered | BtnStatus::Pressed if has_input => {
-                            OryxisColors::t().accent_hover
+                            OryxisColors::t().button_bg_hover
                         }
                         BtnStatus::Hovered | BtnStatus::Pressed => OryxisColors::t().bg_hover,
                         _ => btn_bg,
@@ -123,28 +108,9 @@ impl Oryxis {
             ),
         ];
 
-        // Secondary paths: the "+ Host ▾" menu's own entries, as
-        // buttons. A dropdown on an otherwise blank screen hides the
-        // only other ways in (import, cloud discovery) behind a chevron
-        // the first-run user has no reason to click.
-        let actions = self.add_host_actions();
-        if !actions.is_empty() {
-            items.push(Space::new().height(24).boxed());
-            items.push(crate::views::add_actions::or_divider(BLOCK_WIDTH));
-            items.push(Space::new().height(16).boxed());
-            for action in actions {
-                items.push(self.content_action_slot(
-                    crate::keynav::RowAction::activate(action.msg.clone()),
-                    8.0,
-                    crate::views::add_actions::secondary_action_button(action, BLOCK_WIDTH),
-                ));
-                items.push(Space::new().height(8).boxed());
-            }
-        }
-
         let empty_state = container(column(items).align_x(iced::Alignment::Center)).center(Length::Fill);
 
-        column![empty_state].width(Length::Fill).height(Length::Fill).boxed()
+        column![toolbar, empty_state].width(Length::Fill).height(Length::Fill).boxed()
     }
 }
 

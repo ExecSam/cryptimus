@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=Oryxis
+Name=Cryptimus
 Comment=Modern SSH client built in Rust
 Exec=oryxis %u
 Icon=oryxis

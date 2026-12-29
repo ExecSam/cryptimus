@@ -11,6 +11,15 @@ use iced::Task;
 use crate::app::{HistoryMessage, CommandHistoryMessage, PluginMessage, Message, Oryxis};
 
 impl Oryxis {
+    /// Ask where a text export of a session goes. Reports through the shared
+    /// "Exported to {path}" / failure toast.
+    fn save_history(&self, body: String, name: &str, ext: &str) -> Task<Message> {
+        let dialog = rfd::FileDialog::new().set_file_name(name).add_filter(ext, &[ext]);
+        self.save_export(dialog, body, |done| {
+            Message::CommandHistory(CommandHistoryMessage::CommandHistoryExported(done))
+        })
+    }
+
     pub(crate) fn handle_history(
         &mut self,
         message: HistoryMessage,
@@ -195,7 +204,7 @@ impl Oryxis {
                     crate::util::sanitize_file_stem(&entry.label),
                     entry.started_at.format("%Y%m%d-%H%M%S"),
                 );
-                return save_text_file_task(body, default_name, "cast");
+                return self.save_history(body, &default_name, "cast");
             }
             HistoryMessage::ExportSessionTranscript(log_id) => {
                 self.overlay = None;
@@ -229,7 +238,7 @@ impl Oryxis {
                     crate::util::sanitize_file_stem(&entry.label),
                     entry.started_at.format("%Y%m%d-%H%M%S"),
                 );
-                return save_text_file_task(body, default_name, "txt");
+                return self.save_history(body, &default_name, "txt");
             }
             HistoryMessage::ExportSessionCommands(log_id) => {
                 self.overlay = None;
@@ -264,7 +273,7 @@ impl Oryxis {
                     crate::util::sanitize_file_stem(&entry.label),
                     entry.started_at.format("%Y%m%d-%H%M%S"),
                 );
-                return save_text_file_task(body, default_name, "txt");
+                return self.save_history(body, &default_name, "txt");
             }
             HistoryMessage::ExportSessionGif(log_id) => {
                 self.overlay = None;
@@ -320,29 +329,34 @@ impl Oryxis {
                 self.gif_export.running = true;
                 let start_toast = self
                     .show_toast_secs(crate::i18n::t("gif_export_started").to_string(), 4);
-                let render = Task::perform(
-                    async move {
-                        // Save dialog off the UI thread; a dismissed
-                        // dialog reports nothing (None).
-                        let picked = tokio::task::spawn_blocking(move || {
-                            rfd::FileDialog::new()
-                                .set_file_name(&default_name)
-                                .add_filter("gif", &["gif"])
-                                .save_file()
-                        })
-                        .await
-                        .ok()
-                        .flatten();
-                        match picked {
-                            None => None,
-                            Some(path) => Some(
-                                crate::gif_export::render(binary, body, path).await,
-                            ),
-                        }
+                let vault = self.vaults.current_id();
+                let body = crate::messages::Redacted::from(body);
+                // A dismissed dialog says so; a picked file is rendered on
+                // the next message, which a vault that locked behind the
+                // dialog does not take.
+                let pick = Task::perform(
+                    tokio::task::spawn_blocking(move || {
+                        rfd::FileDialog::new()
+                            .set_file_name(&default_name)
+                            .add_filter("gif", &["gif"])
+                            .save_file()
+                    }),
+                    move |picked| {
+                        let next = match picked {
+                            Ok(Some(path)) => {
+                                HistoryMessage::GifExportPicked { binary: binary.clone(), body: body.clone(), path }
+                            }
+                            _ => HistoryMessage::GifExportFinished(None),
+                        };
+                        Message::ForVault(vault, Box::new(Message::History(next)))
                     },
-                    |v| Message::History(HistoryMessage::GifExportFinished(v)),
                 );
-                return Task::batch([start_toast, render]);
+                return Task::batch([start_toast, pick]);
+            }
+            HistoryMessage::GifExportPicked { binary, body, path } => {
+                return Task::perform(crate::gif_export::render(binary, body.into_inner(), path), |done| {
+                    Message::History(HistoryMessage::GifExportFinished(Some(done)))
+                });
             }
             HistoryMessage::GifExportFinished(outcome) => {
                 self.gif_export.running = false;
@@ -1139,7 +1153,7 @@ fn build_command_export(
 ) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "# Oryxis session input: {label}\n# Session started {}\n\n",
+        "# Cryptimus session input: {label}\n# Session started {}\n\n",
         started_at.to_rfc3339()
     ));
     for event in events {
@@ -1154,33 +1168,6 @@ fn build_command_export(
         }
     }
     out
-}
-
-/// Save-dialog + write for a text export, off the UI thread. Reports
-/// through the shared "Exported to {path}" / failure toast; a
-/// dismissed dialog reports nothing.
-fn save_text_file_task(
-    body: String,
-    default_name: String,
-    ext: &'static str,
-) -> Task<Message> {
-    Task::perform(
-        tokio::task::spawn_blocking(move || {
-            let path = rfd::FileDialog::new()
-                .set_file_name(&default_name)
-                .add_filter(ext, &[ext])
-                .save_file()?;
-            Some(
-                std::fs::write(&path, body)
-                    .map(|_| path.display().to_string())
-                    .map_err(|e| e.to_string()),
-            )
-        }),
-        |res| match res {
-            Ok(Some(outcome)) => Message::CommandHistory(CommandHistoryMessage::CommandHistoryExported(outcome)),
-            _ => Message::NoOp,
-        },
-    )
 }
 
 #[cfg(test)]
@@ -1289,7 +1276,7 @@ mod tests {
                 ev(None, 'c', b"for f in *; do\necho $f\ndone"),
             ],
         );
-        assert!(body.starts_with("# Oryxis session input: host-a\n"));
+        assert!(body.starts_with("# Cryptimus session input: host-a\n"));
         assert!(
             body.contains("2026-07-08T10:01:00+00:00\tls -la\n"),
             "timed row missing its absolute timestamp: {body}"

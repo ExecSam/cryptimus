@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 
 use iced::Task;
 
-use oryxis_vault::VaultStore;
+use oryxis_vault::VaultKeys;
 
 use crate::app::{Message, Oryxis, SyncMessage};
 use crate::dispatch_sync::SyncRoundTrigger;
@@ -102,8 +102,8 @@ impl Oryxis {
         }
         // Another vault syncing with the same target would merge into
         // this one (`sync_targets`).
-        if let Some(other) = self.sync_target_taken_by() {
-            self.vaults.cur_mut().sync.webdav.status = Some(Err(Self::sync_target_taken_text(&other)));
+        if let Some(refusal) = self.sync_target_refusal() {
+            self.vaults.cur_mut().sync.webdav.status = Some(Err(refusal));
             return Task::none();
         }
         let url = self.vaults.cur().sync.webdav.url.trim().to_string();
@@ -111,7 +111,7 @@ impl Oryxis {
             self.vaults.cur_mut().sync.webdav.status = Some(Err(t("webdav_sync_no_url").to_string()));
             return Task::none();
         }
-        let Some(vault) = &self.vaults.cur().store else {
+        let Some((db_path, keys)) = self.vaults.cur().second_handle() else {
             return Task::none();
         };
         // Group key: the typed buffer for a manual round, else the
@@ -122,8 +122,6 @@ impl Oryxis {
         };
         // Argon2id derivation (~0.4 s) runs on a worker thread, not on
         // the UI thread (same reason as the Git transport).
-        let db_path = vault.db_path().to_path_buf();
-        let master_password = self.vaults.cur().master_password.clone();
         let auth = Auth {
             user: self.vaults.cur().sync.webdav.user.clone(),
             password: self.vaults.cur().sync.webdav.password.clone(),
@@ -133,6 +131,7 @@ impl Oryxis {
         self.vaults.cur_mut().sync.webdav.status = None;
         // Remember what seals this snapshot, so the commit at the end
         // writes that key and not whatever the field holds by then.
+        let may_start_group = key.may_start_group();
         let passphrase = self.arm_round_passphrase(key);
         Task::perform(
             async move {
@@ -141,7 +140,7 @@ impl Oryxis {
                 })
                 .await
                 .unwrap_or_else(|e| Err(format!("join: {e}")))?;
-                webdav_round(&url, &auth, &db_path, master_password, &secret).await
+                webdav_round(&url, &auth, &db_path, keys, &secret, may_start_group).await
             },
             |result| Message::Sync(SyncMessage::WebdavRoundFinished(result)),
         )
@@ -278,8 +277,9 @@ async fn webdav_round(
     url: &str,
     auth: &Auth,
     db_path: &Path,
-    master_password: Option<zeroize::Zeroizing<String>>,
+    keys: VaultKeys,
     secret: &[u8; 32],
+    may_start_group: bool,
 ) -> Result<usize, String> {
     let target = snapshot_url(url);
     let client = reqwest::Client::builder()
@@ -287,16 +287,11 @@ async fn webdav_round(
         .build()
         .map_err(|e| e.to_string())?;
 
-    // Unlocked ONCE, outside the retry loop: the unlock is an Argon2id
-    // derivation tuned to take about a second, and a lost CAS is a
-    // reason to re-merge, never a reason to re-derive the key.
+    // Opened ONCE, outside the retry loop: a lost CAS is a reason to
+    // re-merge, never a reason to open the vault again.
     let db = db_path.to_path_buf();
     let vault = tokio::task::spawn_blocking(move || {
-        let mut vault = VaultStore::open(&db).map_err(|e| e.to_string())?;
-        match master_password.as_deref() {
-            Some(pw) => vault.unlock(pw).map_err(|e| e.to_string())?,
-            None => vault.open_without_password().map_err(|e| e.to_string())?,
-        }
+        let vault = crate::sync_runtime::open_with_keys(&db, &keys).map_err(|e| e.to_string())?;
         Ok::<_, String>(Arc::new(Mutex::new(vault)))
     })
     .await
@@ -310,6 +305,9 @@ async fn webdav_round(
         let vault_handle = Arc::clone(&vault);
         let secret = *secret;
         let remote_blob = remote.body().map(<[u8]>::to_vec);
+        if remote_blob.is_none() && !may_start_group {
+            return Err(t("sync_passphrase_short").to_string());
+        }
         let (pulled, rebuilt) = tokio::task::spawn_blocking(move || {
             let mut pulled = 0usize;
             if let Some(blob) = remote_blob {

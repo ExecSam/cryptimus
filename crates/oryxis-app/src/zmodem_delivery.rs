@@ -44,10 +44,12 @@
 //! - A move that fails is reported by name with where the file stayed,
 //!   never redirected somewhere the user did not pick.
 //!
-//! Staging is ONE fixed folder (`~/.oryxis/incoming`, 0700 on unix),
-//! not one per transfer: the driver's `<name>.oryxis-part` is what a
-//! later `sz` of the same file resumes from, and a folder minted per
-//! transfer would lose that. Because every host shares it, the driver
+//! Staging is one fixed folder per vault (`~/.oryxis/incoming/<vault>`,
+//! 0700 on unix), not one per transfer: the driver's `<name>.oryxis-part`
+//! is what a later `sz` of the same file resumes from, and a folder minted
+//! per transfer would lose that. Whose folder a file lies in is whose it
+//! is ([`adopt_unowned`] for the files of versions with one folder for all
+//! vaults). Because every host of a vault shares it, the driver
 //! is given a resume OWNER (the saved host, or the pane for a host that
 //! was never saved) and a part resumes only for the owner it records.
 //!
@@ -69,13 +71,23 @@
 //! launch). Parts and owner records older than [`PART_MAX_AGE`] are
 //! expired by the same scan: nothing resumes a transfer that old.
 //!
+//! They wait in the clear only while the vault is open: a lock, the exit
+//! and the start after a crash seal them ([`seal_staging`]), and the unlock
+//! brings them back. All of that runs on one thread, in the order it was
+//! asked for ([`in_turn`]). A transfer that only waits for its folder gives
+//! the hold up to a lock ([`let_go`]); its files are offered at the unlock
+//! like any others. One that still receives keeps it, and whoever ends a
+//! hold while the vault is locked has the files sealed then
+//! ([`seal_if_locked`]).
+//!
 //! Uploads are untouched: there is nothing to send before a file is
 //! picked, so their picker keeps running first.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use oryxis_zmodem::{PART_SUFFIX, Progress, place_file, resume_owner_path_for_part};
@@ -90,12 +102,18 @@ pub(crate) const PART_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// name, so no download can be called this.
 const CLAIM_FILE: &str = ".lock";
 
-/// The folder the driver receives into while the user is being asked.
-/// `None` without a home directory: there is no app folder to stage in,
-/// and a folder relative to wherever the process was started from would
-/// scatter downloads the scan could never find again.
-pub(crate) fn staging_dir() -> Option<PathBuf> {
+/// Where the staging folders of the vaults lie. `None` without a home
+/// directory: there is no app folder to stage in, and a folder relative to
+/// wherever the process was started from would scatter downloads the scan
+/// could never find again.
+pub(crate) fn staging_root() -> Option<PathBuf> {
     oryxis_core::paths::oryxis_dir().map(|d| d.join("incoming"))
+}
+
+/// The folder in `root` ([`staging_root`]) the driver receives into while
+/// the user of vault `vault` is being asked.
+pub(crate) fn staging_of(root: &Path, vault: uuid::Uuid) -> PathBuf {
+    root.join(vault.to_string())
 }
 
 /// Create the staging folder, private to the user on unix: it holds
@@ -153,6 +171,34 @@ impl StagingClaim {
     }
 }
 
+/// The holds of the transfers that ended and only wait for their folder, by
+/// the staging folder: the one thing a lock may take from a relay.
+static WAITING: Mutex<Vec<(uuid::Uuid, PathBuf, StagingClaim)>> = Mutex::new(Vec::new());
+
+fn waiting() -> MutexGuard<'static, Vec<(uuid::Uuid, PathBuf, StagingClaim)>> {
+    WAITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Lay `claim` where a lock can take it. Answers what [`take_back`] asks for.
+fn lay_down(staging: &Path, claim: StagingClaim) -> uuid::Uuid {
+    let id = uuid::Uuid::new_v4();
+    waiting().push((id, staging.to_path_buf(), claim));
+    id
+}
+
+/// `None` when a lock was here first: the files are not the relay's any more.
+fn take_back(id: uuid::Uuid) -> Option<StagingClaim> {
+    let mut waiting = waiting();
+    let at = waiting.iter().position(|(w, ..)| *w == id)?;
+    Some(waiting.swap_remove(at).2)
+}
+
+/// Take the files in `staging` from the transfers that ended and only wait
+/// for their folder.
+pub(crate) fn let_go(staging: &Path) {
+    waiting().retain(|(_, of, _)| of != staging);
+}
+
 /// The answer to "where do these files go", as the relay sees it.
 pub(crate) type DestinationAnswer = Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>;
 
@@ -163,7 +209,8 @@ pub(crate) enum Placement {
     Direct,
     /// The driver writes into `staging`; `answer` resolves to the folder
     /// the user picked, or `None` when they declined. `claim` is held
-    /// until the relay ends, so no scan runs over the files meanwhile.
+    /// until the relay ends, so no scan runs over the files meanwhile; a
+    /// lock may have it once only the answer is missing ([`let_go`]).
     Staged {
         staging: PathBuf,
         answer: DestinationAnswer,
@@ -194,6 +241,9 @@ pub(crate) enum DeliveryEvent {
     /// the terminal half of `Completed` (the divert ends, `trailing`
     /// goes back to the terminal), reported as the cancel it was.
     Declined { trailing: Vec<u8> },
+    /// A folder was picked after a lock had put the files away: nothing
+    /// moved, and the unlock offers them.
+    PutAway,
 }
 
 /// Relay the driver's progress to `events`, placing each finished file
@@ -208,7 +258,7 @@ pub(crate) async fn relay(
     wire_tx: mpsc::UnboundedSender<Vec<u8>>,
     events: mpsc::UnboundedSender<DeliveryEvent>,
 ) {
-    let (staging, mut answer, claim) = match placement {
+    let (staging, mut answer, mut claim) = match placement {
         Placement::Direct => (None, None, None),
         Placement::Staged {
             staging,
@@ -245,10 +295,21 @@ pub(crate) async fn relay(
     // would replace the one message that says where a file was left.
     let mut move_failed = false;
     let mut driver_done = false;
+    // The hold, once only the answer is missing ([`lay_down`]).
+    let mut laid_down: Option<uuid::Uuid> = None;
     loop {
         tokio::select! {
             picked = async { answer.as_mut().expect("guarded").await }, if answer.is_some() => {
                 answer = None;
+                if let Some(id) = laid_down.take() {
+                    claim = take_back(id);
+                    if claim.is_none() {
+                        if picked.is_some() {
+                            let _ = events.send(DeliveryEvent::PutAway);
+                        }
+                        return;
+                    }
+                }
                 match picked {
                     Some(dir) => {
                         let (moved, failed) = place_parked(&mut parked, &dir, &events).await;
@@ -289,7 +350,15 @@ pub(crate) async fn relay(
             }
             event = progress.recv(), if !driver_done => {
                 match event {
-                    None => driver_done = true,
+                    None => {
+                        driver_done = true;
+                        if answer.is_some()
+                            && let (Some(staging), Some(claim)) = (&staging, claim.take())
+                        {
+                            laid_down = Some(lay_down(staging, claim));
+                            seal_if_locked(staging);
+                        }
+                    }
                     Some(Progress::Started { name, size, batch, part }) if staging.is_some() => {
                         announced = Some(name.clone());
                         in_flight_part = part.clone();
@@ -391,6 +460,9 @@ pub(crate) async fn relay(
         let _ = events.send(DeliveryEvent::Delivered { dir, files: saved });
     }
     drop(claim);
+    if let Some(staging) = &staging {
+        seal_if_locked(staging);
+    }
 }
 
 /// Move every parked file into `dir` under its announced name,
@@ -444,6 +516,367 @@ fn file_name(path: &Path) -> String {
 /// there, unoffered, for good.
 fn is_internal(name: &str) -> bool {
     name == CLAIM_FILE
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+/// How many jobs of [`in_turn`] are not done yet.
+static PENDING: Mutex<usize> = Mutex::new(0);
+static DONE: std::sync::Condvar = std::sync::Condvar::new();
+
+fn pending() -> MutexGuard<'static, usize> {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Run `job` on the one thread that seals and opens, after the jobs before
+/// it: an unlock right after a lock finds what the lock sealed, and the exit
+/// can wait for all of them ([`settle`]).
+pub(crate) fn in_turn(job: impl FnOnce() + Send + 'static) {
+    static WORKER: std::sync::LazyLock<std::sync::mpsc::Sender<Job>> = std::sync::LazyLock::new(|| {
+        let (tx, jobs) = std::sync::mpsc::channel::<Job>();
+        std::thread::spawn(move || {
+            for job in jobs {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                *pending() -= 1;
+                DONE.notify_all();
+            }
+        });
+        tx
+    });
+    *pending() += 1;
+    let _ = WORKER.send(Box::new(job));
+}
+
+/// Whether every job of [`in_turn`] is done, waiting for them for `limit`
+/// at most.
+pub(crate) fn settle(limit: Duration) -> bool {
+    let left = DONE.wait_timeout_while(pending(), limit, |n| *n > 0);
+    *left.unwrap_or_else(|e| e.into_inner()).0 == 0
+}
+
+/// The app is on its way out: files being brought back stay sealed.
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_leaving(leaving: bool) {
+    LEAVING.store(leaving, Ordering::Relaxed);
+}
+
+/// The vaults whose waiting files are sealed, and with what: from the lock
+/// (or the start) to the unlock.
+static LOCKED: Mutex<BTreeMap<uuid::Uuid, oryxis_vault::SealKey>> = Mutex::new(BTreeMap::new());
+
+fn locked() -> MutexGuard<'static, BTreeMap<uuid::Uuid, oryxis_vault::SealKey>> {
+    LOCKED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Vault `vault` locks: from here on none of its files stays in the clear,
+/// and `key` is what seals them.
+pub(crate) fn lock(vault: uuid::Uuid, key: oryxis_vault::SealKey) {
+    locked().insert(vault, key);
+}
+
+/// Vault `vault` opens, or is deleted.
+pub(crate) fn unlock(vault: uuid::Uuid) {
+    locked().remove(&vault);
+}
+
+/// A hold on `staging` ended. The lock that came while it was there could
+/// not seal the files, so that is done now.
+pub(crate) fn seal_if_locked(staging: &Path) {
+    let of = |name: &std::ffi::OsStr| uuid::Uuid::parse_str(name.to_str()?).ok();
+    let (Some(root), Some(vault)) = (staging.parent(), staging.file_name().and_then(of)) else {
+        return;
+    };
+    if !locked().contains_key(&vault) {
+        return;
+    }
+    let root = root.to_path_buf();
+    in_turn(move || {
+        // Asked again in its turn: the vault may have opened by now.
+        let key = locked().get(&vault).copied();
+        if let Some(key) = key {
+            let_go(&staging_of(&root, vault));
+            seal_staging(&root, vault, &key);
+        }
+    });
+}
+
+const CHUNK: usize = 1 << 20;
+/// A chunk with what sealing adds to it.
+const MAX_SEALED_CHUNK: u32 = (CHUNK + 4096) as u32;
+
+/// The first chunk of a sealed file.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SealedFile {
+    name: String,
+    /// Seconds since 1970: what a part expires by.
+    changed: Option<u64>,
+}
+
+/// Where the vaults keep the files of `root` while they are closed.
+fn sealed_root(root: &Path) -> PathBuf {
+    root.with_file_name("incoming-sealed")
+}
+
+fn sealed_dir(root: &Path, vault: uuid::Uuid) -> PathBuf {
+    sealed_root(root).join(vault.to_string())
+}
+
+/// What a file being sealed, and one being opened, is called until it is
+/// whole ([`drop_unfinished`]).
+const SEALING_EXT: &str = "sealing";
+const OPENING_EXT: &str = "opening";
+
+/// The downloads and parts lying in `dir`.
+fn files_in(dir: &Path) -> Vec<(PathBuf, String)> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| (e.path(), e.file_name().to_string_lossy().into_owned()))
+        .filter(|(_, name)| !is_internal(name))
+        .collect()
+}
+
+/// Seal every waiting file of vault `vault`, unless a transfer, in this
+/// process or another, still holds its folder.
+pub(crate) fn seal_staging(root: &Path, vault: uuid::Uuid, key: &oryxis_vault::SealKey) {
+    seal_files(root, &staging_of(root, vault), &[(vault, *key)]);
+}
+
+/// Seal the files nothing says the owner of. Each of `vaults` gets a copy,
+/// so whichever of them it is finds it; the first to open one takes the
+/// others away ([`open_staging`]).
+pub(crate) fn seal_unowned(root: &Path, known: &[uuid::Uuid], vaults: &[(uuid::Uuid, oryxis_vault::SealKey)]) {
+    for dir in unowned_dirs(root, known) {
+        seal_files(root, &dir, vaults);
+    }
+}
+
+fn seal_files(root: &Path, from: &Path, vaults: &[(uuid::Uuid, oryxis_vault::SealKey)]) {
+    if vaults.is_empty() || !from.is_dir() {
+        return;
+    }
+    let Ok(Some(_claim)) = StagingClaim::try_exclusive(from) else {
+        return;
+    };
+    for (path, name) in files_in(from) {
+        let file = format!("{}.sealed", uuid::Uuid::new_v4());
+        let copies: Vec<PathBuf> = vaults.iter().map(|(vault, _)| sealed_dir(root, *vault).join(&file)).collect();
+        let done = vaults
+            .iter()
+            .zip(&copies)
+            .try_for_each(|((_, key), to)| seal_file(&path, &name, to, key))
+            .and_then(|()| std::fs::remove_file(&path));
+        if let Err(e) = done {
+            for copy in &copies {
+                let _ = std::fs::remove_file(copy);
+            }
+            tracing::warn!("a received file could not be sealed and stays as it is: {e}");
+        }
+    }
+}
+
+/// Put back what [`seal_staging`] took for vault `vault`. Answers how many
+/// files came back; one that does not open stays sealed.
+pub(crate) fn open_staging(root: &Path, vault: uuid::Uuid, keys: &[oryxis_vault::EphemeralKey]) -> usize {
+    let sealed = crate::edit_copies::sealed_in(&sealed_dir(root, vault));
+    let staging = staging_of(root, vault);
+    if sealed.is_empty() || crate::edit_copies::private_dir(&staging).is_err() {
+        return 0;
+    }
+    let Ok(Some(_claim)) = StagingClaim::try_exclusive(&staging) else {
+        return 0;
+    };
+    let mut back = 0;
+    for from in sealed {
+        if LEAVING.load(Ordering::Relaxed) {
+            break;
+        }
+        if keys.iter().any(|key| open_file(&from, &staging, key).is_ok()) {
+            back += 1;
+            // With the copies other vaults got of it ([`seal_unowned`]).
+            for dir in std::fs::read_dir(sealed_root(root)).into_iter().flatten().flatten() {
+                let _ = std::fs::remove_file(dir.path().join(from.file_name().unwrap_or_default()));
+            }
+        } else {
+            tracing::warn!("a received file could not be opened and stays sealed");
+        }
+    }
+    back
+}
+
+/// Take over what was sealed for vault `vault` under an id it no longer has:
+/// it was taken off the list and opened again. That one of its `keys` opens
+/// a file is the proof that it is its own.
+pub(crate) fn adopt_sealed(root: &Path, vault: uuid::Uuid, known: &[uuid::Uuid], keys: &[oryxis_vault::EphemeralKey]) {
+    let own = sealed_dir(root, vault);
+    for dir in crate::edit_copies::unlisted(&sealed_root(root), known) {
+        for from in crate::edit_copies::sealed_in(&dir) {
+            let opens = |key| std::fs::File::open(&from).is_ok_and(|mut f| read_chunk(&mut f, key).is_ok());
+            if !keys.iter().any(opens) {
+                continue;
+            }
+            let to = own.join(from.file_name().unwrap_or_default());
+            let moved = crate::edit_copies::private_dir(&own).and_then(|()| std::fs::rename(&from, to));
+            if let Err(e) = moved {
+                tracing::warn!("a received file of a vault that was opened again stays sealed: {e}");
+            }
+        }
+        // Goes only when nothing is in it.
+        let _ = std::fs::remove_dir(&dir);
+    }
+}
+
+/// The folders whose files are of no vault in `known`: `root` itself, where
+/// versions before this one put those of every vault, and the folder of a
+/// vault that is not in the list any more.
+pub(crate) fn unowned_dirs(root: &Path, known: &[uuid::Uuid]) -> Vec<PathBuf> {
+    let gone = crate::edit_copies::unlisted(root, known);
+    std::iter::once(root.to_path_buf()).chain(gone).filter(|dir| !files_in(dir).is_empty()).collect()
+}
+
+/// Hand the files nothing says the owner of to vault `vault`, which is open:
+/// they are offered with its own. Answers how many.
+pub(crate) fn adopt_unowned(root: &Path, vault: uuid::Uuid, known: &[uuid::Uuid]) -> usize {
+    let staging = staging_of(root, vault);
+    let mut moved = 0;
+    for dir in unowned_dirs(root, known) {
+        if crate::edit_copies::private_dir(&staging).is_err() {
+            break;
+        }
+        let Ok(Some(_claim)) = StagingClaim::try_exclusive(&dir) else {
+            continue;
+        };
+        for (path, name) in files_in(&dir) {
+            match std::fs::rename(&path, crate::edit_copies::free_name(&staging, &name)) {
+                Ok(()) => moved += 1,
+                Err(e) => tracing::warn!("a received file of an earlier version stays where it is: {e}"),
+            }
+        }
+    }
+    moved
+}
+
+/// Whether nothing of vault `vault` waits sealed, nor is just being sealed
+/// by another process.
+pub(crate) fn none_sealed(root: &Path, vault: uuid::Uuid) -> bool {
+    let staging = staging_of(root, vault);
+    crate::edit_copies::sealed_in(&sealed_dir(root, vault)).is_empty()
+        && (!staging.is_dir() || matches!(StagingClaim::try_exclusive(&staging), Ok(Some(_))))
+}
+
+/// Take away the half files a killed process left: the pieces of a download
+/// it was opening are plain. Whoever is writing one now holds the vault's
+/// folder for itself, so that vault is left alone.
+pub(crate) fn drop_unfinished(root: &Path) {
+    for dir in std::fs::read_dir(sealed_root(root)).into_iter().flatten().flatten() {
+        let entries = std::fs::read_dir(dir.path()).into_iter().flatten().flatten().map(|e| e.path());
+        let half: Vec<PathBuf> =
+            entries.filter(|p| p.extension().is_some_and(|e| e == SEALING_EXT || e == OPENING_EXT)).collect();
+        if half.is_empty() {
+            continue;
+        }
+        let staging = root.join(dir.file_name());
+        let claim = crate::edit_copies::private_dir(&staging).and_then(|()| open_claim_file(&staging));
+        if !claim.is_ok_and(|claim| claim.try_lock_shared().is_ok_and(|()| remove_all(&half))) {
+            tracing::info!("the half files of a received download stay for now");
+        }
+    }
+}
+
+fn remove_all(files: &[PathBuf]) -> bool {
+    files.iter().filter(|file| std::fs::remove_file(file).is_err()).count() == 0
+}
+
+/// Vault `vault` is deleted: so is what it had sealed.
+pub(crate) fn drop_sealed(root: &Path, vault: uuid::Uuid) {
+    let _ = std::fs::remove_dir_all(sealed_dir(root, vault));
+}
+
+/// `from` as a row of sealed chunks, each with its place in the row: a
+/// download may be larger than memory. On disk before it answers, and under
+/// its name only when whole.
+fn seal_file(from: &Path, name: &str, to: &Path, key: &oryxis_vault::SealKey) -> std::io::Result<()> {
+    crate::edit_copies::private_dir(to.parent().ok_or_else(|| std::io::Error::other("no parent folder"))?)?;
+    let part = to.with_extension(SEALING_EXT);
+    write_sealed_file(from, name, &part, key).and_then(|()| std::fs::rename(&part, to)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+    })
+}
+
+fn write_sealed_file(from: &Path, name: &str, to: &Path, key: &oryxis_vault::SealKey) -> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    let mut src = std::fs::File::open(from)?;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(to)?);
+    let mut put = |plain: &[u8]| {
+        let blob = key.seal(plain).map_err(std::io::Error::other)?;
+        out.write_all(&(blob.len() as u32).to_le_bytes())?;
+        out.write_all(&blob)
+    };
+    let changed = src.metadata()?.modified()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
+    put(&serde_json::to_vec(&SealedFile { name: name.to_string(), changed })?)?;
+    for at in 0u64.. {
+        let mut plain = zeroize::Zeroizing::new(Vec::with_capacity(8 + CHUNK));
+        plain.extend_from_slice(&at.to_le_bytes());
+        // An empty chunk ends the row.
+        let read = std::io::Read::by_ref(&mut src).take(CHUNK as u64).read_to_end(&mut plain)?;
+        put(&plain)?;
+        if read == 0 {
+            break;
+        }
+    }
+    out.into_inner().map_err(|e| e.into_error())?.sync_all()
+}
+
+/// The next chunk of a sealed file.
+fn read_chunk(src: &mut impl std::io::Read, key: &oryxis_vault::EphemeralKey) -> std::io::Result<zeroize::Zeroizing<Vec<u8>>> {
+    let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not a sealed file of this vault");
+    let mut len = [0u8; 4];
+    src.read_exact(&mut len)?;
+    let len = u32::from_le_bytes(len);
+    if len > MAX_SEALED_CHUNK {
+        return Err(bad());
+    }
+    let mut blob = vec![0u8; len as usize];
+    src.read_exact(&mut blob)?;
+    key.open(&blob).map(zeroize::Zeroizing::new).map_err(|_| bad())
+}
+
+/// Inverse of [`seal_file`], under the name the file had.
+fn open_file(from: &Path, staging: &Path, key: &oryxis_vault::EphemeralKey) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not a sealed file of this vault");
+    let mut src = std::io::BufReader::new(std::fs::File::open(from)?);
+    let mut take = || read_chunk(&mut src, key);
+    let head: SealedFile = serde_json::from_slice(&take()?)?;
+    let part = from.with_extension(OPENING_EXT);
+    let mut write = || {
+        let mut out = std::fs::File::create(&part)?;
+        for at in 0u64.. {
+            if LEAVING.load(Ordering::Relaxed) {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            let plain = take()?;
+            let (place, data) = plain.split_first_chunk::<8>().ok_or_else(bad)?;
+            if u64::from_le_bytes(*place) != at {
+                return Err(bad());
+            }
+            if data.is_empty() {
+                break;
+            }
+            out.write_all(data)?;
+        }
+        if let Some(changed) = head.changed {
+            out.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(changed))?;
+        }
+        out.sync_all()?;
+        drop(out);
+        let name = Path::new(&head.name).file_name().and_then(|n| n.to_str()).ok_or_else(bad)?;
+        std::fs::rename(&part, crate::edit_copies::free_name(staging, name))
+    };
+    write().inspect_err(|_| {
+        let _ = std::fs::remove_file(&part);
+    })
 }
 
 /// What the boot scan of the staging folder found.
@@ -507,6 +940,7 @@ pub(crate) async fn scan_staging(staging: &Path, max_age: Duration) -> StagingSc
     }
     orphans.sort();
     drop(claim);
+    seal_if_locked(staging);
     StagingScan::Scanned { orphans, expired }
 }
 
@@ -530,7 +964,7 @@ pub(crate) async fn deliver_orphans(
     let Some(staging) = files.first().and_then(|f| f.parent()) else {
         return Some((moved, failed));
     };
-    let _claim = match StagingClaim::try_exclusive(staging) {
+    let claim = match StagingClaim::try_exclusive(staging) {
         Ok(Some(claim)) => claim,
         Ok(None) => return None,
         Err(e) => {
@@ -543,6 +977,8 @@ pub(crate) async fn deliver_orphans(
         for f in files {
             failed.push((f.clone(), err.clone()));
         }
+        drop(claim);
+        seal_if_locked(staging);
         return Some((moved, failed));
     }
     for src in files {
@@ -557,6 +993,8 @@ pub(crate) async fn deliver_orphans(
             Err(err) => failed.push((src.clone(), err)),
         }
     }
+    drop(claim);
+    seal_if_locked(staging);
     Some((moved, failed))
 }
 
@@ -572,6 +1010,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_lock_seals_the_waiting_downloads_and_the_unlock_brings_them_back() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("incoming");
+        let (vault, key) = (uuid::Uuid::new_v4(), oryxis_vault::EphemeralKey::generate().unwrap());
+        let staging = staging_of(&root, vault);
+        std::fs::create_dir_all(&staging).unwrap();
+        // One of several chunks, one that ends on a chunk, one empty, and
+        // the part of one that a later `sz` resumes.
+        let big: Vec<u8> = (0..CHUNK * 2 + 17).map(|i| i as u8).collect();
+        let part = format!("rest.bin{PART_SUFFIX}");
+        let files = [("dump.sql", big.clone()), ("exact", big[..CHUNK].to_vec()), ("empty", vec![]), (&part, vec![7])];
+        for (name, bytes) in &files {
+            std::fs::write(staging.join(name), bytes).unwrap();
+        }
+        let day_ago = std::time::SystemTime::now() - Duration::from_secs(86_400);
+        std::fs::File::options().write(true).open(staging.join(&part)).unwrap().set_modified(day_ago).unwrap();
+        let names = || {
+            let list = std::fs::read_dir(&staging).unwrap().flatten().map(|e| e.file_name().into_string().unwrap());
+            list.filter(|n| n != CLAIM_FILE).collect::<std::collections::BTreeSet<_>>()
+        };
+
+        // A transfer holds the folder: nothing is touched.
+        let live = open_claim_file(&staging).unwrap();
+        live.lock_shared().unwrap();
+        seal_staging(&root, vault, &key.seal_key());
+        assert_eq!(names().len(), 4);
+        drop(live);
+
+        seal_staging(&root, vault, &key.seal_key());
+        assert!(names().is_empty());
+        let sealed = crate::edit_copies::sealed_in(&sealed_dir(&root, vault));
+        assert_eq!(sealed.len(), 4);
+        assert!(sealed.iter().all(|p| !std::fs::read(p).unwrap().windows(16).any(|w| w == &big[..16])));
+
+        // Not another vault, nor another key. A cut off one stays.
+        let other = oryxis_vault::EphemeralKey::generate().unwrap();
+        assert_eq!(open_staging(&root, uuid::Uuid::new_v4(), std::slice::from_ref(&key)), 0);
+        assert_eq!(open_staging(&root, vault, std::slice::from_ref(&other)), 0);
+        let whole = std::fs::read(&sealed[0]).unwrap();
+        std::fs::write(&sealed[0], &whole[..whole.len() - 1]).unwrap();
+        let keys = [other, key];
+        assert_eq!(open_staging(&root, vault, &keys), 3);
+        assert!(sealed[0].exists() && names().len() == 3);
+        std::fs::write(&sealed[0], whole).unwrap();
+        assert_eq!(open_staging(&root, vault, &keys), 1);
+        for (name, bytes) in &files {
+            assert!(std::fs::read(staging.join(name)).unwrap() == *bytes, "{name}");
+        }
+        let age = std::fs::metadata(staging.join(&part)).unwrap().modified().unwrap().elapsed().unwrap();
+        assert!(age > Duration::from_secs(86_000), "a part would never expire");
     }
 
     struct Harness {

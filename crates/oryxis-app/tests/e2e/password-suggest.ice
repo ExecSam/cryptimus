@@ -11,39 +11,24 @@ mode: Zen
 # The last section takes the same shell into tmux (issue #232), which
 # used to be a file of its own with this same setup in front of it.
 #
-# Setup is coordinate-driven because none of it is text-selectable: a
-# key must exist before the keychain toolbar (and its "+ ADD" split
-# button) renders at all, and the identity form's fields are
-# text_inputs, whose placeholders the text selector cannot match.
-expect "Welcome to Oryxis"
+# The identity comes from the chevron beside "New key" (icon only, so a
+# coordinate); the toolbar is there on an empty keychain too.
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
 click "Keychain"
 expect "Add a key"
-# A key first: the empty keychain shows no toolbar, so "+ ADD" has
-# nowhere to be until the list is non-empty.
-click "Generate key"
-expect "Generate key"
-click (989, 137)
-type "qa-key"
-click "Generate"
+click (312, 86)
 settle 300
-click "Done"
-settle 300
-# The "+ ADD" chevron. The screenshot before it is not decoration: menus
-# anchored on real widget bounds read the LAST DRAWN rect, and the
-# emulator only draws on `screenshot`.
-screenshot pwsuggest-keychain
-click (1155, 120)
 expect "New Identity"
 click "New Identity"
 expect "Save Identity"
-click (989, 147)
+click #panel-identity-label
 type "ops-admin"
-click (1000, 225)
+click #panel-identity-username
 type "wilson"
-click (1000, 304)
+click #panel-identity-password
 type "hunter2"
 click "Save Identity"
 settle 300
@@ -52,7 +37,7 @@ screenshot pwsuggest-identity
 
 # A local shell: the popup's identity rows are origin-independent, so
 # this covers the whole path without a server.
-click (161, 20)
+click (289, 24)
 expect "Local Shell"
 # A live PTY never lets the emulator quiesce, so every instruction from
 # here would otherwise burn the full timeout, the spawning click first.
@@ -134,10 +119,10 @@ absent "Stored passwords"
 #
 # The click coordinate IS the assertion here: it lands on the row only
 # where the flipped box draws it (the clamped placement put that row
-# ~80 px lower, on top of the prompt itself). Text selectors cannot
+# lower, on top of the prompt itself). Text selectors cannot
 # read a clipped box, so the exact geometry is asserted in the unit
 # tests next to `popover_y`; this covers it end to end. It depends on
-# the vault holding exactly ONE credential (the row sits at y=640 only
+# the vault holding exactly ONE credential (the row sits at y=670 only
 # in a 96 px popup): a second one would move the rows and this click
 # would send the wrong password while still reading as a pass.
 type "seq 1 60"
@@ -148,7 +133,7 @@ type enter
 wait 1500
 expect "Stored passwords"
 screenshot pwsuggest-flipped
-click (300, 640)
+click (300, 670)
 wait 800
 absent "Stored passwords"
 type "echo [$PW5]"

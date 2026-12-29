@@ -33,7 +33,7 @@ impl Oryxis {
                     }
                     k
                 };
-                self.local_terminals
+                self.vaults.cur().local_terminals
                     .as_deref()
                     .unwrap_or(&[])
                     .iter()

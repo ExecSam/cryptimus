@@ -27,6 +27,10 @@ const TARGET_KEYS: &[&str] = &[
     "sync_sftp_remote_path",
 ];
 
+/// The acting vault's target and the vaults that said they do not use it,
+/// as JSON (`sync_target_refusal`).
+const CHECKED_KEY: &str = "sync_target_checked";
+
 /// What decides a snapshot transport's target, as configured.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct TargetConfig {
@@ -149,12 +153,23 @@ impl TargetConfig {
     }
 
     /// The configuration a vault FILE holds, and whether its sync is on.
-    fn of_file(path: &std::path::Path) -> (bool, Self) {
-        let rows = oryxis_vault::device::read_plain_settings(path, TARGET_KEYS);
+    /// `None` when it cannot say: it is encrypted.
+    fn of_file(path: &std::path::Path) -> Option<(bool, Self)> {
+        let rows = oryxis_vault::device::read_plain_settings(path, |k| TARGET_KEYS.contains(&k))?;
+        Some(Self::of_rows(&rows, |id| oryxis_vault::device::read_host_address(path, id)))
+    }
+
+    /// The same of a vault open here.
+    fn of_open(vault: &crate::vault_slots::OpenVault) -> Option<(bool, Self)> {
+        let rows = vault.store.as_ref()?.list_settings().ok()?;
+        Some(Self::of_rows(&rows, |id| {
+            vault.connections.iter().find(|c| c.id == id).map(|c| (c.hostname.clone(), c.port))
+        }))
+    }
+
+    fn of_rows(rows: &[(String, String)], address: impl Fn(Uuid) -> Option<(String, u16)>) -> (bool, Self) {
         let get = |k: &str| rows.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap_or_default();
-        let sftp_host = Uuid::parse_str(&get("sync_sftp_host_id"))
-            .ok()
-            .and_then(|id| oryxis_vault::device::read_host_address(path, id));
+        let sftp_host = Uuid::parse_str(&get("sync_sftp_host_id")).ok().and_then(address);
         let account_id = |key: &str| {
             serde_json::from_str::<oryxis_sync::cloud::Account>(&get(key)).map(|a| a.id).unwrap_or_default()
         };
@@ -222,21 +237,54 @@ impl crate::app::Oryxis {
         }
     }
 
-    /// The name of another registered vault whose sync is on and uses the
-    /// acting vault's target, if any.
-    pub(crate) fn sync_target_taken_by(&self) -> Option<String> {
+    /// Why the acting vault may not sync with its target: another registered
+    /// vault already does, or one that cannot be asked was never asked.
+    ///
+    /// An encrypted vault answers only while it is open. What it answered
+    /// is kept with the target it was asked about ([`CHECKED_KEY`]), and it
+    /// asks in turn before it takes a new target of its own, so one
+    /// answer holds until this vault's target changes.
+    pub(crate) fn sync_target_refusal(&self) -> Option<String> {
         let here = self.sync_target_here().key()?;
         let device = oryxis_vault::device::installed()?;
+        let store = self.vaults.cur().store.as_ref()?;
         let me = self.vaults.current_id();
-        self.registered_vaults().into_iter().filter(|v| v.id != me).find_map(|v| {
-            let (enabled, config) = TargetConfig::of_file(&device.resolve(&v));
-            (enabled && config.key().as_deref() == Some(here.as_str())).then(|| self.vault_name(v.id))
-        })
-    }
-
-    /// The refusal text for a target another vault syncs with.
-    pub(crate) fn sync_target_taken_text(vault: &str) -> String {
-        crate::i18n::t("sync_target_taken").replacen("{vault}", vault, 1)
+        let mut checked = store
+            .get_setting(CHECKED_KEY)
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<(String, Vec<Uuid>)>(&raw).ok())
+            .filter(|(target, _)| *target == here)
+            .map(|(_, vaults)| vaults)
+            .unwrap_or_default();
+        let known = checked.len();
+        for v in self.registered_vaults().into_iter().filter(|v| v.id != me) {
+            let answer = self
+                .vaults
+                .all()
+                .find(|open| open.id == v.id)
+                .and_then(TargetConfig::of_open)
+                .or_else(|| TargetConfig::of_file(&device.resolve(&v)));
+            let refusal = match answer {
+                Some((true, config)) if config.key().as_deref() == Some(here.as_str()) => "sync_target_taken",
+                Some(_) => {
+                    if !checked.contains(&v.id) {
+                        checked.push(v.id);
+                    }
+                    continue;
+                }
+                None if checked.contains(&v.id) => continue,
+                None => "sync_target_unknown",
+            };
+            return Some(crate::i18n::t(refusal).replacen("{vault}", &self.vault_name(v.id), 1));
+        }
+        if checked.len() != known
+            && let Ok(json) = serde_json::to_string(&(here, checked))
+            && let Err(e) = store.set_setting(CHECKED_KEY, &json)
+        {
+            tracing::warn!("sync: the checked vaults were not saved: {e}");
+        }
+        None
     }
 }
 

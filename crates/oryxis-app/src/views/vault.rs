@@ -9,7 +9,16 @@ use crate::app::{VaultMessage, Message, Oryxis};
 use crate::i18n::t;
 use crate::theme::{mix, OryxisColors};
 use crate::views::chrome::window_chrome_bar;
-use crate::widgets::{accent_gradient, styled_button, styled_icon_button};
+use crate::widgets::{accent_gradient, styled_button, styled_button_opt, styled_icon_button};
+
+/// The card of a vault screen, centered, that scrolls where the window is
+/// shorter than it: its last button must stay in reach.
+pub(crate) fn scrolling_card<'a>(card: Element<'a, Message>) -> Element<'a, Message> {
+    let page = container(card)
+        .center_x(Length::Fill)
+        .padding(Padding { top: 24.0, right: 0.0, bottom: 24.0, left: 0.0 });
+    iced::widget::scrollable(page).width(Length::Fill).boxed()
+}
 
 /// Wrap a vault screen body with the top window chrome so the user can still
 /// drag / minimize / maximize / close before unlocking the vault. Also adds
@@ -77,14 +86,14 @@ impl Oryxis {
             .height(64);
         // With several vaults the lock screen names the one it opens.
         let several = self.vault_count() > 1;
-        let title = text(if several { self.vault_name(self.vaults.cur().id) } else { "Oryxis".to_string() })
+        let title = text(if several { self.vault_name(self.vaults.cur().id) } else { "Cryptimus".to_string() })
             .size(28)
             .color(OryxisColors::t().accent);
-        let subtitle = text(crate::i18n::t(if bio_first {
-            "biometric_unlock_subtitle"
+        let subtitle = text(if bio_first {
+            crate::biometric::bio_unlock_subtitle()
         } else {
-            "enter_password"
-        }))
+            crate::i18n::t("enter_password")
+        })
         .size(14)
         .color(OryxisColors::t().text_secondary);
 
@@ -169,7 +178,24 @@ impl Oryxis {
             column![
                 text(crate::i18n::t("vault_destroy_confirm")).size(12).color(OryxisColors::t().error),
                 Space::new().height(6),
-                styled_button(crate::i18n::t("destroy_vault"), Message::Vault(VaultMessage::VaultDestroy), OryxisColors::t().error),
+                text(t("vault_erased_files")).size(12).color(OryxisColors::t().text_secondary),
+                Space::new().height(6),
+                text(t("vault_erased_waiting")).size(12).color(OryxisColors::t().text_secondary),
+                Space::new().height(8),
+                text(t("vault_destroy_type")).size(12).color(OryxisColors::t().text_secondary),
+                Space::new().height(6),
+                // No Enter here: the one key that unlocks must not erase.
+                iced::widget::text_input("DESTROY", &self.vaults.cur().vault_ui.destroy_input)
+                    .on_input(|v| Message::Vault(VaultMessage::VaultDestroyInputChanged(v)))
+                    .padding(10)
+                    .width(Length::Fixed(300.0))
+                    .style(crate::widgets::rounded_input_style),
+                Space::new().height(8),
+                styled_button_opt(
+                    t("destroy_vault"),
+                    self.destroy_confirmed().then_some(Message::Vault(VaultMessage::VaultDestroy)),
+                    OryxisColors::t().error,
+                ),
             ].align_x(iced::Alignment::Center).boxed()
         } else {
             button(
@@ -216,7 +242,7 @@ impl Oryxis {
                 }
             });
 
-        let body: Element<'_, Message> = container(card)
+        let body: Element<'_, Message> = container(scrolling_card(card.boxed()))
             .center(Length::Fill)
             .style(|_| {
                 let base = OryxisColors::t().bg_sidebar;
@@ -274,6 +300,10 @@ impl Oryxis {
                     // Refused on purpose, with the reason: see
                     // `VaultUi::open_read_only`.
                     "vault_open_read_only_hint"
+                } else if self.vaults.cur().vault_ui.open_files_lost {
+                    "vault_open_files_lost_hint"
+                } else if self.vaults.cur().vault_ui.open_busy {
+                    "vault_open_busy_hint"
                 } else if self.vaults.cur().vault_ui.open_corrupt {
                     "vault_open_corrupt_hint"
                 } else {
@@ -293,6 +323,21 @@ impl Oryxis {
         if self.vaults.cur().vault_ui.open_corrupt {
             col = col.push(self.vault_rebuild_block());
         }
+        if self.vaults.cur().vault_ui.open_files_lost {
+            col = col.push(text(t("vault_open_start_over")).size(13).color(c.text_secondary).boxed());
+        }
+        if self.vaults.cur().vault_ui.open_files_lost || self.vaults.cur().vault_ui.open_busy {
+            let retry = Message::Vault(VaultMessage::RetryVaultOpen);
+            col = col.push(self.modal_nav_slot(
+                crate::keynav::RowAction::activate(retry.clone()),
+                8.0,
+                true,
+                styled_button(t("vault_open_retry"), retry, c.accent),
+            ));
+        }
+        if self.vault_count() > 1 {
+            col = col.push(self.other_vault_links());
+        }
         let body: Element<'_, Message> = container(container(col).width(Length::Fixed(640.0)).padding(24))
             .center(Length::Fill)
             .style(|_| container::Style {
@@ -303,6 +348,67 @@ impl Oryxis {
             .height(Length::Fill)
             .boxed();
         with_chrome(body, self.cur_maximized())
+    }
+
+    /// The vault's file being encrypted or decrypted
+    /// (`VaultState::Converting`): nothing on it to press.
+    pub(crate) fn view_vault_converting(&self) -> Element<'_, Message> {
+        let c = OryxisColors::t();
+        let removing = self
+            .vaults
+            .cur()
+            .converting
+            .as_ref()
+            .is_some_and(|k| k.kind.removes_password());
+        let card = column![
+            svg(self.logo_handle.clone()).width(64).height(64),
+            Space::new().height(16),
+            text(t(if removing { "vault_decrypting" } else { "vault_encrypting" })).size(20).color(c.text_primary),
+            Space::new().height(8),
+            text(t("vault_converting_desc"))
+                .size(13)
+                .color(c.text_secondary)
+                .align_x(iced::alignment::Horizontal::Center),
+        ]
+        .width(Length::Fixed(440.0))
+        .align_x(iced::Alignment::Center);
+        let body: Element<'_, Message> = container(scrolling_card(card.boxed()))
+            .center(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(Background::Color(OryxisColors::t().bg_primary)),
+                ..Default::default()
+            })
+            .boxed();
+        with_chrome(body, self.cur_maximized())
+    }
+
+    /// The bar over every screen of a vault that has a password and whose
+    /// file is still not encrypted: that must not pass for protected.
+    pub(crate) fn view_not_sealed_bar(&self) -> Option<Element<'_, Message>> {
+        let why = self.vaults.cur().vault_ui.not_sealed.as_ref()?;
+        let warning = OryxisColors::t().warning;
+        Some(
+            container(
+                crate::widgets::dir_row(vec![
+                    iced_fonts::lucide::triangle_alert().size(14).color(warning).boxed(),
+                    Space::new().width(8).boxed(),
+                    text(t("vault_not_sealed").replacen("{reason}", why, 1))
+                        .size(12)
+                        .selectable(true)
+                        .color(OryxisColors::t().text_primary)
+                        .width(Length::Fill)
+                        .boxed(),
+                ])
+                .align_y(iced::Alignment::Center),
+            )
+            .padding(Padding { top: 6.0, right: 14.0, bottom: 6.0, left: 14.0 })
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(mix(OryxisColors::t().bg_primary, warning, 0.18))),
+                ..Default::default()
+            })
+            .boxed(),
+        )
     }
 
     /// The repair offered for a damaged vault file, by where it stands.

@@ -22,7 +22,7 @@ impl Oryxis {
             }
             // Oryxis's own: the empty layout, which is the factory table.
             SettingsMessage::HotkeyPresetPicked(None) => {
-                self.offer_hotkey_layout(Vec::new(), "Oryxis".to_string(), Vec::new(), Mode::Exact)
+                self.offer_hotkey_layout(Vec::new(), "Cryptimus".to_string(), Vec::new(), Mode::Exact)
             }
             SettingsMessage::ExportHotkeys => self.export_hotkeys(),
             SettingsMessage::HotkeysExported(Ok(path)) => {
@@ -179,25 +179,11 @@ impl Oryxis {
     /// Save the current layout to a file the user picks.
     fn export_hotkeys(&self) -> Task<Message> {
         let body = layout::export_file(&self.hotkey_bindings);
-        Task::perform(
-            tokio::task::spawn_blocking(move || {
-                let path = rfd::FileDialog::new()
-                    .set_title(crate::i18n::t("hotkey_export_dialog_title"))
-                    .set_file_name("oryxis-shortcuts.json")
-                    .add_filter("JSON", &["json"])
-                    .save_file()?;
-                Some(
-                    std::fs::write(&path, body)
-                        .map(|_| path.display().to_string())
-                        .map_err(|e| e.to_string()),
-                )
-            }),
-            |res| match res {
-                Ok(Some(outcome)) => Message::Settings(SettingsMessage::HotkeysExported(outcome)),
-                // Dialog dismissed or the blocking task died.
-                _ => Message::NoOp,
-            },
-        )
+        let dialog = rfd::FileDialog::new()
+            .set_title(crate::i18n::t("hotkey_export_dialog_title"))
+            .set_file_name("oryxis-shortcuts.json")
+            .add_filter("JSON", &["json"]);
+        self.save_export(dialog, body, |done| Message::Settings(SettingsMessage::HotkeysExported(done)))
     }
 }
 

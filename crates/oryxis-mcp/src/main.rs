@@ -59,6 +59,17 @@ async fn main() {
 
     let server = server::Server::with_vaults(served);
 
+    // A lock in the app reaches here within a second, call or no call.
+    let lock_watch = {
+        let server = Arc::clone(&server);
+        tokio::spawn(async move {
+            loop {
+                server.follow_app_locks(false).await;
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        })
+    };
+
     // Idle pooled connections are closed on a timer, so a host does not
     // keep a login from a conversation that went quiet.
     let sweeper = {
@@ -74,6 +85,7 @@ async fn main() {
     stdio::serve(Arc::clone(&server), tokio::io::stdin(), tokio::io::stdout()).await;
 
     sweeper.abort();
+    lock_watch.abort();
     tracing::info!("Oryxis MCP server stopped");
 }
 
@@ -127,12 +139,15 @@ pub(crate) fn open_vaults(
     let mut skipped = Vec::new();
     for entry in entries.iter().filter(|e| named.as_ref().is_none_or(|n| &e.slug == n)) {
         match open_one(device, entry, &env, legacy_config || named.is_some()) {
-            Ok(store) => served.push(Served::new(
-                entry.id,
-                entry.slug.clone(),
-                entry.label.clone().unwrap_or_else(|| entry.slug.clone()),
-                store,
-            )),
+            Ok(store) => {
+                let label = entry.label.clone().unwrap_or_else(|| entry.slug.clone());
+                let one = Served::new(entry.id, entry.slug.clone(), label, store);
+                let password = env(&oryxis_vault::device::mcp_env_names(entry).password).unwrap_or_default();
+                served.push(one.following(
+                    oryxis_vault::change_notice::lock_marker(device.dir(), entry.id),
+                    zeroize::Zeroizing::new(password),
+                ));
+            }
             Err(e) => {
                 tracing::warn!(vault = %entry.slug, "not served: {e}");
                 skipped.push(format!("{}: {e}", entry.slug));

@@ -89,6 +89,8 @@ pub enum EditorMessage {
     /// Add/remove one algorithm name in a category's pinned list.
     EditorAlgoToggle(crate::state::AlgoCategory, String),
     ShowNewConnection,
+    /// The editor on a new host, already set to a serial line.
+    ShowNewSerialConnection,
     /// Open the host editor on a vault host, by ID: the click's index
     /// can go stale before the handler runs (its own flush of a
     /// pending auto-save rename re-sorts the list), same rationale as
@@ -307,9 +309,6 @@ pub enum EditorMessage {
     /// Open / close one of the host editor's collapsible sections
     /// (two-tier form). Session-scoped UI state, never persisted.
     EditorSectionToggled(crate::state::HostEditorSection),
-    /// A create-flow starting-point chip was clicked (new-host editor
-    /// only). One-shot form preparation, see `HostEditorPreset`.
-    EditorPresetPicked(crate::state::HostEditorPreset),
 }
 
 /// A custom field of the host in the editor (issue #321), by its

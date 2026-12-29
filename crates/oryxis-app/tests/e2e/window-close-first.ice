@@ -10,13 +10,13 @@ mode: Zen
 # closed with its own close button. The focus falls to the window that
 # is left, promoted into the first one's place.
 #
-# (19, 20) is the burger, (92, 20) the `+` of an empty strip, (1176, 20)
+# (24, 24) is the burger, (289, 24) the `+` of an empty strip, (1176, 25)
 # the window's close button.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle 250
-click (161, 20)
+click (289, 24)
 expect "Local Shell"
 timeout 800
 click "Local Shell"
@@ -34,12 +34,12 @@ type enter
 settle 300
 expect "first"
 # The second window, with a tab of its own.
-click (19, 20)
+click (24, 24)
 settle 300
 click "New Window"
 settle 700
 absent "first"
-click (161, 20)
+click (289, 24)
 expect "Local Shell"
 click "Local Shell"
 settle 900
@@ -57,7 +57,7 @@ window 1
 expect "first"
 absent "second"
 # Close the first window. The second one is what is left.
-click (1176, 20)
+click (1176, 25)
 settle 700
 expect "second"
 absent "first"

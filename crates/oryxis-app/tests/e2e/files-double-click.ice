@@ -17,9 +17,6 @@ click "Continue without password"
 settle
 type ctrl+shift+e
 settle
-# Dismiss the host picker: this flow only needs the Local pane.
-click (785, 166)
-settle
 click right (300, 400)
 settle
 click "New folder"
@@ -38,31 +35,32 @@ type "dc-marker.txt"
 click "Create"
 settle
 expect "dc-marker.txt"
-# Filter to the two, so the rows sit at fixed heights: `..` (y 165), then
-# the folder (y 194), then the file. Clicks land in the Modified column,
+# Filter to the two, so the rows sit at fixed heights: `..` (y 218), then
+# the folder (y 258), then the file. Clicks land in the Modified column,
 # off the name, so no click here can arm the slow-click rename.
-click (453, 72)
+click "Filter"
 type "dc-"
 settle
 # Single click on the folder: selected, not entered.
-click (300, 194)
+click (300, 258)
 settle
 expect "dc-marker.txt"
 wait 1200
-click double (300, 194)
+click double (300, 258)
 settle
 absent "dc-marker.txt"
 # Inside the (empty) folder. A single click on `..` selects it and stays.
-click (300, 165)
+click (300, 218)
 settle
 absent "dc-marker.txt"
 wait 1200
-click double (300, 165)
+click double (300, 218)
 settle
 expect "dc-marker.txt"
 # The sidebar Files tab of a local shell lists the same home. The new-tab
-# button sits after the SFTP chip; a coordinate, as it carries no text.
-click (402, 20)
+# button sits after the SFTP chip. It, the sidebar toggle and the sidebar's
+# Files icon are coordinates, as they carry no text.
+click (230, 26)
 settle
 # A PTY lives from here on, so no instruction settles on its own:
 # cap the per-instruction wait (20 s by default) like the other
@@ -73,9 +71,9 @@ click "Local Shell"
 # silent to `settle`: wait for its tab.
 wait "bash (default)"
 settle 800
-click (1036, 20)
+click (1069, 26)
 settle
-click (979, 64)
+click (980, 74)
 settle 500
 expect "dc-marker.txt"
 click "dc-outer"

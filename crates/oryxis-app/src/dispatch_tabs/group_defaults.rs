@@ -49,7 +49,8 @@ impl Oryxis {
         // lookup; an unknown name (a custom theme deleted since) still
         // shows, because the name is the value and the user may want to
         // keep it.
-        self.vaults.cur_mut().group_edit.terminal_theme = defaults.terminal_theme.clone();
+        let theme = defaults.terminal_theme.as_deref().map(|t| self.terminal_theme_name_now(t));
+        self.vaults.cur_mut().group_edit.terminal_theme = theme;
         self.vaults.cur_mut().group_edit.env_vars = defaults.env_vars.clone();
         // Open the section when the group already sets something, so
         // existing defaults are never hidden behind a collapsed header.

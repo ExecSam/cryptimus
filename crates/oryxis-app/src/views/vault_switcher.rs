@@ -387,7 +387,7 @@ impl Oryxis {
             ),
             VaultDialogMode::Delete(id) => (
                 t("vault_delete_title").replacen("{name}", &self.vault_name(id), 1),
-                t("vault_delete_body").to_string(),
+                format!("{} {} {}", t("vault_delete_body"), t("vault_erased_files"), t("vault_erased_waiting")),
                 t("vault_delete_type_name"),
                 "",
                 t("vault_delete"),

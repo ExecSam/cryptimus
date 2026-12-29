@@ -91,7 +91,14 @@ fn enable_at(path: &Path) -> io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     rotate_if_oversized(path, MAX_LOG_BYTES);
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    let mut open = OpenOptions::new();
+    open.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        open.mode(0o600);
+    }
+    let mut file = open.open(path)?;
     write_session_header(&mut file)?;
     *guard = Some(file);
     ENABLED.store(true, Ordering::Relaxed);
@@ -109,7 +116,9 @@ fn rotate_if_oversized(path: &Path, max_bytes: u64) {
 }
 
 /// Stop forwarding events and close the file. The file itself stays on
-/// disk so it can still be attached to an issue after switching off.
+/// disk so it can still be attached to an issue after switching off: it
+/// names no host ([`NAMES`]), and what a version before wrote in full went
+/// with the vault's encryption ([`clear`]).
 ///
 /// No-op under `--debug-log`: the flag is the stronger statement of
 /// intent, and a diagnostic session that can be switched off by an
@@ -124,7 +133,7 @@ pub(crate) fn disable() {
     }
 }
 
-/// Wipe the log (a live sink's file is truncated through a fresh write
+/// Wipe the log, overwritten first (a live sink's file is truncated through a fresh write
 /// handle and re-stamped, otherwise the file and any rotated leftover
 /// are deleted). Returns `false` when there was nothing to clear.
 pub(crate) fn clear() -> io::Result<bool> {
@@ -138,7 +147,8 @@ pub(crate) fn clear() -> io::Result<bool> {
 /// so the lifecycle test can exercise the real branches against its
 /// sandboxed file instead of duplicating them.
 fn clear_at(path: &Path) -> io::Result<bool> {
-    let removed_old = std::fs::remove_file(rotated_path(path)).is_ok();
+    let had_old = rotated_path(path).exists();
+    oryxis_vault::shred(&rotated_path(path))?;
     let guard = sink();
     if guard.is_some() {
         // The sink handle is append-only, and Rust deliberately strips
@@ -149,16 +159,21 @@ fn clear_at(path: &Path) -> io::Result<bool> {
         // current end of file, so the sink keeps appending afterwards
         // and stays untouched when the wipe itself fails. The guard is
         // held across the wipe so the tracing layer cannot interleave.
-        let mut fresh = OpenOptions::new().create(true).write(true).truncate(true).open(path)?;
+        let mut fresh = OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
+        let len = fresh.metadata()?.len();
+        io::copy(&mut io::Read::take(io::repeat(0), len), &mut fresh)?;
+        fresh.sync_data()?;
+        fresh.set_len(0)?;
+        io::Seek::rewind(&mut fresh)?;
         write_session_header(&mut fresh)?;
         return Ok(true);
     }
     drop(guard);
     if path.exists() {
-        std::fs::remove_file(path)?;
+        oryxis_vault::shred(path)?;
         return Ok(true);
     }
-    Ok(removed_old)
+    Ok(had_old)
 }
 
 /// Each enable (and each boot while the setting is on) opens with a
@@ -167,7 +182,7 @@ fn clear_at(path: &Path) -> io::Result<bool> {
 /// the issue template asks for.
 fn write_session_header(file: &mut File) -> io::Result<()> {
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S %z");
-    writeln!(file, "==== Oryxis debug session started {now} ====")?;
+    writeln!(file, "==== Cryptimus debug session started {now} ====")?;
     for line in environment_report(None).lines() {
         writeln!(file, "  {line}")?;
     }
@@ -199,6 +214,7 @@ pub(crate) fn log_panic(info: &std::panic::PanicHookInfo<'_>) {
     let backtrace = std::backtrace::Backtrace::force_capture();
     let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
     if let Some(file) = sink().as_mut() {
+        let msg = String::from_utf8_lossy(&for_file(msg.as_bytes())).into_owned();
         let _ = writeln!(file, "{now} PANIC at {location}: {msg}");
         let _ = writeln!(file, "{backtrace}");
         let _ = file.flush();
@@ -219,6 +235,37 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for DebugFileWriter {
     }
 }
 
+/// The host names, addresses, user names and labels of the open vaults,
+/// longest first: none of them reaches the file, whoever wrote the line.
+///
+/// The lines of ours name a host by its tag already (`oryxis_core::redact`).
+/// This catches what they quote, the error message of a library or of the
+/// OS, and what a dependency logs by itself.
+static NAMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Add to [`NAMES`]. Nothing leaves it while the process runs: a vault that
+/// locks clears its host list, and its sessions go on logging. Two letters
+/// are no name worth breaking the log for.
+pub(crate) fn add_private_names(new: impl Iterator<Item = String>) {
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    names.extend(new.filter(|n| n.chars().count() > 2));
+    names.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    names.dedup();
+}
+
+/// `line` as it may stand in the file.
+fn for_file(line: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if names.is_empty() {
+        return line.into();
+    }
+    let text = String::from_utf8_lossy(line);
+    match oryxis_core::redact::scrub(&text, &names) {
+        std::borrow::Cow::Owned(scrubbed) => scrubbed.into_bytes().into(),
+        std::borrow::Cow::Borrowed(_) => line.into(),
+    }
+}
+
 impl Write for DebugFileWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if ENABLED.load(Ordering::Relaxed)
@@ -226,7 +273,7 @@ impl Write for DebugFileWriter {
         {
             // Swallow write errors: a full disk must never crash the
             // app through its own diagnostics.
-            let _ = file.write_all(buf);
+            let _ = file.write_all(&for_file(buf));
         }
         Ok(buf.len())
     }
@@ -251,7 +298,7 @@ pub(crate) fn environment_report(renderer: Option<&(String, String)>) -> String 
     };
     let sha: String = env!("ORYXIS_GIT_SHA").chars().take(7).collect();
     let mut lines = vec![
-        format!("Oryxis: v{} ({channel}, {sha})", env!("CARGO_PKG_VERSION")),
+        format!("Cryptimus: v{} ({channel}, {sha})", env!("CARGO_PKG_VERSION")),
         format!("OS: {}", os_summary()),
     ];
     #[cfg(target_os = "linux")]
@@ -451,11 +498,17 @@ mod tests {
         enable_at(&path).unwrap();
         assert!(is_enabled());
         let header = std::fs::read_to_string(&path).unwrap();
-        assert!(header.contains("Oryxis debug session started"));
-        assert!(header.contains(concat!("Oryxis: v", env!("CARGO_PKG_VERSION"))));
+        assert!(header.contains("Cryptimus debug session started"));
+        assert!(header.contains(concat!("Cryptimus: v", env!("CARGO_PKG_VERSION"))));
 
         // Enabled: writes land in the file. Re-enabling is a no-op.
         DebugFileWriter.write_all(b"line-a\n").unwrap();
+        // A name of the vault's does not, not even in a quoted error.
+        add_private_names(["db01.lifecycle.example", "al"].map(String::from).into_iter());
+        let line = b"dial: db01.lifecycle.example:22 refused, always\n";
+        assert_eq!(DebugFileWriter.write(line).unwrap(), line.len());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("lifecycle") && text.contains(":22 refused, always"), "{text}");
         enable_at(&path).unwrap();
         DebugFileWriter.write_all(b"line-b\n").unwrap();
         DebugFileWriter.flush().unwrap();
@@ -471,7 +524,7 @@ mod tests {
         // through a second write handle.
         assert!(clear_at(&path).unwrap());
         let cleared = std::fs::read_to_string(&path).unwrap();
-        assert!(cleared.contains("Oryxis debug session started"));
+        assert!(cleared.contains("Cryptimus debug session started"));
         assert!(!cleared.contains("line-a"));
         // The untouched sink keeps appending at the new end of file.
         DebugFileWriter.write_all(b"line-c\n").unwrap();
@@ -572,7 +625,7 @@ mod tests {
     #[test]
     fn environment_report_shape() {
         let report = environment_report(Some(&("Vulkan".to_string(), "Test GPU".to_string())));
-        assert!(report.contains(concat!("Oryxis: v", env!("CARGO_PKG_VERSION"))));
+        assert!(report.contains(concat!("Cryptimus: v", env!("CARGO_PKG_VERSION"))));
         assert!(report.contains("OS: "));
         assert!(report.contains("Renderer: Vulkan, Test GPU"));
         assert!(report.contains("Language: "));

@@ -9,7 +9,7 @@ mode: Zen
 # lets it go too. The motion itself is proved against QEMU in the crate
 # (`a_machine_with_a_relative_mouse_gets_the_motion`).
 # Run by the `rdp` CI job, not the E2E shards.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"

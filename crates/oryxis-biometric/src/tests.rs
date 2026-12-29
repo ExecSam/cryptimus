@@ -9,6 +9,8 @@ use crate::BiometricVault;
 
 use std::sync::Arc;
 
+use zeroize::Zeroizing;
+
 /// Build a `BiometricVault` over a shared mock so the test can still poke
 /// the mock's availability / consent toggles after handing it off.
 fn vault_with(mock: Arc<MockProvider>, account: &str) -> BiometricVault {
@@ -22,7 +24,7 @@ fn vault_with(mock: Arc<MockProvider>, account: &str) -> BiometricVault {
         fn enroll(&self, account: &str, secret: &str) -> Result<(), BioError> {
             self.0.enroll(account, secret)
         }
-        fn retrieve(&self, account: &str, prompt: &str) -> Result<String, BioError> {
+        fn retrieve(&self, account: &str, prompt: &str) -> Result<Zeroizing<String>, BioError> {
             self.0.retrieve(account, prompt)
         }
         fn clear(&self, account: &str) -> Result<(), BioError> {
@@ -39,7 +41,7 @@ fn enroll_then_unlock_returns_the_password() {
 
     bv.enroll("hunter2").unwrap();
     assert!(mock.has("vault:a"));
-    assert_eq!(bv.unlock_secret("Unlock").unwrap(), "hunter2");
+    assert_eq!(bv.unlock_secret("Unlock").unwrap().as_str(), "hunter2");
 }
 
 #[test]
@@ -51,7 +53,7 @@ fn refresh_replaces_the_stored_password() {
     bv.refresh("new-pw").unwrap();
     // A rotation that forgot to update the store would return the stale
     // password here; that is exactly the silent break this pins against.
-    assert_eq!(bv.unlock_secret("Unlock").unwrap(), "new-pw");
+    assert_eq!(bv.unlock_secret("Unlock").unwrap().as_str(), "new-pw");
 }
 
 #[test]
@@ -85,7 +87,7 @@ fn denied_prompt_surfaces_as_denied() {
     // The secret is still stored: a denied prompt must not wipe it, so a
     // retry (or the typed password) still works.
     mock.set_consent(true);
-    assert_eq!(bv.unlock_secret("Unlock").unwrap(), "pw");
+    assert_eq!(bv.unlock_secret("Unlock").unwrap().as_str(), "pw");
 }
 
 #[test]
@@ -108,13 +110,13 @@ fn accounts_are_isolated() {
     a.enroll("pw-a").unwrap();
     b.enroll("pw-b").unwrap();
     // Two vaults sharing one OS store must not read each other's secret.
-    assert_eq!(a.unlock_secret("Unlock").unwrap(), "pw-a");
-    assert_eq!(b.unlock_secret("Unlock").unwrap(), "pw-b");
+    assert_eq!(a.unlock_secret("Unlock").unwrap().as_str(), "pw-a");
+    assert_eq!(b.unlock_secret("Unlock").unwrap().as_str(), "pw-b");
 
     a.disable().unwrap();
     // Clearing one leaves the other intact.
     assert!(matches!(a.unlock_secret("Unlock"), Err(BioError::NotEnrolled)));
-    assert_eq!(b.unlock_secret("Unlock").unwrap(), "pw-b");
+    assert_eq!(b.unlock_secret("Unlock").unwrap().as_str(), "pw-b");
 }
 
 #[test]

@@ -18,8 +18,10 @@ use crate::widgets::{
     panel_section,
 };
 
-const GROUP_GAP: f32 = 16.0;
+const GROUP_GAP: f32 = 12.0;
 const ROW_GAP: f32 = 10.0;
+/// Between the panel's cards.
+const CARD_GAP: f32 = 15.0;
 
 mod auth;
 mod basics;
@@ -102,24 +104,11 @@ impl Oryxis {
         // The close (×) is intentionally not a keyboard row: Esc already
         // owns panel close, and recording it would make the header the
         // first Down target instead of the form.
-        let panel_header = container(
-            dir_row(vec![
-                text(title).size(crate::widgets::PANEL_TITLE_SIZE).color(OryxisColors::t().text_primary).boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                crate::widgets::panel_close_button(Message::Editor(EditorMessage::EditorCancel)),
-            ]).align_y(iced::Alignment::Center),
-        )
-        // top 12 (not 16): the taller ×-button row centres the title, so a
-        // 16 top padding optically reads ~4px lower than the 16 left. 12
-        // lands the title's top edge level with the left gutter.
-        .padding(Padding { top: 12.0, right: 16.0, bottom: 12.0, left: 16.0 });
-
-        // Create-flow starting points (P3): fixed under the header,
-        // above the scroll, so they build (= keyboard-record) before
-        // the form fields. New-host flow only: an existing host IS its
-        // shape already, and the quick flow edits a live dial.
-        let preset_row: Option<Element<'_, Message>> =
-            (!is_editing && !self.vaults.cur().editor_form.quick_flow).then(|| self.hp_preset_row());
+        let panel_header = crate::widgets::panel_header(
+            title,
+            Vec::new(),
+            Message::Editor(EditorMessage::EditorCancel),
+        );
 
         // Two-tier form: the essential fields build (= keynav-record)
         // first, then each collapsible section records its header and,
@@ -131,12 +120,13 @@ impl Oryxis {
         if is_local {
             has_address = !self.vaults.cur().editor_form.label.trim().is_empty();
         }
-        let label_field = self.hp_label_field();
-        let parent_combo = self.hp_parent_combo();
-        let tags_field = self.hp_tags_field();
+        // Built in the order they are drawn: each records its keyboard row.
         let hostname_row = takes_address.then(|| self.hp_hostname_row(is_serial));
         let protocol_row = self.hp_protocol_row();
         let cloud_transport_row = self.hp_cloud_transport_row();
+        let label_field = self.hp_label_field();
+        let parent_combo = self.hp_parent_combo();
+        let tags_field = self.hp_tags_field();
         let port_input = self.hp_port_input(!self.vaults.cur().editor_form.protocol.uses_network_port());
 
         // ── Compose one card per semantic group ──
@@ -157,28 +147,24 @@ impl Oryxis {
         };
 
         // Host card: label, parent group, then the connection target.
-        let mut host_col = column![
-            section_header(t("host")),
-            Space::new().height(ROW_GAP),
-            panel_field(t("label"), label_field),
-            Space::new().height(ROW_GAP),
-            panel_field(t("parent_group"), parent_combo),
-            Space::new().height(ROW_GAP),
-            panel_field(t("tags"), tags_field),
-        ];
-        host_col = host_col
-            .push(group_sep())
-            .push(section_header(t("connection")));
-        if let Some(hr) = hostname_row {
-            host_col = host_col.push(Space::new().height(ROW_GAP).boxed()).push(hr);
+        let mut address_col = column![section_header(if takes_address {
+            t("address")
+        } else {
+            t("connection")
+        })];
+        for row in [hostname_row, protocol_row, cloud_transport_row].into_iter().flatten() {
+            address_col = address_col.push(Space::new().height(ROW_GAP).boxed()).push(row);
         }
-        if let Some(pr) = protocol_row {
-            host_col = host_col.push(Space::new().height(ROW_GAP).boxed()).push(pr);
-        }
-        if let Some(ct) = cloud_transport_row {
-            host_col = host_col.push(Space::new().height(ROW_GAP).boxed()).push(ct);
-        }
-        let host_section = panel_section(host_col);
+        let address_section = panel_section(address_col);
+        let host_section = panel_section(column![
+            section_header(t("general")),
+            Space::new().height(ROW_GAP),
+            label_field,
+            Space::new().height(ROW_GAP),
+            parent_combo,
+            Space::new().height(ROW_GAP),
+            tags_field,
+        ]);
 
         // Protocol card header: "<PROTO> .......... [port] port". The
         // accent label names the active protocol so the card reads the
@@ -201,17 +187,20 @@ impl Oryxis {
         // the label; everything else appends the "[22] port" field.
         let proto_header = if !self.vaults.cur().editor_form.protocol.uses_network_port() {
             dir_row(vec![
-                text(proto_label).size(14).color(OryxisColors::t().accent).boxed(),
+                section_header(proto_label),
                 Space::new().width(Length::Fill).boxed(),
             ])
             .align_y(iced::Alignment::Center)
         } else {
+            // "SSH on [22] port"
             dir_row(vec![
-                text(proto_label).size(14).color(OryxisColors::t().accent).boxed(),
-                Space::new().width(Length::Fill).boxed(),
+                section_header(proto_label),
+                Space::new().width(5).boxed(),
+                section_header(t("proto_on")),
+                Space::new().width(5).boxed(),
                 port_input,
-                Space::new().width(8).boxed(),
-                text(t("port")).size(12).color(OryxisColors::t().text_muted).boxed(),
+                Space::new().width(5).boxed(),
+                section_header(t("proto_port")),
             ])
             .align_y(iced::Alignment::Center)
         };
@@ -224,40 +213,33 @@ impl Oryxis {
         // credential rows are not built at all (building them would
         // record dead keyboard stops for fields nothing reads).
         let cred_items = self.hp_cred_items(is_serial || is_raw || is_local, is_ssh);
-        let protocol_section: Element<'_, Message> = if is_ssh {
+        let mut protocol_col = if is_ssh {
             // mosh sits under the credentials rather than in a card of
             // its own: it is how this SSH session is CARRIED, not a
             // different kind of host, and every field above is a field
             // it needs.
             let mosh_block = self.hp_mosh_block();
-            panel_section(
                 column![proto_header]
                     .push(group_sep())
                     .push(section_header(t("credentials")))
                     .push(Space::new().height(ROW_GAP).boxed())
                     .push(cred_items)
                     .push(group_sep())
-                    .push(section_header(t("mosh_section")))
-                    .push(Space::new().height(ROW_GAP).boxed())
-                    .push(mosh_block),
-            )
+                    .push(mosh_block)
         } else if is_serial {
             // Serial card: the line-parameter block under the header.
             // No credentials (serial has no auth); the port path lives
             // in the Host card's connection target above.
             let serial_params_block = self.hp_serial_params_block(true);
-            panel_section(
                 column![proto_header]
                     .push(group_sep())
                     .push(section_header(t("serial_line")))
                     .push(Space::new().height(ROW_GAP).boxed())
-                    .push(serial_params_block),
-            )
+                    .push(serial_params_block)
         } else if is_rd {
             // Remote-desktop card: the endpoint login (Credentials) plus the
             // kind + SSH gateway rows. No SSH auth/network/integration.
             let rd_block = self.hp_rd_block(true);
-            panel_section(
                 column![proto_header]
                     .push(group_sep())
                     .push(section_header(t("credentials")))
@@ -266,19 +248,16 @@ impl Oryxis {
                     .push(group_sep())
                     .push(section_header(t("remote_desktop")))
                     .push(Space::new().height(ROW_GAP).boxed())
-                    .push(rd_block),
-            )
+                    .push(rd_block)
         } else if is_local {
             // Local card: which curated terminal to spawn and where it
             // starts. No port, no login, no network rows.
             let local_block = self.hp_local_block();
-            panel_section(
                 column![proto_header]
                     .push(group_sep())
                     .push(section_header(t("local_shell")))
                     .push(Space::new().height(ROW_GAP).boxed())
-                    .push(local_block),
-            )
+                    .push(local_block)
         } else {
             // Telnet and Raw keep their two network rows inline (built
             // here, in render order, so they record after the credential
@@ -326,7 +305,7 @@ impl Oryxis {
             if let Some(note) = cleartext_note {
                 telnet_col = telnet_col.push(Space::new().height(GROUP_GAP).boxed()).push(note);
             }
-            panel_section(telnet_col)
+            telnet_col
         };
 
         // ── Collapsible tier ──
@@ -482,7 +461,7 @@ impl Oryxis {
         // there is no error to show.
         let panel_error: Element<'_, Message> = if let Some(err) = &self.vaults.cur().host_panel_error {
             container(text(err.clone()).size(11).color(OryxisColors::t().error).boxed())
-                .padding(Padding { top: 4.0, right: 16.0, bottom: 12.0, left: 16.0 })
+                .padding(Padding { top: 4.0, right: 15.0, bottom: 12.0, left: 15.0 })
                 .boxed()
         } else {
             Space::new().boxed()
@@ -497,7 +476,6 @@ impl Oryxis {
         let bottom = column![panel_error, actions_row];
 
         // ── Layout ──
-        let mut form_col = column![host_section, Space::new().height(10), protocol_section];
         for section in [
             Some(note_section),
             auth_section,
@@ -509,29 +487,35 @@ impl Oryxis {
         .into_iter()
         .flatten()
         {
-            form_col = form_col.push(Space::new().height(10).boxed()).push(section);
+            protocol_col = protocol_col.push(Space::new().height(ROW_GAP).boxed()).push(section);
         }
-        form_col = form_col.push(Space::new().height(10).boxed()).push(terminal_section);
+        let form_col = column![
+            address_section,
+            Space::new().height(CARD_GAP),
+            host_section,
+            Space::new().height(CARD_GAP),
+            panel_section(
+                protocol_col.push(Space::new().height(ROW_GAP).boxed()).push(terminal_section),
+            ),
+        ];
         let form_scroll = scrollable(
-            form_col.padding(Padding { top: 0.0, right: 16.0, bottom: 16.0, left: 16.0 }),
+            form_col.padding(Padding { top: 0.0, right: 15.0, bottom: 16.0, left: 15.0 }),
         )
         // Shared id: the keyboard router keeps the selected row in view.
         .id(iced::widget::Id::new("side-panel-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .height(Length::Fill);
 
-        let mut panel_content = column![panel_header];
-        if let Some(pr) = preset_row {
-            panel_content = panel_content.push(pr);
-        }
-        let panel_content = panel_content
+        let panel_content = column![panel_header]
             .push(form_scroll.boxed())
             .push(
                 container(bottom)
-                    .padding(Padding { top: 8.0, right: 16.0, bottom: 16.0, left: 16.0 }).boxed(),
+                    .padding(Padding { top: 8.0, right: 15.0, bottom: 16.0, left: 15.0 }).boxed(),
             )
             .height(Length::Fill);
 
-        crate::widgets::side_panel_frame(panel_content.boxed(), OryxisColors::t().bg_surface, self.vaults.cur().panel_width)
+        crate::widgets::side_panel_frame(panel_content.boxed(), self.vaults.cur().panel_width)
     }
 }
 
@@ -539,7 +523,11 @@ impl Oryxis {
 /// (General / Connection / Credentials / Authentication / ...). Keeps
 /// the cards visually labeled so the form reads as semantic groups.
 fn section_header<'a>(label: &'a str) -> Element<'a, Message> {
-    text(label).size(12).color(OryxisColors::t().text_muted).boxed()
+    text(label)
+        .size(14)
+        .font(crate::theme::system_ui_bold())
+        .color(OryxisColors::t().text_primary)
+        .boxed()
 }
 
 /// Full-width "click to open the theme picker" tile, painted in a
@@ -553,40 +541,53 @@ fn terminal_theme_trigger<'a>(
 ) -> Element<'a, Message> {
     let bg = palette.background;
     let fg = palette.foreground;
-    let swatches: Vec<Element<'a, Message>> = [1usize, 2, 3, 4, 5, 6]
-        .iter()
-        .map(|&i| {
-            let color = palette.ansi[i];
-            container(
-                Space::new()
-                    .width(Length::Fixed(10.0))
-                    .height(Length::Fixed(10.0)),
-            )
+    // A thumbnail of the palette: a few lines of "output" on its ground.
+    let bar = move |w: f32, color: Color| -> Element<'a, Message> {
+        container(Space::new().width(Length::Fixed(w)).height(Length::Fixed(4.0)))
             .style(move |_| container::Style {
                 background: Some(Background::Color(color)),
-                border: Border { radius: Radius::from(5.0), ..Default::default() },
+                border: Border { radius: Radius::from(2.0), ..Default::default() },
                 ..Default::default()
             })
             .boxed()
-        })
-        .collect();
+    };
+    let line = |cells: Vec<Element<'a, Message>>| {
+        iced::widget::Row::with_children(cells).spacing(3).boxed()
+    };
+    let thumb = container(
+        iced::widget::Column::with_children(vec![
+            line(vec![bar(60.0, palette.ansi[4])]),
+            line(vec![bar(34.0, palette.ansi[6]), bar(23.0, palette.ansi[2])]),
+            line(vec![bar(16.0, palette.ansi[5]), bar(16.0, palette.ansi[3]), bar(10.0, fg)]),
+        ])
+        .spacing(5),
+    )
+    .width(Length::Fixed(72.0))
+    .height(Length::Fixed(48.0))
+    .padding(5)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(bg)),
+        border: Border { radius: Radius::from(8.0), color: OryxisColors::t().text_muted, width: 1.0 },
+        ..Default::default()
+    });
     button(
-        container(
-            dir_row(vec![
-                text(label).size(13).color(fg).boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                iced::widget::Row::with_children(swatches).spacing(4).boxed(),
-            ])
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 10.0, right: 12.0, bottom: 10.0, left: 12.0 })
-        .width(Length::Fill),
+        dir_row(vec![
+            thumb.boxed(),
+            Space::new().width(9).boxed(),
+            text(label)
+                .size(14)
+                .font(crate::theme::system_ui_medium())
+                .color(OryxisColors::t().text_primary)
+                .boxed(),
+        ])
+        .align_y(iced::Alignment::Center),
     )
     .on_press(Message::Editor(EditorMessage::EditorOpenThemePicker))
-    .padding(0)
+    .padding(6)
     .width(Length::Fill)
-    .style(move |_, _| button::Style {
-        background: Some(Background::Color(bg)),
+    .style(|_, status| button::Style {
+        background: matches!(status, BtnStatus::Hovered | BtnStatus::Pressed)
+            .then(|| Background::Color(OryxisColors::t().bg_hover)),
         border: Border { radius: Radius::from(8.0), ..Default::default() },
         ..Default::default()
     })

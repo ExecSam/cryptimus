@@ -36,73 +36,15 @@ pub(crate) fn forward_summary(rule: &PortForwardRule) -> String {
 
 impl Oryxis {
     pub(crate) fn view_port_forwards(&self) -> Element<'_, Message> {
-        let primary: Element<'_, Message> = {
-            let fg = OryxisColors::t().button_text;
-            button(
-                container(
-                    dir_row(vec![
-                        text("+").size(13).font(iced::Font {
-                            weight: iced::font::Weight::Bold,
-                            ..iced::Font::new(crate::theme::ui_family())
-                        }).color(fg).boxed(),
-                        Space::new().width(4).boxed(),
-                        text(t("port_forward_btn")).size(11).font(iced::Font {
-                            weight: iced::font::Weight::Bold,
-                            ..iced::Font::new(crate::theme::ui_family())
-                        }).color(fg).boxed(),
-                    ]).align_y(iced::Alignment::Center),
-                )
-                .center_y(Length::Fixed(24.0))
-                .center_x(Length::Fixed(72.0)),
-            )
-            .on_press(Message::PortForward(PortForwardMessage::ShowPortForwardPanel))
-            .style(|_, status| {
-                let bg = match status {
-                    BtnStatus::Hovered => OryxisColors::t().button_bg_hover,
-                    _ => OryxisColors::t().button_bg,
-                };
-                button::Style {
-                    background: Some(Background::Color(bg)),
-                    border: Border { radius: Radius::from(6.0), ..Default::default() },
-                    ..Default::default()
-                }
-            }).boxed()
-        };
-        // Responsive collapse: search yields first, then folds to an icon;
-        // at the narrowest the action moves into the `…` overflow menu.
-        // `keynav_toolbar_slot` records each rendered action for the
-        // keyboard router (push order == visual order here).
+        let primary = crate::widgets::header_add(
+            t("new_forwarding_btn"),
+            Message::PortForward(PortForwardMessage::ShowPortForwardPanel),
+        );
         let (search_collapsed, buttons_overflow) = self.toolbar_tiers();
         self.keynav_toolbar_reset();
-        let search_slot = self.vault_search_slot(search_collapsed);
-        let search_slot = if search_collapsed {
-            self.keynav_toolbar_slot(crate::keynav::ToolbarItem::SearchIcon, search_slot)
-        } else {
-            search_slot
-        };
-        let trailing: Element<'_, Message> = if buttons_overflow {
-            self.keynav_toolbar_slot(
-                crate::keynav::ToolbarItem::Overflow,
-                crate::widgets::bounds_reporter(
-                    crate::widgets::toolbar_overflow_icon(matches!(
-                        self.cur_overlay().map(|o| &o.content),
-                        Some(crate::state::OverlayContent::ToolbarOverflow)
-                    )),
-                    self.toolbar_overflow_btn_bounds.clone(),
-                ),
-            )
-        } else {
-            self.keynav_toolbar_slot(crate::keynav::ToolbarItem::Primary, primary)
-        };
-        let toolbar = container(
-            dir_row(vec![
-                search_slot,
-                Space::new().width(10).boxed(),
-                trailing,
-            ]).align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 16.0, right: 24.0, bottom: 16.0, left: 24.0 })
-        .width(Length::Fill);
+        let mut row_items = self.page_header_lead(buttons_overflow, primary);
+        self.page_header_search(&mut row_items, search_collapsed);
+        let toolbar = crate::widgets::page_header(row_items);
 
         let status: Element<'_, Message> = if let Some(err) = &self.vaults.cur().port_forward_form.error {
             container(text(err.clone()).size(12).color(OryxisColors::t().error).boxed())
@@ -113,30 +55,18 @@ impl Oryxis {
 
         if self.vaults.cur().port_forward_rules.is_empty() {
             let empty_state = crate::widgets::empty_state(
-                iced_fonts::lucide::route()
-                    .size(32)
-                    .color(OryxisColors::t().text_muted)
-                    .boxed(),
+                crate::ui_icons::Ico::Forward.view(28.0, OryxisColors::t().text_primary),
                 t("create_port_forward_title").to_string(),
                 t("create_port_forward_desc").to_string(),
-                Some((
-                    t("new_port_forward").to_string(),
-                    Message::PortForward(PortForwardMessage::ShowPortForwardPanel),
-                )),
+                None,
             );
-
-            // No toolbar in the empty state: the search is hidden (nothing
-            // to search) and the "+ New" lives in the empty-state CTA, so a
-            // toolbar would only show an orphaned action button.
-            // Side panel hoisted to `view_main` (active_side_panel).
-            // Un-record the toolbar items; none of them render here.
-            // Same for content rows.
-            self.keynav_toolbar_reset();
+            // The header stays, with the actions that fill this page.
+            // Nothing below it is navigable.
             self.keynav_clear_content();
-            let main_content = column![status, empty_state]
+            return column![toolbar, status, empty_state]
                 .width(Length::Fill)
-                .height(Length::Fill);
-            return main_content.boxed();
+                .height(Length::Fill)
+                .boxed();
         }
 
         // The content zone is recorded fresh each frame: the proxy banners
@@ -199,7 +129,7 @@ impl Oryxis {
                 dot_color,
                 &rule.label,
                 Some(glyph_el),
-                32.0,
+                40.0,
             );
 
             // Trailing on/off toggle. Nested inside the card button (the
@@ -269,16 +199,17 @@ impl Oryxis {
                 container(
                     dir_row(vec![
                         icon_box,
-                        Space::new().width(8).boxed(),
+                        Space::new().width(10).boxed(),
                         column![
                             text(&rule.label)
-                                .size(13)
+                                .size(14)
+                                .font(crate::theme::system_ui_medium())
                                 .color(OryxisColors::t().text_primary)
                                 .wrapping(iced::widget::text::Wrapping::None),
                             Space::new().height(2),
                             text(forward_summary(rule))
-                                .size(10)
-                                .color(OryxisColors::t().text_muted)
+                                .size(11)
+                                .color(OryxisColors::t().text_secondary)
                                 .font(iced::Font::MONOSPACE)
                                 .wrapping(iced::widget::text::Wrapping::None),
                             Space::new().height(2),
@@ -292,19 +223,19 @@ impl Oryxis {
                         dots,
                     ]).align_y(iced::Alignment::Center),
                 )
-                .padding(Padding { top: 8.0, right: 2.0, bottom: 8.0, left: 2.0 }),
+                .padding(Padding { top: 5.0, right: 2.0, bottom: 5.0, left: 2.0 }),
             )
             .on_press(Message::PortForward(PortForwardMessage::EditPortForwardRule(idx)))
             .width(Length::Fill)
             .style(move |_, st| {
                 let (bg, bc, bw) = match st {
-                    BtnStatus::Hovered => (OryxisColors::t().bg_hover, OryxisColors::t().accent, 1.5),
-                    BtnStatus::Pressed => (OryxisColors::t().bg_selected, OryxisColors::t().accent, 2.0),
-                    _ => (OryxisColors::t().bg_surface, OryxisColors::t().border, 1.0),
+                    BtnStatus::Hovered => (OryxisColors::t().bg_hover, Color::TRANSPARENT, 0.0),
+                    BtnStatus::Pressed => (OryxisColors::t().bg_selected, Color::TRANSPARENT, 0.0),
+                    _ => (OryxisColors::t().bg_surface, Color::TRANSPARENT, 0.0),
                 };
                 button::Style {
                     background: Some(Background::Color(bg)),
-                    border: Border { radius: Radius::from(10.0), color: bc, width: bw },
+                    border: Border { radius: Radius::from(12.0), color: bc, width: bw },
                     ..Default::default()
                 }
             });
@@ -330,21 +261,23 @@ impl Oryxis {
             - nav_width
             - self.side_strip_reserve()
             - panel_width
-            - 48.0)
+            - 2.0 * crate::widgets::PAGE_GUTTER)
             .max(0.0);
-        let cols = card_grid_columns(available, CARD_WIDTH, 12.0);
+        let cols = card_grid_columns(available, CARD_WIDTH, 10.0);
         // Chunk the keyboard order to the same column count the grid
         // renders with.
         let mut rows = std::mem::take(&mut *self.kn().content_rows.borrow_mut());
         rows.extend(pf_nav.chunks(cols.max(1)).map(|c| c.to_vec()));
         self.keynav_set_content_rows(rows);
-        let grid_widget = distribute_card_grid(cards, cols, 12.0, 12.0);
+        let grid_widget = distribute_card_grid(cards, cols, 10.0, 10.0);
         let grid = scrollable(
-            column![grid_widget].padding(Padding { top: 0.0, right: 24.0, bottom: 24.0, left: 24.0 }),
+            column![crate::widgets::section_title(t("port_forwarding")), grid_widget].padding(Padding { top: 0.0, right: crate::widgets::PAGE_GUTTER, bottom: 24.0, left: crate::widgets::PAGE_GUTTER }),
         )
         // Stable id so the keyboard router can keep the selected card
         // scrolled into view.
         .id(iced::widget::Id::new("port-forwards-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .height(Length::Fill);
 
         // Inline search in Classic mode (Workspace puts it on the sub-nav).
@@ -443,14 +376,11 @@ impl Oryxis {
         let is_editing = self.vaults.cur().port_forward_form.editing_id.is_some();
         let title = if is_editing { t("edit_port_forward") } else { t("new_port_forward") };
 
-        let panel_header = container(
-            dir_row(vec![
-                text(title).size(crate::widgets::PANEL_TITLE_SIZE).color(OryxisColors::t().text_primary).boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                crate::widgets::panel_close_button(Message::PortForward(PortForwardMessage::HidePortForwardPanel)),
-            ]).align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 20.0, right: 20.0, bottom: 16.0, left: 20.0 });
+        let panel_header = crate::widgets::panel_header(
+            title,
+            Vec::new(),
+            Message::PortForward(PortForwardMessage::HidePortForwardPanel),
+        );
 
         // Kind picker. All three directions are implemented. Focusable
         // select: Tab reaches it, Enter/Space open it, the widget owns
@@ -461,7 +391,7 @@ impl Oryxis {
             .id(iced::widget::Id::new("panel-pf-kind"))
             .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
             .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
-            .padding(10)
+            .padding(crate::widgets::FIELD_PADDING)
             .style(crate::widgets::rounded_pick_list_style);
 
         // Host picker. Options are connection labels; the on_select closure
@@ -483,7 +413,7 @@ impl Oryxis {
             .id(iced::widget::Id::new("panel-pf-host"))
             .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
             .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
-            .padding(10)
+            .padding(crate::widgets::FIELD_PADDING)
             .style(crate::widgets::rounded_pick_list_style);
 
         // `id` doubles as the focus id of the keyboard row. `value` and
@@ -499,7 +429,7 @@ impl Oryxis {
                     text_input(placeholder, value).size(crate::widgets::FIELD_TEXT_SIZE)
                         .id(iced::widget::Id::new(id))
                         .on_input(on_input)
-                        .padding(10)
+                        .padding(crate::widgets::FIELD_PADDING)
                         .style(crate::widgets::rounded_input_style)
                         .align_x(dir_align_x())
                         .boxed(),
@@ -586,7 +516,7 @@ impl Oryxis {
         // While editing an existing rule, Delete keeps its own
         // outlined-danger row inside the body (it is not part of the
         // Cancel/Save pair).
-        let mut body = column![form];
+        let mut body = column![crate::widgets::panel_section(column![form])];
         if let Some(edit_id) = self.vaults.cur().port_forward_form.editing_id
             && let Some(idx) = self.vaults.cur().port_forward_rules.iter().position(|r| r.id == edit_id)
         {
@@ -631,16 +561,18 @@ impl Oryxis {
             panel_header,
             scrollable(
                 container(body.width(Length::Fill).align_x(dir_align_x()))
-                    .padding(Padding { top: 0.0, right: 20.0, bottom: 20.0, left: 20.0 }),
+                    .padding(Padding { top: 0.0, right: 15.0, bottom: 20.0, left: 15.0 }),
             )
             // Shared id: the keyboard router keeps the selected row in view.
             .id(iced::widget::Id::new("side-panel-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .height(Length::Fill),
             panel_error,
             footer,
         ].height(Length::Fill);
 
-        crate::widgets::side_panel_frame(panel_content.boxed(), OryxisColors::t().bg_sidebar, self.vaults.cur().panel_width)
+        crate::widgets::side_panel_frame(panel_content.boxed(), self.vaults.cur().panel_width)
     }
 
     /// Standalone host-key verification modal, used when a backgrounded

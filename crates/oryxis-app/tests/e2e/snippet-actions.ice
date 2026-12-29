@@ -16,18 +16,17 @@ click "Continue without password"
 settle 250
 click "Snippets"
 settle
-click "SNIPPET"
+click "New snippet"
 settle
-# Name field and the first action's editor by position: a text_input's
-# value is not text-selectable.
-click (990.00, 145.00)
+# The name field by id, the first action's editor by position.
+click #panel-snippet-name
 type "two steps"
-click (990.00, 612.00)
+click (990.00, 646.00)
 type "echo first-step"
 click "Add action"
 settle 250
 # The second row's kind picker.
-click (957.00, 678.00)
+click (957.00, 713.00)
 settle 250
 click "Wait for the command to finish"
 settle 250
@@ -72,6 +71,26 @@ type "echo second-step"
 click "Save"
 settle 300
 expect "5 actions"
+# The run's progress lives in the status bar, which is off by default:
+# turn it on (the search scrolls to its switch), then close the Settings tab.
+click (24, 24)
+settle 300
+click "Settings"
+settle 500
+click "Search settings"
+type "status bar"
+settle 300
+# Scrolled from the top, not where the search leaves it: the page ends in a
+# tray section on Windows only, which moves a row reached from the bottom.
+scroll (0, 60) (600, 400)
+settle 200
+scroll pixels (0, -1200) (600, 400)
+settle 300
+click (1145, 579)
+settle 300
+click (242, 26)
+settle 300
+expect "No active connection"
 # A live shell keeps tasks pending: pace by time from here on.
 timeout 500
 type ctrl+shift+l
@@ -87,14 +106,14 @@ type "trap '[[ -n $__oc ]] || { __oc=1; printf \"\\e]133;C\\a\"; }' DEBUG; PROMP
 type enter
 settle 400
 # Sidebar, Snippets tab, hover the row for its buttons.
-click (1036, 20)
+click (1068, 26)
 settle 300
-click (911, 64)
+click (912, 74)
 settle 300
-move (1000, 310)
+move (1000, 320)
 settle 250
 expect "5 actions"
-click (1161, 310)
+click (1162, 320)
 wait 1000
 expect "Running two steps (4/5)"
 clipboard is "echo first-step\nfirst-step"

@@ -15,8 +15,8 @@ mode: Zen
 # below its top edge: "alpha" lands in that strip, the carried window
 # closes, and the second window comes forward showing both its tabs.
 #
-# (19, 20) is the burger, (92, 20) the `+` of an empty strip.
-expect "Welcome to Oryxis"
+# (24, 24) is the burger, (289, 24) the `+` of an empty strip.
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
@@ -37,12 +37,12 @@ settle 300
 type ctrl+shift+l
 settle 500
 # The second window, placed and given a tab.
-click (19, 20)
+click (24, 24)
 settle 300
 click "New Window"
 settle 700
 window 2 at (300, 500)
-click (161, 20)
+click (289, 24)
 expect "Local Shell"
 click "Local Shell"
 settle 900
@@ -59,10 +59,10 @@ absent "alpha"
 # Drag "alpha" out of the first window.
 window 1
 expect "alpha"
-press (209, 20)
-move (229, 26)
-move (269, 10)
-move (200, -60)
+press (275, 26)
+move (295, 32)
+move (335, 16)
+move (266, -60)
 settle 500
 expect "alpha"
 absent "other"

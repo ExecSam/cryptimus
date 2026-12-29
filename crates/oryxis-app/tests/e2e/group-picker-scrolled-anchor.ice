@@ -16,9 +16,9 @@ click "Type IP or Hostname"
 type "web01"
 click "Continue"
 settle 250
-click "My Server"
+click "Label"
 type "web01"
-click "Production, Staging..."
+click "Parent Group"
 type "Prod"
 settle 250
 click "Save"
@@ -31,8 +31,8 @@ settle 250
 expect "Edit Host"
 scroll (0.00, -1.00) (1000.00, 450.00)
 settle 250
-# The Parent Group row now sits at the top of the drawer; its chevron:
-click (1150.00, 131.00)
+# The Parent Group row has moved up with the scroll; its chevron:
+click (1153.00, 264.00)
 settle 250
 type "zzz"
 settle 200
@@ -42,8 +42,8 @@ type backspace
 type backspace
 settle 200
 # "Top level (no group)", first row under the search box.
-click (896.00, 224.00)
+click (968.00, 357.00)
 settle 250
-click (1169.00, 72.00)
+click (1176.00, 80.00)
 settle 400
 expect "0 hosts"

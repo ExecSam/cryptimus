@@ -86,8 +86,8 @@ fn hear_before_banner(voice: &ProxyStderr, logged: &mut usize, raw: &str) {
     *logged += 1;
     tracing::warn!(
         target: "oryxis::ssh::proxy",
-        "command proxy (before the SSH banner): {}",
-        text
+        "command proxy: {} characters before the SSH banner",
+        text.chars().count()
     );
     if *logged == super::proxy_spawn::LOGGED_LINES {
         tracing::warn!(

@@ -36,18 +36,11 @@ impl Oryxis {
         } else {
             "new_subgroup"
         };
-        let panel_header = container(
-            dir_row(vec![
-                text(crate::i18n::t(header_key))
-                    .size(crate::widgets::PANEL_TITLE_SIZE)
-                    .color(OryxisColors::t().text_primary)
-                    .boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                crate::widgets::panel_close_button(Message::Tabs(TabsMessage::CancelGroupEdit)),
-            ])
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 12.0, right: 16.0, bottom: 12.0, left: 16.0 });
+        let panel_header = crate::widgets::panel_header(
+            crate::i18n::t(header_key),
+            Vec::new(),
+            Message::Tabs(TabsMessage::CancelGroupEdit),
+        );
 
         // Icon + color badge. Clicking opens the shared icon/color picker,
         // seeded from the in-memory form (deferred save).
@@ -84,7 +77,7 @@ impl Oryxis {
                     .id(iced::widget::Id::new("group-edit-name"))
                     .on_input(|v| Message::Tabs(TabsMessage::GroupEditLabelChanged(v)))
                     .on_submit(Message::Tabs(TabsMessage::SaveGroupEdit))
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style)
                     .align_x(dir_align_x())
                     .boxed(),
@@ -105,7 +98,7 @@ impl Oryxis {
             ).size(crate::widgets::FIELD_TEXT_SIZE)
             .id(iced::widget::Id::new("group-edit-parent"))
             .on_input(|v| Message::Tabs(TabsMessage::GroupEditParentChanged(v)))
-            .padding(10)
+            .padding(crate::widgets::FIELD_PADDING)
             .style(crate::widgets::rounded_input_style)
             .align_x(dir_align_x())
             .boxed(),
@@ -201,13 +194,15 @@ impl Oryxis {
             container(column![general_section, Space::new().height(12), defaults_section])
                 .padding(Padding {
                     top: 0.0,
-                    right: 16.0,
+                    right: 15.0,
                     bottom: 16.0,
-                    left: 16.0,
+                    left: 15.0,
                 }),
         )
         // Shared id: the keyboard router keeps the selected row in view.
         .id(iced::widget::Id::new("side-panel-scroll"))
+        .direction(crate::widgets::thin_scroll())
+        .style(crate::widgets::thin_scroll_style)
         .height(Length::Fill);
 
         // Full-width Save, standardized with the host editor's footer
@@ -217,7 +212,7 @@ impl Oryxis {
             8.0,
             button(
                 container(text(crate::i18n::t("save")).size(14).color(OryxisColors::t().text_primary))
-                    .padding(Padding { top: 12.0, right: 0.0, bottom: 12.0, left: 0.0 })
+                    .padding(Padding { top: 4.0, right: 0.0, bottom: 4.0, left: 0.0 })
                     .width(Length::Fill)
                     .center_x(Length::Fill),
             )
@@ -232,10 +227,10 @@ impl Oryxis {
         );
 
         let footer = container(save_btn)
-            .padding(Padding { top: 8.0, right: 16.0, bottom: 16.0, left: 16.0 });
+            .padding(Padding { top: 8.0, right: 15.0, bottom: 16.0, left: 15.0 });
 
         let panel_content = column![panel_header, form_scroll, footer].height(Length::Fill);
 
-        crate::widgets::side_panel_frame(panel_content.boxed(), OryxisColors::t().bg_surface, self.vaults.cur().panel_width)
+        crate::widgets::side_panel_frame(panel_content.boxed(), self.vaults.cur().panel_width)
     }
 }

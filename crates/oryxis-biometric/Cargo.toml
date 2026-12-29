@@ -10,6 +10,7 @@ edition = "2024"
 [dependencies]
 thiserror = { workspace = true }
 tracing = { workspace = true }
+zeroize = { workspace = true }
 
 # Linux (and other unixes that aren't macOS): the login keyring via the
 # freedesktop Secret Service. No fingerprint API is standard on Linux, so
@@ -26,12 +27,19 @@ tracing = { workspace = true }
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 keyring = { version = "4", default-features = false, features = ["v1"] }
 
-# Windows: Windows Hello (UserConsentVerifier) for the presence prompt +
-# Credential Manager (per-user, DPAPI-backed) for the secret at rest.
+# Windows: a Windows Hello key (KeyCredentialManager), whose signature is
+# what the secret is encrypted under (`wrap.rs`), and Credential Manager
+# for the challenge and the ciphertext.
 [target.'cfg(windows)'.dependencies]
+chacha20poly1305 = { workspace = true }
+getrandom = "0.4"
+hkdf = "0.13"
+sha2 = "0.11"
 windows = { version = "0.62", features = [
     "Foundation",
-    "Security_Credentials_UI",
+    "Security_Credentials",
+    "Security_Cryptography",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Security_Credentials",
     "Win32_System_Com",
@@ -42,11 +50,6 @@ windows = { version = "0.62", features = [
 # WinRT ops are `IntoFuture` now, so we drive them to completion on the
 # calling (background) thread with a minimal blocking executor.
 pollster = "0.4"
-# `IAsyncOperation` lives in windows-future (the `windows` crate only
-# re-exports `core`), and we must name it to annotate the interop
-# `RequestVerificationForWindowAsync` return type. Cargo unifies this to
-# the same 0.3.x the `windows` crate pulls.
-windows-future = "0.3"
 
 # macOS: the login Keychain for the secret at rest, LocalAuthentication
 # (Touch ID / Apple Watch / login password) for the presence prompt that
@@ -79,4 +82,8 @@ objc2-local-authentication = { version = "0.3", default-features = false, featur
 ] }
 
 [dev-dependencies]
-# Exercises the orchestrator against the in-memory mock provider.
+# The wrapping format is tested on every platform, against a fake signer.
+chacha20poly1305 = { workspace = true }
+getrandom = "0.4"
+hkdf = "0.13"
+sha2 = "0.11"

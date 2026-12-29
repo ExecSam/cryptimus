@@ -839,14 +839,12 @@ pub struct TerminalView<Message = ()> {
 /// Horizontal padding around the terminal content (left/right).
 /// Termius uses ~8 px so the first column doesn't kiss the window
 /// border, matched here.
-const TERM_PAD: f32 = 8.0;
-/// Vertical padding above the first row. Mirrors `TERM_PAD` so
-/// horizontal and vertical breathing are symmetric, again matching
-/// the Termius spacing. If the canvas still looks padded above the
-/// first row of output, the gap isn't coming from here; likely the
-/// remote session emits a leading clear / cursor-move sequence that
-/// blanks the top rows.
-const TERM_PAD_TOP: f32 = 8.0;
+const TERM_PAD: f32 = 11.0;
+/// Padding above the first row. Slighter than `TERM_PAD`: the row's own
+/// leading and the tab bar's band already part the text from the tabs.
+const TERM_PAD_TOP: f32 = 3.0;
+/// Height of a grid row, as a multiple of the font size.
+pub(crate) const ROW_LEADING: f32 = 1.38;
 
 /// Screen-space rectangle for the OS IME candidate window, anchored at the
 /// terminal caret. `bounds` is the widget's on-screen rect, `font_size` the
@@ -868,7 +866,7 @@ pub fn ime_caret_rect(
         }
     };
     let cell_w = cell_advance(font, font_size);
-    let cell_h = font_size * 1.15;
+    let cell_h = font_size * ROW_LEADING;
     let (col, row) = cell;
     let x = bounds.x + col as f32 * cell_w + TERM_PAD;
     let y = bounds.y + row as f32 * cell_h + TERM_PAD_TOP;
@@ -1063,7 +1061,7 @@ pub fn grid_pixel_size(
         ..Font::new(intern_font_name(font_name))
     };
     let cell_w = cell_advance(font, font_size);
-    let cell_h = font_size * 1.15;
+    let cell_h = font_size * ROW_LEADING;
     (
         cols as f32 * cell_w + TERM_PAD * 2.0,
         rows as f32 * cell_h + TERM_PAD_TOP + TERM_PAD,

@@ -9,6 +9,7 @@
 #![allow(clippy::result_large_err)]
 
 // Dispatch sub-handlers, one file per arm family.
+mod convert;
 mod open;
 mod lock;
 mod biometric;
@@ -16,10 +17,19 @@ mod password;
 mod repair;
 
 use iced::Task;
+use zeroize::Zeroize as _;
 
 use crate::app::{SshMessage, VaultMessage, Message, Oryxis};
 use crate::state::{VaultState, View};
 use oryxis_vault::VaultError;
+
+pub(crate) use convert::Converting;
+pub(crate) use open::unlock_wait_text;
+use convert::Conversion;
+
+/// The least a new password may have, in characters: the file is open to
+/// guessing by whoever copies it. Existing shorter ones keep working.
+pub(crate) const MIN_PASSWORD_CHARS: usize = 10;
 
 impl Oryxis {
     pub(crate) fn handle_vault(
@@ -33,6 +43,7 @@ impl Oryxis {
                 | VaultMessage::VaultSetup
                 | VaultMessage::VaultSkipPassword
                 | VaultMessage::VaultDestroyConfirm
+                | VaultMessage::VaultDestroyInputChanged(..)
                 | VaultMessage::VaultDestroy
                 | VaultMessage::VaultUnlock
             ) => self.handle_vault_open(m),
@@ -46,8 +57,10 @@ impl Oryxis {
             ) => self.handle_vault_lock(m),
             m @ (
                 VaultMessage::ToggleBiometricUnlock
+                | VaultMessage::ConfirmEnableBiometric
                 | VaultMessage::BiometricUnlockRequested
                 | VaultMessage::BiometricUnlockResult(..)
+                | VaultMessage::BiometricEnrolled { .. }
                 | VaultMessage::VaultShowPasswordFallback
                 | VaultMessage::ToggleSetupBiometric
             ) => self.handle_vault_biometric(m),
@@ -68,7 +81,11 @@ impl Oryxis {
                 VaultMessage::RebuildDamagedVault
                 | VaultMessage::DamagedVaultRebuilt(..)
                 | VaultMessage::RestartAfterVaultRebuild
+                | VaultMessage::RetryVaultOpen
             ) => self.handle_vault_repair(m),
+            VaultMessage::VaultConverted => self.vault_converted(),
+            VaultMessage::DeletePlainCopies => self.delete_plain_copies(),
+            VaultMessage::PlainCopiesDeleted(done) => self.plain_copies_deleted(done),
             VaultMessage::VaultChangedOutside { writer } => {
                 tracing::info!(writer = %writer, "vault written by another process, reloading");
                 // The marker names no vault (one file for the device), so

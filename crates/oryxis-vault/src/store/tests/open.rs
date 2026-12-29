@@ -4,9 +4,22 @@
 use super::*;
 
 #[test]
-fn a_file_that_is_not_a_database_fails_at_the_first_read_and_says_so() {
+fn a_file_that_is_not_a_database_is_an_encrypted_vault_without_its_key() {
+    // Nothing tells an encrypted file from noise, so that is what it is
+    // taken for, and it is left as it is.
     let tmp = NamedTempFile::new().unwrap();
-    std::fs::write(tmp.path(), b"this is not an SQLite file, by a long way\n").unwrap();
+    let noise = b"this is not an SQLite file, by a long way\n";
+    std::fs::write(tmp.path(), noise).unwrap();
+    assert!(matches!(VaultStore::open(tmp.path()), Err(VaultError::KeyFileMissing)));
+    assert_eq!(std::fs::read(tmp.path()).unwrap(), noise);
+}
+
+#[test]
+fn a_file_that_only_starts_like_a_database_fails_at_the_first_read_and_says_so() {
+    let tmp = NamedTempFile::new().unwrap();
+    let mut bytes = b"SQLite format 3\0".to_vec();
+    bytes.resize(4096, 0xee);
+    std::fs::write(tmp.path(), bytes).unwrap();
     let Err(err) = VaultStore::open(tmp.path()) else {
         panic!("garbage must not open");
     };

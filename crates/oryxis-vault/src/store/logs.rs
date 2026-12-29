@@ -122,29 +122,25 @@ impl VaultStore {
             return Ok(k);
         }
         let master = self.require_unlocked()?;
-        let wrapped: Option<Vec<u8>> = self
-            .db
-            .query_row(
-                "SELECT value FROM vault_meta WHERE key = 'session_log_key'",
-                [],
-                |row| row.get(0),
-            )
-            .ok();
-        let key: [u8; KEY_LEN] = match wrapped {
-            Some(w) => decrypt_with_key(&w, master)?
-                .try_into()
-                .map_err(|_| VaultError::Crypto("malformed session log key".into()))?,
+        let wrapped = match self.meta_value::<Vec<u8>>("session_log_key")? {
+            Some(w) => w,
             None => {
-                let mut k = [0u8; KEY_LEN];
-                super::os_random(&mut k)?;
-                let w = encrypt_with_key(&k, master)?;
+                let mut k = Zeroizing::new([0u8; KEY_LEN]);
+                super::os_random(&mut *k)?;
+                // Another handle may be here at the same moment: the first
+                // one in wins and both use its key, or what one of them
+                // recorded could never be read again.
                 self.db.execute(
-                    "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('session_log_key', ?1)",
-                    params![w],
+                    "INSERT OR IGNORE INTO vault_meta (key, value) VALUES ('session_log_key', ?1)",
+                    params![encrypt_with_key(&*k, master)?],
                 )?;
-                k
+                self.meta_value("session_log_key")?
+                    .ok_or_else(|| VaultError::Database("the session log key was not stored".into()))?
             }
         };
+        let key: [u8; KEY_LEN] = decrypt_with_key(&wrapped, master)?
+            .try_into()
+            .map_err(|_| VaultError::Crypto("malformed session log key".into()))?;
         *self.session_log_key.lock().unwrap() = Some(key);
         Ok(key)
     }
@@ -554,7 +550,7 @@ impl VaultStore {
                 params![id_str],
                 |row| row.get(0),
             )
-            .map_err(|_| VaultError::NotFound(format!("Session log {}", id)))?;
+            .map_err(VaultError::not_found_or(|| format!("Session log {}", id)))?;
         let mut legacy = legacy.unwrap_or_default();
         if let Some(cap) = scan_cap
             && legacy.len() > cap
@@ -713,7 +709,7 @@ impl VaultStore {
                 params![id_str],
                 |row| row.get(0),
             )
-            .map_err(|_| VaultError::NotFound(format!("Session log {}", id)))?;
+            .map_err(VaultError::not_found_or(|| format!("Session log {}", id)))?;
         let key = self.session_log_key().ok();
         let mut events: Vec<SessionLogEvent> = Vec::new();
         if let Some(data) = legacy.filter(|d| !d.is_empty()) {

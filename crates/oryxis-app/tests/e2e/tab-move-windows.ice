@@ -14,11 +14,11 @@ mode: Zen
 #
 # Dragging a tab past the window's edge is owner QA: the harness has no
 # press-move-release.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle 250
-click (161, 20)
+click (289, 24)
 expect "Local Shell"
 timeout 800
 click "Local Shell"
@@ -37,7 +37,7 @@ type "alpha"
 type enter
 settle 300
 expect "alpha"
-click (402, 20)
+click (482, 26)
 expect "Local Shell"
 click "Local Shell"
 settle 900

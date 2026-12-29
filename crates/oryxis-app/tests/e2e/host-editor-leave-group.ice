@@ -20,9 +20,9 @@ click "Type IP or Hostname"
 type "web01"
 click "Continue"
 settle 250
-click "My Server"
+click "Label"
 type "web01"
-click "Production, Staging..."
+click "Parent Group"
 type "Prod"
 settle 250
 click "Save"
@@ -36,15 +36,15 @@ settle 250
 click "Edit"
 settle 250
 expect "Edit Host"
-click (1150.00, 251.00)
+click (1153.00, 385.00)
 settle 250
 expect "Top level (no group)"
 click "Top level (no group)"
 settle 250
-click (1169.00, 72.00)
+click (1176.00, 80.00)
 settle 400
 absent "web01"
-click (31.00, 110.00)
+click (208.00, 78.00)
 settle 250
 expect "0 hosts"
 expect "web01"
@@ -54,7 +54,7 @@ settle 250
 click "Edit"
 settle 250
 expect "Edit Host"
-click (1150.00, 251.00)
+click (1153.00, 385.00)
 settle 250
 click "Search groups…"
 type "Prod"
@@ -62,7 +62,7 @@ settle 200
 type down
 type enter
 settle 250
-click (1169.00, 72.00)
+click (1176.00, 80.00)
 settle 400
 expect "1 host"
 # Door two: the clear (×) inside the field.
@@ -73,12 +73,12 @@ settle 250
 click "Edit"
 settle 250
 expect "Edit Host"
-click (1115.00, 251.00)
+click (1118.00, 384.00)
 settle 250
-click (1169.00, 72.00)
+click (1176.00, 80.00)
 settle 400
 absent "web01"
-click (31.00, 110.00)
+click (208.00, 78.00)
 settle 250
 expect "0 hosts"
 expect "web01"

@@ -74,8 +74,6 @@ pub(crate) struct McpSecrets {
     pub(crate) names: oryxis_vault::device::McpEnvNames,
     /// Empty = the vault runs MCP without a token.
     pub(crate) token: String,
-    /// The master password, when the user opted in to embedding it.
-    pub(crate) vault_pw: Option<String>,
 }
 
 impl McpSecrets {
@@ -85,15 +83,12 @@ impl McpSecrets {
         if !self.token.is_empty() {
             out.push((self.names.token.clone(), self.token.clone()));
         }
-        if let Some(pw) = &self.vault_pw {
-            out.push((self.names.password.clone(), pw.clone()));
-        }
         out
     }
 
     /// The same vault with its values replaced for display.
-    fn shown(&self, token: String, vault_pw: Option<String>) -> Self {
-        Self { names: self.names.clone(), token, vault_pw }
+    fn shown(&self, token: String) -> Self {
+        Self { names: self.names.clone(), token }
     }
 }
 
@@ -315,8 +310,8 @@ const DISTRO_LINE: &str = "@distro=";
 /// non-empty the entry carries an env block passing `ORYXIS_MCP_TOKEN`;
 /// the server refuses every call when the token mismatches the value
 /// stored in the vault. Empty token keeps the legacy unauth path.
-/// `vault_pw` is the master password of a password-protected vault,
-/// embedded only after the user confirmed it in the setup panel.
+/// The password of a protected vault is never written: the user passes it
+/// to the client's process themselves.
 pub(crate) fn mcp_config_snippet(client: McpClient, secrets: &McpSecrets) -> String {
     mcp_clients::render_snippet(
         client.format(),
@@ -338,11 +333,6 @@ pub(crate) fn mcp_config_snippet_wsl(client: McpClient, secrets: &McpSecrets) ->
 /// spellings of the same value line up.
 const TOKEN_MASK_CAP: usize = 48;
 
-/// Fixed bullet run for the embedded vault password. Fixed rather than
-/// proportional because it is the user's master password: the row above
-/// never shows it at all, and its length is not ours to publish.
-const VAULT_PW_MASK_WIDTH: usize = 12;
-
 /// Bullet run of `n` characters, the on-screen stand-in for a secret.
 pub(crate) fn secret_mask(n: usize) -> String {
     "\u{2022}".repeat(n)
@@ -357,14 +347,13 @@ pub(crate) fn token_mask(token: &str) -> String {
 /// The snippet AS RENDERED in the setup panel: the same generators the
 /// Copy and Install paths use, fed masked values while the panel is
 /// hidden. Masking the token on its own row and then printing it in
-/// full three lines below is a mask in name only, and the embedded
-/// vault password had no reveal affordance at all. Copy and Install
+/// full three lines below is a mask in name only. Copy and Install
 /// rebuild from state, so what travels is always the real value.
 ///
 /// Masking the INPUTS rather than the finished string is what keeps
 /// this correct for every shape at once, the native `env` block, the
 /// WSL `set VAR=...&&` argument and the TOML table, with no second
-/// escaping opinion: a password carrying `"` or `\` is escaped by the
+/// escaping opinion: a value carrying `"` or `\` is escaped by the
 /// serializer on the way out, so a search-and-replace over the
 /// finished text would silently miss it.
 pub(crate) fn mcp_config_snippet_display(
@@ -374,7 +363,6 @@ pub(crate) fn mcp_config_snippet_display(
     revealed: bool,
 ) -> String {
     let token = secrets.token.as_str();
-    let vault_pw = secrets.vault_pw.as_deref();
     // An unset token stays unset: bullets would fabricate an `env` block
     // for a server the user is deliberately running without auth.
     let token_shown = if revealed || token.is_empty() {
@@ -382,14 +370,7 @@ pub(crate) fn mcp_config_snippet_display(
     } else {
         token_mask(token)
     };
-    let pw_shown = vault_pw.map(|pw| {
-        if revealed {
-            pw.to_string()
-        } else {
-            secret_mask(VAULT_PW_MASK_WIDTH)
-        }
-    });
-    let shown = secrets.shown(token_shown, pw_shown);
+    let shown = secrets.shown(token_shown);
     if wsl {
         mcp_config_snippet_wsl(client, &shown)
     } else {
@@ -662,7 +643,7 @@ fn wsl_client_has_entry(client: McpClient, markers: &[String]) -> bool {
     wsl_read_home_file(&path).is_ok_and(|c| mcp_clients::has_entry(client.format(), &c))
 }
 
-/// Scrub the embedded `ORYXIS_VAULT_PASSWORD` from every client config
+/// Scrub the `ORYXIS_VAULT_PASSWORD` older versions could embed from every client config
 /// that actually carries an `oryxis` entry, in place, WITHOUT creating
 /// one anywhere. Covers every client on this machine and (on Windows)
 /// inside the WSL distro, because the password may have been installed
@@ -671,9 +652,8 @@ fn wsl_client_has_entry(client: McpClient, markers: &[String]) -> bool {
 /// caller surfaces any `Err` so a "revoked" claim never hides a
 /// plaintext credential still on disk.
 pub(crate) fn strip_vault_password_everywhere(secrets: &McpSecrets) -> Result<(), String> {
-    // This vault's password variable goes; its token and every other
-    // vault's variables stay.
-    let secrets = &secrets.shown(secrets.token.clone(), None);
+    // A rewrite drops this vault's password variable (`merged_env`); its
+    // token and every other vault's variables stay.
     let mut errors: Vec<String> = Vec::new();
     // Every file an install may have written, not only the one each
     // client reads today: an install from before an environment override
@@ -711,8 +691,7 @@ pub(crate) fn strip_vault_password_everywhere(secrets: &McpSecrets) -> Result<()
     }
 }
 
-/// Re-write the `oryxis` entry, with the current token and vault
-/// password, into every client config that already carries one, on
+/// Re-write the `oryxis` entry, with the current token, into every client config that already carries one, on
 /// this machine and (on Windows) inside the WSL distro. The plugin
 /// update's refresh: the launcher path is stable, but the entry's
 /// secrets must follow the settings. Errors are logged, not surfaced:
@@ -741,14 +720,13 @@ pub(crate) fn refresh_installed_clients(secrets: &McpSecrets) {
 /// Write/merge the oryxis MCP entry into `client`'s config on this
 /// machine, in that client's shape (the same place its own `mcp add`
 /// command writes). Merge, never replace: these are the clients' own
-/// state files. Threads `token` and the opt-in vault password through
-/// so the on-disk config always carries whatever the current settings
-/// hold (a `None` password strips a previously installed one).
+/// state files. Threads `token` through so the on-disk config always
+/// carries the current one; a vault password left there goes.
 ///
 /// Refuses when the client's folder is absent: the folder's presence
 /// is what says the client is installed, and a config file dropped
-/// into a folder nothing reads is litter at best and, with the vault
-/// password embedded, a credential nobody is guarding.
+/// into a folder nothing reads is litter, and its token a credential
+/// nobody is guarding.
 pub(crate) fn install_mcp_config_to_file(client: McpClient, secrets: &McpSecrets) -> Result<String, String> {
     let config_path = client_config_path(client)?;
     let parent = config_path
@@ -904,17 +882,6 @@ pub(crate) fn install_mcp_config_to_wsl(client: McpClient, secrets: &McpSecrets)
 }
 
 impl crate::app::Oryxis {
-    /// The vault master password to embed in MCP client configs, or
-    /// `None` when the user hasn't opted in via the setup panel (or
-    /// the vault has no password). Read fresh from `master_password`
-    /// at every use: the password is never copied into MCP state, so
-    /// a vault lock naturally revokes access to it.
-    pub(crate) fn mcp_vault_pw(&self) -> Option<String> {
-        (self.vaults.cur().mcp.include_vault_password && self.vaults.cur().vault_ui.has_user_password)
-            .then(|| self.vaults.cur().master_password.as_ref().map(|pw| pw.to_string()))
-            .flatten()
-    }
-
     /// The acting vault's MCP secrets, under its own variable names.
     pub(crate) fn mcp_secrets(&self) -> McpSecrets {
         let id = self.vaults.cur().id;
@@ -925,7 +892,7 @@ impl crate::app::Oryxis {
                 token: "ORYXIS_MCP_TOKEN".into(),
                 password: "ORYXIS_VAULT_PASSWORD".into(),
             });
-        McpSecrets { names, token: self.vaults.cur().mcp.server_token.clone(), vault_pw: self.mcp_vault_pw() }
+        McpSecrets { names, token: self.vaults.cur().mcp.server_token.clone() }
     }
 }
 
@@ -981,14 +948,13 @@ mod tests {
     }
 
     /// The first vault's secrets (plain names).
-    fn first(token: &str, pw: Option<&str>) -> McpSecrets {
+    fn first(token: &str) -> McpSecrets {
         McpSecrets {
             names: oryxis_vault::device::McpEnvNames {
                 token: "ORYXIS_MCP_TOKEN".into(),
                 password: "ORYXIS_VAULT_PASSWORD".into(),
             },
             token: token.into(),
-            vault_pw: pw.map(str::to_string),
         }
     }
 
@@ -1050,22 +1016,19 @@ mod tests {
     }
 
     // The rendered snippet is what a bystander reads off the screen, so
-    // a masked panel must not spell out the token nor the embedded
-    // master password, in either shape. Structural, because the two
+    // a masked panel must not spell out the token, in either shape.
+    // Structural, because the two
     // spellings of the same value sit three lines apart and a future
     // edit to one is easy to make without the other.
     #[test]
-    fn masked_snippet_carries_neither_secret() {
+    fn masked_snippet_does_not_carry_the_token() {
         const TOKEN: &str = "6f1c0b9a4d3e2f108c7b6a5948372615";
-        const PW: &str = "correct horse battery staple";
         for client in McpClient::ALL {
             for wsl in [false, true] {
-                let masked = mcp_config_snippet_display(client, &first(TOKEN, Some(PW)), wsl, false);
+                let masked = mcp_config_snippet_display(client, &first(TOKEN), wsl, false);
                 assert!(!masked.contains(TOKEN), "token leaked while masked (wsl={wsl})");
-                assert!(!masked.contains(PW), "vault password leaked while masked (wsl={wsl})");
-                let revealed = mcp_config_snippet_display(client, &first(TOKEN, Some(PW)), wsl, true);
+                let revealed = mcp_config_snippet_display(client, &first(TOKEN), wsl, true);
                 assert!(revealed.contains(TOKEN), "token missing when revealed (wsl={wsl})");
-                assert!(revealed.contains(PW), "vault password missing when revealed (wsl={wsl})");
             }
         }
     }
@@ -1075,7 +1038,7 @@ mod tests {
     #[test]
     fn masked_snippet_keeps_an_unset_token_unset() {
         for client in McpClient::ALL {
-            let masked = mcp_config_snippet_display(client, &first("", None), false, false);
+            let masked = mcp_config_snippet_display(client, &first(""), false, false);
             assert!(!masked.contains("ORYXIS_MCP_TOKEN"));
             assert!(!masked.contains('\u{2022}'));
         }
@@ -1087,35 +1050,35 @@ mod tests {
         assert_eq!(cmd_escape("plain"), "plain");
     }
 
-    // The native entry carries the vault password in the env block next
-    // to the token; without either the env block is omitted entirely.
+    // The native entry carries the token in its env block; without one the
+    // env block is omitted entirely.
     #[test]
     fn native_entry_env_block_shapes() {
-        let v = oryxis_mcp_entry("oryxis-mcp", &first("tok", Some("pw")).pairs());
+        let v = oryxis_mcp_entry("oryxis-mcp", &first("tok").pairs());
         assert_eq!(v["env"]["ORYXIS_MCP_TOKEN"], "tok");
-        assert_eq!(v["env"]["ORYXIS_VAULT_PASSWORD"], "pw");
+        assert!(v["env"].get("ORYXIS_VAULT_PASSWORD").is_none());
 
-        let v = oryxis_mcp_entry("oryxis-mcp", &first("", Some("pw")).pairs());
-        assert!(v["env"].get("ORYXIS_MCP_TOKEN").is_none());
-        assert_eq!(v["env"]["ORYXIS_VAULT_PASSWORD"], "pw");
-
-        let v = oryxis_mcp_entry("oryxis-mcp", &first("", None).pairs());
+        let v = oryxis_mcp_entry("oryxis-mcp", &first("").pairs());
         assert!(v.get("env").is_none());
     }
 
     /// One entry serves every vault: a write for Work replaces Work's
-    /// variables and keeps the first vault's, and revoking Work's
-    /// password takes only that variable.
+    /// variables, takes out the password an older version put there for
+    /// Work, and keeps the first vault's.
     #[test]
     fn a_vaults_write_keeps_the_other_vaults_variables() {
-        let on_disk = vars(&[("ORYXIS_MCP_TOKEN", "t1"), ("ORYXIS_VAULT_PASSWORD", "p1"), ("ORYXIS_MCP_TOKEN_WORK", "old")]);
+        let on_disk = vars(&[
+            ("ORYXIS_MCP_TOKEN", "t1"),
+            ("ORYXIS_VAULT_PASSWORD", "p1"),
+            ("ORYXIS_MCP_TOKEN_WORK", "old"),
+            ("ORYXIS_VAULT_PASSWORD_WORK", "p2"),
+        ]);
         let work = McpSecrets {
             names: oryxis_vault::device::McpEnvNames {
                 token: "ORYXIS_MCP_TOKEN_WORK".into(),
                 password: "ORYXIS_VAULT_PASSWORD_WORK".into(),
             },
             token: "t2".into(),
-            vault_pw: Some("p2".into()),
         };
         let merged = merged_env(on_disk, &work, None);
         assert_eq!(
@@ -1124,12 +1087,8 @@ mod tests {
                 ("ORYXIS_MCP_TOKEN", "t1"),
                 ("ORYXIS_VAULT_PASSWORD", "p1"),
                 ("ORYXIS_MCP_TOKEN_WORK", "t2"),
-                ("ORYXIS_VAULT_PASSWORD_WORK", "p2"),
             ])
         );
-        let revoked = merged_env(merged, &McpSecrets { vault_pw: None, ..work }, None);
-        assert!(revoked.iter().all(|(k, _)| k != "ORYXIS_VAULT_PASSWORD_WORK"));
-        assert!(revoked.iter().any(|(k, v)| k == "ORYXIS_VAULT_PASSWORD" && v == "p1"), "another vault's password stays");
     }
 
     /// An app on a portable `data` folder names its tree in the entry,
@@ -1140,11 +1099,11 @@ mod tests {
     #[test]
     fn the_entry_names_the_apps_data_tree_when_it_is_not_the_profiles() {
         let tree = std::path::Path::new("E:\\Oryxis\\data");
-        let portable = merged_env(vars(&[("ORYXIS_MCP_TOKEN", "old")]), &first("tok", None), Some(tree));
+        let portable = merged_env(vars(&[("ORYXIS_MCP_TOKEN", "old")]), &first("tok"), Some(tree));
         assert_eq!(portable, vars(&[("ORYXIS_MCP_TOKEN", "tok"), ("ORYXIS_DATA_DIR", "E:\\Oryxis\\data")]));
-        let again = merged_env(portable.clone(), &first("tok", None), Some(tree));
+        let again = merged_env(portable.clone(), &first("tok"), Some(tree));
         assert_eq!(again, portable, "a rewrite keeps one variable");
-        let profile = merged_env(portable, &first("tok", None), None);
+        let profile = merged_env(portable, &first("tok"), None);
         assert_eq!(profile, vars(&[("ORYXIS_MCP_TOKEN", "tok")]));
         // Alone, it still needs the WSL wrapper: an env block never
         // crosses the boundary.

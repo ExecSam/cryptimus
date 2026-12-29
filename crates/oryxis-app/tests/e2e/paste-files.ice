@@ -20,9 +20,6 @@ click "Continue without password"
 settle
 type ctrl+shift+e
 settle
-# Dismiss the host picker: the remote pane stays unmounted.
-click (785, 166)
-settle
 clipboard files "~/pasted-one.txt" "~/pasted-two.txt"
 click (300, 400)
 type ctrl+v

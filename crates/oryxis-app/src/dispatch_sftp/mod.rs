@@ -221,6 +221,8 @@ impl Oryxis {
             | SftpMessage::SftpEditPromptChoice(..)
             | SftpMessage::SftpEditReopenChoice(..)
             | SftpMessage::SftpEditToast(..)
+            | SftpMessage::SftpKeptEditsSave(..)
+            | SftpMessage::SftpKeptEditsFolder(..)
             | SftpMessage::SftpEditFetchEnded(..)
             | SftpMessage::SftpEditFetchCancel(..)
             | SftpMessage::SftpEditWatchUploadDone(..)
@@ -300,6 +302,7 @@ impl Oryxis {
             | SftpMessage::SftpToggleDrives(..)
             | SftpMessage::SftpCloseMenus
             | SftpMessage::SftpToggleColumn(..)
+            | SftpMessage::SftpNavStep(..)
             | SftpMessage::SftpColResizeStart(..)
             | SftpMessage::SftpColAutoFit(..)
             | SftpMessage::SftpColDragStart(..)

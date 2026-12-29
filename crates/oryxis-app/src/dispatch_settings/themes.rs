@@ -160,6 +160,16 @@ impl Oryxis {
     }
 }
 
+/// A saved theme name as it reads now: a custom theme (`custom`, the
+/// names) keeps its own, a renamed built-in goes by its new one.
+pub(crate) fn theme_name_now<'a>(mut custom: impl Iterator<Item = &'a str>, saved: &str) -> String {
+    if custom.any(|name| name == saved) {
+        saved.to_string()
+    } else {
+        oryxis_terminal::current_theme_name(saved).to_string()
+    }
+}
+
 /// Apply an app-theme name (a custom UI theme of `custom`, else a
 /// built-in) to the global `OryxisColors`. Returns false if the name
 /// matches neither.
@@ -174,7 +184,11 @@ pub(crate) fn apply_app_theme_in(
     if let Some(colors) = custom.iter().find(|t| t.name == name).map(|t| t.colors.clone()) {
         crate::theme::set_active_custom_ui(crate::theme::theme_colors_from_hex(&colors));
         true
-    } else if let Some(theme) = AppTheme::ALL.iter().find(|t| t.name() == name).copied() {
+    } else if let Some(theme) = AppTheme::ALL
+        .iter()
+        .find(|t| t.name() == oryxis_terminal::current_theme_name(name))
+        .copied()
+    {
         AppTheme::set_active(theme); // also clears any active custom UI theme
         true
     } else {
@@ -196,7 +210,7 @@ pub(crate) fn terminal_palette_in(
     }
     oryxis_terminal::TerminalTheme::ALL
         .iter()
-        .find(|t| t.name() == name)
+        .find(|t| t.name() == oryxis_terminal::current_theme_name(name))
         .map(|t| t.palette())
 }
 
@@ -327,7 +341,7 @@ fn app_theme_to_terminal(theme: AppTheme) -> oryxis_terminal::TerminalTheme {
     match theme {
         AppTheme::OryxisDark => oryxis_terminal::TerminalTheme::OryxisDark,
         AppTheme::OryxisLight => oryxis_terminal::TerminalTheme::OryxisLight,
-        AppTheme::Termius => oryxis_terminal::TerminalTheme::Termius,
+        AppTheme::Cryptimus => oryxis_terminal::TerminalTheme::HackerBlue,
         AppTheme::Darcula => oryxis_terminal::TerminalTheme::Darcula,
         AppTheme::IslandsDark => oryxis_terminal::TerminalTheme::IslandsDark,
         AppTheme::Dracula => oryxis_terminal::TerminalTheme::Dracula,
@@ -355,6 +369,11 @@ impl Oryxis {
         name: &str,
     ) -> Option<oryxis_terminal::TerminalPalette> {
         terminal_palette_in(&self.vaults.cur().custom_terminal_themes, name)
+    }
+
+    /// A saved terminal theme name as the pickers show it.
+    pub(crate) fn terminal_theme_name_now(&self, saved: &str) -> String {
+        theme_name_now(self.vaults.cur().custom_terminal_themes.iter().map(|t| t.name.as_str()), saved)
     }
 
     /// Effective global terminal palette: explicit user override (built-in
@@ -662,10 +681,11 @@ impl Oryxis {
                     if was_active {
                         // The active theme is gone; fall back to the default.
                         crate::theme::AppTheme::set_active(
-                            crate::theme::AppTheme::OryxisDark,
+                            crate::theme::AppTheme::DEFAULT,
                         );
-                        self.vaults.cur_mut().active_app_theme_name = "Oryxis Dark".to_string();
-                        self.persist_setting("app_theme", "Oryxis Dark");
+                        self.vaults.cur_mut().active_app_theme_name =
+                            crate::theme::AppTheme::DEFAULT.name().to_string();
+                        self.persist_setting("app_theme", crate::theme::AppTheme::DEFAULT.name());
                         self.vaults.cur_mut().terminal_palette = self.resolve_global_terminal_palette();
                         self.repaint_all_terminal_palettes();
                     }
@@ -795,7 +815,7 @@ impl Oryxis {
                         "{}.json",
                         crate::theme_export::sanitize_theme_filename(&theme.name)
                     );
-                    return Ok(save_theme_file_task(json, file_name));
+                    return Ok(self.export_theme(json, file_name));
                 }
             }
             SettingsMessage::ThemeExportBuiltin(idx) => {
@@ -816,7 +836,7 @@ impl Oryxis {
                         "{}.json",
                         crate::theme_export::sanitize_theme_filename(theme.name())
                     );
-                    return Ok(save_theme_file_task(json, file_name));
+                    return Ok(self.export_theme(json, file_name));
                 }
             }
             SettingsMessage::ThemeExportFinished(result) => match result {
@@ -826,7 +846,6 @@ impl Oryxis {
                         4,
                     ));
                 }
-                Err(e) if e == "cancelled" => {}
                 Err(e) => {
                     return Ok(self.show_toast_secs(
                         format!("{}: {e}", crate::i18n::t("theme_export_failed")),
@@ -923,7 +942,7 @@ impl Oryxis {
                         "{}.json",
                         crate::theme_export::sanitize_theme_filename(&theme.name)
                     );
-                    return Ok(save_theme_file_task(json, file_name));
+                    return Ok(self.export_theme(json, file_name));
                 }
             }
             SettingsMessage::UiThemeExportBuiltin(idx) => {
@@ -937,7 +956,7 @@ impl Oryxis {
                         "{}.json",
                         crate::theme_export::sanitize_theme_filename(theme.name())
                     );
-                    return Ok(save_theme_file_task(json, file_name));
+                    return Ok(self.export_theme(json, file_name));
                 }
             }
             SettingsMessage::UiThemeImportOpen => {
@@ -996,7 +1015,7 @@ impl Oryxis {
                     tokio::task::spawn_blocking(move || {
                         let file = rfd::FileDialog::new()
                             .set_title(crate::i18n::t("theme_import_title"))
-                            .add_filter("Oryxis UI theme", &["json"])
+                            .add_filter("Cryptimus UI theme", &["json"])
                             .add_filter("All files", &["*"])
                             .pick_file();
                         match file {
@@ -1065,32 +1084,15 @@ impl Oryxis {
             |n| self.ui_theme_name_taken(n),
         )
     }
-}
 
-/// Save-dialog task shared by the terminal and UI theme exports: pick a
-/// destination, write the JSON, report back via `ThemeExportFinished`
-/// ("cancelled" stays silent there).
-fn save_theme_file_task(contents: String, file_name: String) -> Task<Message> {
-    Task::perform(
-        tokio::task::spawn_blocking(move || {
-            let file = rfd::FileDialog::new()
-                .set_title(crate::i18n::t("theme_export_title"))
-                .set_file_name(file_name)
-                .add_filter("JSON", &["json"])
-                .save_file();
-            match file {
-                Some(path) => {
-                    std::fs::write(&path, contents.as_bytes()).map_err(|e| e.to_string())
-                }
-                None => Err("cancelled".to_string()),
-            }
-        }),
-        |result| {
-            let r = match result {
-                Ok(r) => r,
-                Err(e) => Err(e.to_string()),
-            };
-            Message::Settings(SettingsMessage::ThemeExportFinished(r))
-        },
-    )
+    /// Save dialog shared by the terminal and UI theme exports.
+    fn export_theme(&self, json: String, file_name: String) -> Task<Message> {
+        let dialog = rfd::FileDialog::new()
+            .set_title(crate::i18n::t("theme_export_title"))
+            .set_file_name(file_name)
+            .add_filter("JSON", &["json"]);
+        self.save_export(dialog, json, |done| {
+            Message::Settings(SettingsMessage::ThemeExportFinished(done.map(|_| ())))
+        })
+    }
 }

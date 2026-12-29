@@ -27,7 +27,7 @@ pub(crate) async fn bridge_x11_channel(
                     pump(channel, stream, cfg, cancel).await;
                 }
                 Err(e) => tracing::warn!(
-                    "X11 forward: local display {host}:{port} unreachable: {e}"
+                    "X11 forward: local display unreachable: {e}"
                 ),
             }
         }

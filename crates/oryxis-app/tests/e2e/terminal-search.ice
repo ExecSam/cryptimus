@@ -11,11 +11,11 @@ mode: Zen
 # widgets. `timeout 500` once the PTY is live: the zen emulator never
 # quiesces with a running shell, so each instruction would otherwise
 # burn the full timeout.
-expect "Welcome to Oryxis"
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 expect "Create host"
-click (160, 20)
+click (289, 24)
 expect "Local Shell"
 timeout 500
 click "Local Shell"

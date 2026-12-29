@@ -9,7 +9,7 @@ impl<Message> TerminalView<Message> {
             chords_unfocused: false,
             font_size,
             cell_width: cell_advance(Font::MONOSPACE, font_size),
-            cell_height: font_size * 1.15,
+            cell_height: font_size * super::ROW_LEADING,
             font: Font::MONOSPACE,
             text_dilation: 0.0,
             copy_on_select: true,
@@ -81,7 +81,7 @@ impl<Message> TerminalView<Message> {
         // Recompute from the current font so the result is correct regardless
         // of whether `with_font_name` ran before or after this setter.
         self.cell_width = cell_advance(self.font, size);
-        self.cell_height = size * 1.15;
+        self.cell_height = size * super::ROW_LEADING;
         self
     }
 

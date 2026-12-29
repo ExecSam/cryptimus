@@ -649,8 +649,7 @@ impl Oryxis {
             // Ctrl+Shift+digit: jump straight to a vault section, in
             // the burger menu's VAULT order. Works from anywhere
             // (ChangeView handles leaving a terminal tab); digit 9 is
-            // spare, and the Logs slot respects its visibility gate
-            // like the menu entry does.
+            // spare.
             VaultSectionSlot => match family {
                 FamilyMatch::Digit(d) => {
                     let view = match d {
@@ -658,7 +657,7 @@ impl Oryxis {
                         2 => Some(View::Keys),
                         3 => Some(View::Snippets),
                         4 => Some(View::PortForwarding),
-                        5 => self.logs_surface_visible().then_some(View::History),
+                        5 => Some(View::History),
                         6 => Some(View::Cloud),
                         7 => Some(View::Proxies),
                         8 => Some(View::KnownHosts),

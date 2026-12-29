@@ -35,18 +35,19 @@ impl Oryxis {
             bg_color,
             &group.label,
             Some(glyph.view(18.0, Color::WHITE)),
-            32.0,
+            40.0,
         );
 
         let panes = count_leaves(&group.layout);
         let subtitle = format!("{} {}", panes, t("session_group_panes"));
         let label_el = text::<iced::Theme>(group.label.clone())
-            .size(13)
+            .size(14)
+            .font(crate::theme::system_ui_medium())
             .color(OryxisColors::t().text_primary)
             .wrapping(iced::widget::text::Wrapping::None);
         let subtitle_el = text::<iced::Theme>(subtitle)
-            .size(10)
-            .color(OryxisColors::t().text_muted)
+            .size(11)
+            .color(OryxisColors::t().text_secondary)
             .wrapping(iced::widget::text::Wrapping::None);
 
         // Same padding as the manual-folder card: 2 px leading so the
@@ -55,13 +56,13 @@ impl Oryxis {
         let card_padding = if rtl {
             Padding { top: 8.0, right: 2.0, bottom: 8.0, left: 24.0 }
         } else {
-            Padding { top: 8.0, right: 24.0, bottom: 8.0, left: 2.0 }
+            Padding { top: 5.0, right: 24.0, bottom: 5.0, left: 2.0 }
         };
         let card_btn = button(
             container(
                 dir_row(vec![
                     icon_box,
-                    Space::new().width(8).boxed(),
+                    Space::new().width(10).boxed(),
                     iced::widget::Column::<iced::Element<'_, _>>::with_children(vec![
                         label_el.boxed(),
                         Space::new().height(2).boxed(),
@@ -80,13 +81,13 @@ impl Oryxis {
         .width(Length::Fill)
         .style(move |_, status| {
             let (bg, bc, bw) = match status {
-                BtnStatus::Hovered => (OryxisColors::t().bg_hover, OryxisColors::t().accent, 1.5),
-                BtnStatus::Pressed => (OryxisColors::t().bg_selected, OryxisColors::t().accent, 2.0),
-                _ => (OryxisColors::t().bg_surface, OryxisColors::t().border, 1.0),
+                BtnStatus::Hovered => (OryxisColors::t().bg_hover, Color::TRANSPARENT, 0.0),
+                BtnStatus::Pressed => (OryxisColors::t().bg_selected, Color::TRANSPARENT, 0.0),
+                _ => (OryxisColors::t().bg_surface, Color::TRANSPARENT, 0.0),
             };
             button::Style {
                 background: Some(Background::Color(bg)),
-                border: Border { radius: Radius::from(10.0), color: bc, width: bw },
+                border: Border { radius: Radius::from(12.0), color: bc, width: bw },
                 ..Default::default()
             }
         });

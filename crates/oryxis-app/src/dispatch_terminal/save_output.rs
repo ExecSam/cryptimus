@@ -68,28 +68,13 @@ impl Oryxis {
             SaveOutputDestination::Clipboard => self.update(Message::CopyToClipboard(card.text)),
             SaveOutputDestination::File => {
                 let default_name = output_file_name(&card.host_label, chrono::Local::now());
-                Task::perform(
-                    tokio::task::spawn_blocking(move || {
-                        let path = rfd::FileDialog::new()
-                            .set_title(crate::i18n::t("terminal_save_output_dialog_title"))
-                            .set_file_name(&default_name)
-                            .add_filter("Text", &["txt"])
-                            .save_file()?;
-                        Some(
-                            std::fs::write(&path, card.text)
-                                .map(|_| path.display().to_string())
-                                .map_err(|e| e.to_string()),
-                        )
-                    }),
-                    |res| match res {
-                        Ok(Some(outcome)) => {
-                            Message::Terminal(TerminalMessage::TerminalSaveOutputWritten(outcome))
-                        }
-                        // Dialog dismissed or the blocking task died:
-                        // nothing to report.
-                        _ => Message::NoOp,
-                    },
-                )
+                let dialog = rfd::FileDialog::new()
+                    .set_title(crate::i18n::t("terminal_save_output_dialog_title"))
+                    .set_file_name(&default_name)
+                    .add_filter("Text", &["txt"]);
+                self.save_export(dialog, card.text, |done| {
+                    Message::Terminal(TerminalMessage::TerminalSaveOutputWritten(done))
+                })
             }
         }
     }

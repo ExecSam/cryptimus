@@ -6,8 +6,8 @@ mode: Zen
 # window belongs to that window and leaves the palette standing. The
 # same Esc in the second window closes it.
 #
-# (19, 20) is the burger.
-expect "Welcome to Oryxis"
+# (24, 24) is the burger.
+expect "Welcome to Cryptimus"
 click "Skip"
 click "Continue without password"
 settle 250
@@ -15,12 +15,12 @@ click "Type IP or Hostname"
 type "web01"
 click "Continue"
 settle 250
-click "My Server"
+click "Label"
 type "web01"
 click "Save"
 settle 250
 expect "web01"
-click (19, 20)
+click (24, 24)
 settle 300
 click "New Window"
 settle 700

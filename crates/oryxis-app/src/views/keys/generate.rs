@@ -17,15 +17,11 @@ impl Oryxis {
         self.panel_nav_reset();
         let form = &self.vaults.cur().keys_ui.generate_form;
 
-        let panel_header = container(
-            dir_row(vec![
-                text(t("generate_key")).size(crate::widgets::PANEL_TITLE_SIZE).color(OryxisColors::t().text_primary).boxed(),
-                Space::new().width(Length::Fill).boxed(),
-                crate::widgets::panel_close_button(Message::Keys(KeysMessage::HideKeyGeneratePanel)),
-            ])
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(Padding { top: 16.0, right: 16.0, bottom: 12.0, left: 16.0 });
+        let panel_header = crate::widgets::panel_header(
+            t("generate_key"),
+            Vec::new(),
+            Message::Keys(KeysMessage::HideKeyGeneratePanel),
+        );
 
         let body: Element<'_, Message> = if let Some(result) = &form.result {
             // ── Result screen ──
@@ -155,7 +151,7 @@ impl Oryxis {
                 text_input("deploy-key", &form.label).size(crate::widgets::FIELD_TEXT_SIZE)
                     .id(iced::widget::Id::new("keygen-label"))
                     .on_input(|v| Message::Keys(KeysMessage::KeyGenLabelChanged(v)))
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style)
                     .align_x(dir_align_x())
                     .boxed(),
@@ -175,7 +171,7 @@ impl Oryxis {
                     .id(iced::widget::Id::new("keygen-algo"))
                     .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                     .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_pick_list_style)
                     .boxed(),
                 ),
@@ -204,7 +200,7 @@ impl Oryxis {
                             .id(iced::widget::Id::new("keygen-bits"))
                             .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                             .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
-                            .padding(10)
+                            .padding(crate::widgets::FIELD_PADDING)
                             .style(crate::widgets::rounded_pick_list_style)
                             .boxed(),
                         ),
@@ -230,7 +226,7 @@ impl Oryxis {
                             .id(iced::widget::Id::new("keygen-curve"))
                             .on_open(Message::Navigation(NavigationMessage::PickOpenChanged(true)))
                             .on_close(Message::Navigation(NavigationMessage::PickOpenChanged(false)))
-                            .padding(10)
+                            .padding(crate::widgets::FIELD_PADDING)
                             .style(crate::widgets::rounded_pick_list_style)
                             .boxed(),
                         ),
@@ -246,7 +242,7 @@ impl Oryxis {
                 text_input("user@example.com", &form.comment).size(crate::widgets::FIELD_TEXT_SIZE)
                     .id(iced::widget::Id::new("keygen-comment"))
                     .on_input(|v| Message::Keys(KeysMessage::KeyGenCommentChanged(v)))
-                    .padding(10)
+                    .padding(crate::widgets::FIELD_PADDING)
                     .style(crate::widgets::rounded_input_style)
                     .align_x(dir_align_x())
                     .boxed(),
@@ -312,17 +308,19 @@ impl Oryxis {
         let panel_content = column![
             panel_header,
             scrollable(
-                container(body)
-                    .padding(Padding { top: 0.0, right: 16.0, bottom: 16.0, left: 16.0 }),
+                container(crate::widgets::panel_section(column![body]))
+                    .padding(Padding { top: 0.0, right: 15.0, bottom: 16.0, left: 15.0 }),
             )
             // Shared id: the keyboard router keeps the selected row in view.
             .id(iced::widget::Id::new("side-panel-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .height(Length::Fill),
             panel_error,
             footer,
         ]
         .height(Length::Fill);
 
-        crate::widgets::side_panel_frame(panel_content.boxed(), OryxisColors::t().bg_sidebar, self.vaults.cur().panel_width)
+        crate::widgets::side_panel_frame(panel_content.boxed(), self.vaults.cur().panel_width)
     }
 }

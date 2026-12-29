@@ -22,15 +22,15 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle
-click (19, 20)
+click (24, 24)
 settle
 click "Settings"
 settle
 click "Terminal Settings"
 settle
 expect "Terminal Font Weight"
-# The picker sits ~45 px under its label (label 17 high + 8 gap + the
-# 40 px row), which puts its centre at label_y + 45. Read the label's
+# The picker sits right under its label (label 17 high + 8 gap + the
+# 38 px row), which puts its centre at label_y + 43. Read the label's
 # own bounds with `find "Terminal Font Weight"` and recompute BOTH
 # clicks below when the cards above it grow: the row drifted 48 px once
 # already, then 1202 -> 1310 when the two link rows (confirm + callback
@@ -39,16 +39,17 @@ expect "Terminal Font Weight"
 # (#225) joined Appearance, then 1362 -> 1464 when the cursor shape and
 # blink rows and their hint (#266) joined it too, then 1464 -> 1568 when
 # the right-to-left rows and their hints (#305) joined it, then 1568 -> 1542
-# when every form field took one text size (shorter fields above). A miss lands on the card instead of the
+# when every form field took one text size (shorter fields above), then
+# 1542 -> 1557 with the restyled title bar. A miss lands on the card instead of the
 # picker, leaves the dropdown shut, and fails at the assertion rather
 # than at the click that actually went wrong.
-click (300, 1542)
+click (300, 1557)
 settle 300
 # Dropdown options, top to bottom: Regular / Medium / SemiBold / Bold.
 # It opens UPWARDS over the label, so SemiBold lands above the picker
-# (~82 px up from the picker's centre). They live in an overlay no text
+# (~76 px up from the picker's centre). They live in an overlay no text
 # selector can see, hence the coordinate.
-click (300, 1468)
+click (300, 1481)
 settle 300
 expect "This font has no face at the selected weight, so the terminal uses the closest one it has."
 # The stroke-widening row lives in the same block, right under the

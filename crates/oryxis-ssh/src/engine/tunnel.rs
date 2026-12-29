@@ -54,7 +54,7 @@ impl ForwardConn {
             .handle
             .channel_open_direct_tcpip(target_host.to_owned(), u32::from(target_port), "127.0.0.1", 0)
             .await?;
-        tracing::info!("tunnel to {}:{} open", target_host, target_port);
+        tracing::info!("tunnel to {}:{} open", oryxis_core::redact::tag(target_host), target_port);
         Ok(TunnelStream { stream: channel.into_stream(), _connection: Arc::clone(&self.handle) })
     }
 }

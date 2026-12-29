@@ -16,6 +16,12 @@ impl Oryxis {
     /// arm here).
     pub(crate) fn is_modal_open(&self, m: crate::state::Modal) -> bool {
         use crate::state::Modal;
+        // Over a vault that is not open only these are drawn
+        // (`root_view`); a flag that outlived the lock must not take the
+        // lock screen's keys, nor its Enter answer something unseen.
+        if !self.vaults.cur().unlocked() && !matches!(m, Modal::UpdateOffer | Modal::ErrorDialog) {
+            return false;
+        }
         match m {
             Modal::NewTabPicker => self.vaults.cur().panels.new_tab_picker,
             Modal::TabJump => self.vaults.cur().panels.tab_jump,
@@ -54,7 +60,7 @@ impl Oryxis {
             Modal::UiThemeImport => self.vaults.cur().panels.ui_theme_import,
             Modal::ShareDialog => self.vaults.cur().panels.share_dialog,
             Modal::CloudImportConfirm => self.vaults.cur().cloud_import_confirm_visible,
-            Modal::ErrorDialog => self.error_dialog.is_some(),
+            Modal::ErrorDialog => self.error_dialog_shown(),
             Modal::ClearHistoryConfirm => self.clear_history_confirm,
             Modal::SshImport => self.vaults.cur().panels.ssh_import_dialog,
             Modal::SftpRename => self.cur_sftp().rename.is_some(),

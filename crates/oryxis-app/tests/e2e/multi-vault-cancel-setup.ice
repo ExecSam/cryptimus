@@ -7,9 +7,12 @@ mode: Zen
 click "Skip"
 click "Continue without password"
 settle 250
-expect "Personal"
-click (133, 21)
+# With one vault the Home tab reads "Vaults"; with more it reads the open
+# vault's name. Its chevron (the coordinate) opens the switcher.
+expect "Vaults"
+click (170, 24)
 settle 250
+expect "Personal"
 click "New vault…"
 settle 250
 type "Temp"
@@ -20,8 +23,10 @@ absent "Next"
 click "Cancel"
 settle 250
 expect "Create host"
-expect "Personal"
-click (133, 21)
+# One vault again, and it is Personal.
+expect "Vaults"
+click (170, 24)
 settle 250
 expect "New vault…"
+expect "Personal"
 absent "Temp"

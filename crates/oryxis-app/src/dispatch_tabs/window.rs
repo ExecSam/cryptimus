@@ -623,12 +623,6 @@ impl Oryxis {
     /// close, plugin drain. Reached directly when the guard is off or
     /// nothing was live, and from `ConfirmCloseWindow` after the ask.
     fn close_window_now(&mut self) -> Task<Message> {
-        // The session-log tail, a debouncing host-editor save and the
-        // window geometry: the shared list every door that takes the
-        // window away runs. Before the branch below, because
-        // hide-to-tray needs it too (a later tray Quit exits without
-        // passing through here again).
-        self.persist_before_exit();
         // Honour the close-to-tray setting: when on, the
         // user's "close" verb (custom title bar X, Alt+F4
         // via CloseRequested subscription, etc.) hides the
@@ -638,6 +632,10 @@ impl Oryxis {
         // through to a real close. Default (off) closes for
         // everyone.
         if self.hides_to_tray() {
+            // The session-log tail, a debouncing host-editor save and the
+            // window geometry, as a real close writes them: the process may
+            // end later without passing through here again.
+            self.persist_before_exit();
             self.is_window_hidden = true;
             // Same instant-reveal as the minimize path: the icon is the
             // only way back once the window is hidden.
@@ -651,12 +649,7 @@ impl Oryxis {
                 })
                 .discard();
         }
-        // Real close (not tray-hide): let the plugin subprocesses flush
-        // before the window closes and the process exits.
-        // `iced::exit`, not a window close: the app is a daemon, which
-        // outlives its windows, so closing the main one would leave a
-        // process with nothing on screen.
-        self.drain_plugins_before_exit().then(|_| iced::exit())
+        self.exit_app()
     }
 
     /// Adopt the OS's word on fullscreen (macOS, where it has doors of

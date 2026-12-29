@@ -9,7 +9,7 @@ impl Oryxis {
     /// Empty when never scanned or genuinely empty (the caller decides
     /// what to do with an empty list).
     pub(crate) fn local_terminal_specs(&self) -> Vec<crate::state::LocalShellSpec> {
-        self.local_terminals
+        self.vaults.cur().local_terminals
             .as_deref()
             .unwrap_or(&[])
             .iter()
@@ -20,7 +20,7 @@ impl Oryxis {
     /// Persist the curated local-terminal list to the `local_terminals`
     /// setting as JSON. Machine-local config, never synced or exported.
     pub(crate) fn persist_local_terminals(&self) {
-        let json = serde_json::to_string(self.local_terminals.as_deref().unwrap_or(&[]))
+        let json = serde_json::to_string(self.vaults.cur().local_terminals.as_deref().unwrap_or(&[]))
             .unwrap_or_else(|_| "[]".to_string());
         if let Some(vault) = self.vaults.cur().store.as_ref()
             && let Err(e) = vault.set_setting("local_terminals", &json)
@@ -32,7 +32,7 @@ impl Oryxis {
     /// Persist the "always open X" preference (the entry key, or empty
     /// for "always ask").
     pub(crate) fn persist_local_terminal_default(&self) {
-        let value = self
+        let value = self.vaults.cur()
             .local_terminal_default
             .map(|id| id.to_string())
             .unwrap_or_default();
@@ -50,8 +50,8 @@ impl Oryxis {
     fn decide_open_local_terminal(&mut self) -> Task<Message> {
         // "Always open X": a default id still present in the list spawns
         // straight away. A dangling id falls through to the count logic.
-        if let Some(id) = self.local_terminal_default
-            && let Some(spec) = self
+        if let Some(id) = self.vaults.cur().local_terminal_default
+            && let Some(spec) = self.vaults.cur()
                 .local_terminals
                 .as_deref()
                 .unwrap_or(&[])
@@ -112,7 +112,7 @@ impl Oryxis {
                 // First open ever: run the one-time scan, then act on the
                 // result. Every later open reads the persisted list (the
                 // scan never repeats unless the user asks for a re-scan).
-                if self.local_terminals.is_none() {
+                if self.vaults.cur().local_terminals.is_none() {
                     return Ok(Task::perform(
                         tokio::task::spawn_blocking(detect_local_shells),
                         |result| Message::Settings(SettingsMessage::LocalShellsDetected(result.unwrap_or_default())),
@@ -125,7 +125,7 @@ impl Oryxis {
                 // The list is already populated by the time we get here
                 // (OpenLocalShell scans first). Guard the never-scanned
                 // case anyway so a direct dispatch still fills the picker.
-                if self.local_terminals.is_none() {
+                if self.vaults.cur().local_terminals.is_none() {
                     return Ok(Task::perform(
                         tokio::task::spawn_blocking(detect_local_shells),
                         |result| Message::Settings(SettingsMessage::LocalShellsDetected(result.unwrap_or_default())),
@@ -136,7 +136,7 @@ impl Oryxis {
                 // One-time scan result: seed the curated list and persist.
                 let entries: Vec<crate::state::LocalTerminalEntry> =
                     shells.into_iter().map(detected_entry).collect();
-                self.local_terminals = Some(entries);
+                self.vaults.cur_mut().local_terminals = Some(entries);
                 self.persist_local_terminals();
                 // If the picker overlay is open it was opened explicitly,
                 // so just leave it showing the freshly filled list. If it
@@ -179,7 +179,7 @@ impl Oryxis {
                 // user edits), append only detected entries whose command
                 // isn't present yet. A previously-removed-but-still-detected
                 // entry reappearing on an explicit re-scan is expected.
-                let mut list = self.local_terminals.take().unwrap_or_default();
+                let mut list = self.vaults.cur_mut().local_terminals.take().unwrap_or_default();
                 let mut seen: std::collections::HashSet<String> =
                     list.iter().map(|e| e.cmd_key()).collect();
                 for s in shells {
@@ -188,22 +188,22 @@ impl Oryxis {
                         list.push(entry);
                     }
                 }
-                self.local_terminals = Some(list);
+                self.vaults.cur_mut().local_terminals = Some(list);
                 self.persist_local_terminals();
             }
             SettingsMessage::RemoveLocalTerminal(id) => {
-                if let Some(list) = self.local_terminals.as_mut() {
+                if let Some(list) = self.vaults.cur_mut().local_terminals.as_mut() {
                     list.retain(|e| e.id != id);
                 }
                 // Drop a default pointing at the now-removed entry.
-                if self.local_terminal_default == Some(id) {
-                    self.local_terminal_default = None;
+                if self.vaults.cur().local_terminal_default == Some(id) {
+                    self.vaults.cur_mut().local_terminal_default = None;
                     self.persist_local_terminal_default();
                 }
                 self.persist_local_terminals();
             }
             SettingsMessage::SetDefaultLocalTerminal(id) => {
-                self.local_terminal_default = id;
+                self.vaults.cur_mut().local_terminal_default = id;
                 self.persist_local_terminal_default();
             }
             SettingsMessage::OpenLocalTerminalAddModal => {
@@ -211,7 +211,7 @@ impl Oryxis {
                 self.local_terminal_add_open = true;
             }
             SettingsMessage::OpenLocalTerminalEditModal(id) => {
-                if let Some(entry) = self
+                if let Some(entry) = self.vaults.cur()
                     .local_terminals
                     .as_deref()
                     .unwrap_or(&[])
@@ -289,7 +289,7 @@ impl Oryxis {
                     let color = self.local_terminal_form.color.clone();
                     let icon = self.local_terminal_form.icon.clone();
                     let tags = crate::util::parse_tags(&self.local_terminal_form.tags);
-                    let mut list = self.local_terminals.take().unwrap_or_default();
+                    let mut list = self.vaults.cur_mut().local_terminals.take().unwrap_or_default();
                     match self.local_terminal_form.editing_id {
                         // Edit in place: program/args/label/appearance all
                         // change; the id and manual flag are preserved.
@@ -321,7 +321,7 @@ impl Oryxis {
                             }
                         }
                     }
-                    self.local_terminals = Some(list);
+                    self.vaults.cur_mut().local_terminals = Some(list);
                     self.persist_local_terminals();
                     self.local_terminal_form = crate::state::LocalTerminalForm::default();
                     self.local_terminal_add_open = false;
@@ -399,8 +399,8 @@ pub(crate) fn spawn_local_shell_in(
     match result {
         Ok((mut state, rx)) => {
             tracing::info!(
-                "Spawned local shell: program={} args={:?}",
-                program_label, args_label
+                "Spawned local shell: program={} args={}",
+                program_label, args_label.len()
             );
             state.set_palette(app.vaults.cur().terminal_palette.clone());
             let exited = state.pty.as_mut().and_then(|p| p.take_child_exit());
@@ -432,8 +432,8 @@ pub(crate) fn spawn_local_shell_in(
         }
         Err(e) => {
             tracing::error!(
-                "Failed to spawn local shell program={} args={:?}: {}",
-                program_label, args_label, e
+                "Failed to spawn local shell program={} args={}: {}",
+                program_label, args_label.len(), e
             );
             Task::none()
         }

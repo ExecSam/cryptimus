@@ -205,6 +205,8 @@ impl Oryxis {
             // Stable id so the keyboard walk can keep the selected
             // row scrolled into view (content_scroll_meta).
             .id(iced::widget::Id::new("monitor-dash-scroll"))
+            .direction(crate::widgets::thin_scroll())
+            .style(crate::widgets::thin_scroll_style)
             .height(Length::Fill),
         ];
 
