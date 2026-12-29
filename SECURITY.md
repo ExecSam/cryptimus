@@ -64,9 +64,10 @@ What Cryptimus does to protect your data:
   an earlier version keeps working and protects that little; the sync
   settings say so. Replacing it takes a new snapshot, and copies of the old
   one that somebody already has still open with the short one.
-- **Plugins and updates.** Both are Ed25519-signed with a key baked into the
-  app, together with the product, version and platform they were published
-  as, so a download server cannot pass an old build off as a new one. It can
+- **Plugins and updates.** Both are Ed25519-signed, each with its own key
+  baked into the app: Oryxis's for the plugins, this repository's for the app.
+  Neither key counts for the other. The signature covers the product, version
+  and platform they were published as, so a download server cannot pass an old build off as a new one. It can
   still withhold an update. A plugin's signature is checked again before
   every execution.
 - **AI.** Bring-your-own-key, stored encrypted and sent only to the endpoint

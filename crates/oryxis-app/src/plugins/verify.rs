@@ -1,4 +1,5 @@
-//! Ed25519 signature verification for downloaded plugin binaries.
+//! Ed25519 signature verification for downloaded plugin binaries and
+//! updates of the app.
 //!
 //! Verify-only: this module never holds a private key. Release
 //! binaries are signed by `oryxis-plugin-signer` (CI workflow
@@ -11,12 +12,15 @@
 //! it was published as. The signature over the bytes alone stays beside a
 //! cached binary, and is what [`verify_cached`] checks before it runs.
 //!
-//! Two trust anchors:
+//! Three trust anchors, each for its own kind of file:
 //!
-//! - [`PROD_PUBKEY`], the production key. Default value is checked
-//!   in (`PROD_PUBKEY_FALLBACK`); CI overrides via
-//!   `ORYXIS_PROD_PUBKEY_HEX` at build time when rotating. The only
-//!   key release builds trust.
+//! - [`PROD_PUBKEY`], for plugins, which Oryxis publishes and signs.
+//!   Default value is checked in (`PROD_PUBKEY_FALLBACK`); CI overrides
+//!   via `ORYXIS_PROD_PUBKEY_HEX` at build time when rotating.
+//! - [`APP_PUBKEY`], for updates of the app, which this repository signs.
+//!   Neither key counts for the other's files: a build of Oryxis is
+//!   signed under the same product and file names, and must never install
+//!   as an update.
 //! - The dev key, derived at runtime from `DEV_SEED`
 //!   (`oryxis_plugin_protocol::DEV_PLUGIN_SIGNING_SEED`). Trusted
 //!   *only* in `debug_assertions` builds so the plugin pipeline can
@@ -29,6 +33,12 @@ use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use oryxis_plugin_protocol::ReleaseClaim;
 
 use super::PluginError;
+
+/// Public half of the key this repository signs the app's releases with
+/// (`CRYPTIMUS_SIGNING_KEY`, set by `scripts/new-signing-key.ps1`). All
+/// zeros until there is one: that build takes no update.
+const APP_PUBKEY: [u8; 32] =
+    hex_to_32(include_str!("../../../../resources/app-signing.pub").trim_ascii());
 
 /// Production plugin-signing public key. The matching private half
 /// lives in the `ORYXIS_SIGNING_KEY` repository secret;
@@ -63,7 +73,7 @@ const fn prod_pubkey_from_env() -> [u8; 32] {
 const fn hex_to_32(hex: &str) -> [u8; 32] {
     let bytes = hex.as_bytes();
     if bytes.len() != 64 {
-        panic!("ORYXIS_PROD_PUBKEY_HEX must be 64 hex chars");
+        panic!("a signing public key must be 64 hex chars");
     }
     let mut out = [0u8; 32];
     let mut i = 0;
@@ -81,7 +91,7 @@ const fn hex_nibble(c: u8) -> u8 {
         b'0'..=b'9' => c - b'0',
         b'a'..=b'f' => c - b'a' + 10,
         b'A'..=b'F' => c - b'A' + 10,
-        _ => panic!("ORYXIS_PROD_PUBKEY_HEX must be lowercase hex"),
+        _ => panic!("a signing public key must be hex"),
     }
 }
 
@@ -100,14 +110,14 @@ fn dev_pubkey() -> [u8; 32] {
     SigningKey::from_bytes(&DEV_SEED).verifying_key().to_bytes()
 }
 
-/// The trust anchors active for *this* build: prod always, dev only
-/// in debug builds. The retain filter keeps an explicit defense
-/// against an all-zero pubkey ever sneaking in (e.g. a
-/// `ORYXIS_PROD_PUBKEY_HEX="0000...0000"` build override that the
-/// hex parser accepts at compile time). A build with no trusted
-/// keys rejects every binary, which is the correct inert state.
-fn active_pubkeys() -> Vec<[u8; 32]> {
-    let mut keys = vec![PROD_PUBKEY];
+/// The trust anchors active for *this* build beside `production`, the
+/// key of the kind of file at hand: dev only in debug builds. The retain
+/// filter drops an all-zero pubkey ([`APP_PUBKEY`] before there is a key,
+/// or an `ORYXIS_PROD_PUBKEY_HEX="0000...0000"` build override). A build
+/// with no trusted keys rejects every binary, which is the correct inert
+/// state.
+fn active_pubkeys(production: [u8; 32]) -> Vec<[u8; 32]> {
+    let mut keys = vec![production];
     if cfg!(debug_assertions) {
         keys.push(dev_pubkey());
     }
@@ -115,14 +125,14 @@ fn active_pubkeys() -> Vec<[u8; 32]> {
     keys
 }
 
-/// Verify a binary's detached signature against this build's trust
-/// anchors. `signature_b64` is the base64 Ed25519 signature straight
+/// Verify a plugin binary's detached signature against this build's trust
+/// anchors for plugins. `signature_b64` is the base64 Ed25519 signature straight
 /// from the manifest's `signature` field.
 ///
 /// Succeeds if *any* active key validates the signature; fails when
 /// none do (or when no keys are provisioned).
 pub fn verify(data: &[u8], signature_b64: &str) -> Result<(), PluginError> {
-    verify_with_keys(data, signature_b64, &active_pubkeys())
+    verify_with_keys(data, signature_b64, &active_pubkeys(PROD_PUBKEY))
 }
 
 /// Check a cached binary against the signature saved beside it, the gate in
@@ -135,14 +145,27 @@ pub fn verify_cached(binary: &std::path::Path) -> Result<(), PluginError> {
     verify(&std::fs::read(binary)?, &signature)
 }
 
-/// Check a published binary's release signature: that `claim`, the
+/// Check a published plugin's release signature: that `claim`, the
 /// product, version, target and hash the caller expects, is what was
 /// signed. See `oryxis_plugin_protocol::release`.
 pub fn verify_release(claim: &ReleaseClaim, signature_b64: &str) -> Result<(), PluginError> {
+    verify_claim(claim, signature_b64, &active_pubkeys(PROD_PUBKEY))
+}
+
+/// [`verify_release`] for a build of the app itself.
+pub fn verify_app_release(claim: &ReleaseClaim, signature_b64: &str) -> Result<(), PluginError> {
+    verify_claim(claim, signature_b64, &active_pubkeys(APP_PUBKEY))
+}
+
+fn verify_claim(
+    claim: &ReleaseClaim,
+    signature_b64: &str,
+    pubkeys: &[[u8; 32]],
+) -> Result<(), PluginError> {
     let signed = claim
         .signed_bytes()
         .ok_or_else(|| PluginError::Integrity(format!("malformed release: {claim:?}")))?;
-    verify(&signed, signature_b64).map_err(|_| {
+    verify_with_keys(&signed, signature_b64, pubkeys).map_err(|_| {
         PluginError::Integrity(format!(
             "not signed as {} {} for {}",
             claim.product, claim.version, claim.target
@@ -174,7 +197,7 @@ pub fn verify_with_keys(
         }
     }
     Err(PluginError::Integrity(
-        "Ed25519 signature did not match any trusted plugin signing key".into(),
+        "Ed25519 signature did not match any trusted signing key".into(),
     ))
 }
 
@@ -249,7 +272,7 @@ mod tests {
 
     #[test]
     fn active_pubkeys_match_build_profile() {
-        let keys = active_pubkeys();
+        let keys = active_pubkeys(PROD_PUBKEY);
         // The prod key is real now; both build profiles trust it.
         assert!(keys.contains(&PROD_PUBKEY), "prod pubkey must be active");
         if cfg!(debug_assertions) {
@@ -260,6 +283,30 @@ mod tests {
             // Release trusts only the prod key.
             assert_eq!(keys.len(), 1);
         }
+    }
+
+    /// An Oryxis build is signed under the same names as one of ours, and
+    /// Oryxis's key may only vouch for plugins.
+    #[test]
+    fn plugins_and_app_updates_do_not_share_a_key() {
+        assert_ne!(APP_PUBKEY, PROD_PUBKEY);
+        assert!(!active_pubkeys(APP_PUBKEY).contains(&PROD_PUBKEY));
+        assert!(!active_pubkeys(PROD_PUBKEY).contains(&APP_PUBKEY));
+        assert!(!active_pubkeys([0; 32]).contains(&[0; 32]), "no key yet trusts nothing");
+
+        // Oryxis's own signature of its catalog: the real key, a real file.
+        let catalog: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../plugins/aws.json")).unwrap();
+        let version = &catalog["versions"][0];
+        let binary = &version["binaries"][0];
+        let text = |v: &serde_json::Value| v.as_str().unwrap().to_string();
+        let (number, sha256) = (text(&version["version"]), text(&binary["sha256"]));
+        let target = format!("{}-{}", text(&binary["os"]), text(&binary["arch"]));
+        let claim =
+            ReleaseClaim { product: "aws", version: &number, target: &target, sha256: &sha256 };
+        let signature = text(&binary["release"]);
+        assert!(verify_release(&claim, &signature).is_ok());
+        assert!(verify_app_release(&claim, &signature).is_err());
     }
 
     /// End-to-end check: a signature made with the dev seed must

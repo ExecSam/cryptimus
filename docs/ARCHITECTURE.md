@@ -98,7 +98,7 @@ that the app composes.
 | `oryxis-cloud-tencent-plugin` | Tencent Cloud provider packaged as a standalone subprocess |
 | `oryxis-cloud-k8s-plugin` | Kubernetes provider packaged as a standalone subprocess |
 | `oryxis-plugin-protocol` | Wire protocol for cloud-provider plugins: line-delimited JSON-RPC 2.0 over stdio |
-| `oryxis-plugin-signer` | CLI that signs a plugin binary with the Ed25519 key and computes the SHA-256 the manifest needs |
+| `oryxis-plugin-signer` | CLI that signs a plugin or a release file with an Ed25519 key and computes the SHA-256 a plugin manifest needs; makes the release key pair (`scripts/new-signing-key.ps1`) |
 
 ## Tech stack
 

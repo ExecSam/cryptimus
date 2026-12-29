@@ -3,10 +3,10 @@
 //!
 //! Two subcommands:
 //!
-//! - `keygen` generates a fresh ed25519 keypair. Use this once to
-//!   produce the production keypair; bake the public half into
-//!   `oryxis-app::plugins::verify::PROD_PUBKEY` and store the
-//!   private half in the CI secret `ORYXIS_SIGNING_KEY`.
+//! - `keygen <public file>` generates a fresh ed25519 keypair: the public
+//!   half goes to the file, the private half alone to stdout, for
+//!   `scripts/new-signing-key.ps1` to store. It never replaces a key: the
+//!   installed apps trust that one and no other.
 //! - `sign <binary>` signs a binary and prints the SHA-256, the
 //!   base64 Ed25519 signature, and the size in bytes, the three
 //!   fields the plugin manifest needs. The signing key comes from
@@ -17,7 +17,9 @@
 //!   what the binary was published as
 //!   (`oryxis_plugin_protocol::release`). `--already <file>` is for a
 //!   binary published before release signatures existed: it signs only
-//!   if `<file>` holds our signature over those very bytes.
+//!   if `<file>` holds our signature over those very bytes. `--public
+//!   <file>` refuses to sign with a key that is not the private half of
+//!   the one in the file, the one the apps check against.
 
 use std::env;
 use std::fs;
@@ -33,10 +35,10 @@ use oryxis_plugin_protocol::{ReleaseClaim, DEV_PLUGIN_SIGNING_SEED};
 
 const USAGE: &str = "\
 usage:
-  oryxis-plugin-signer keygen
+  oryxis-plugin-signer keygen <public file>
   oryxis-plugin-signer sign <binary> [--dev]
       [--product <name> --version <version> --target <target>]
-      [--already <signature file>]
+      [--already <signature file>] [--public <public file>]
 
 `sign` reads the signing key from the ORYXIS_SIGNING_KEY environment
 variable (32 bytes hex, 64 chars). Pass --dev to use the committed
@@ -50,10 +52,13 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     match cmd.as_str() {
-        "keygen" => {
-            keygen();
-            ExitCode::SUCCESS
-        }
+        "keygen" => match keygen(args.get(2)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         "sign" => match sign(&args[2..]) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -72,9 +77,16 @@ fn main() -> ExitCode {
     }
 }
 
-/// Generate a fresh production keypair and print both halves so the
-/// caller can bake the public half + store the private half in CI.
-fn keygen() {
+/// What the public file holds before there is a key.
+const NO_KEY: [u8; 32] = [0; 32];
+
+/// Generate a fresh keypair: the public half into `file`, the private half
+/// on stdout.
+fn keygen(file: Option<&String>) -> Result<(), String> {
+    let file = file.ok_or("missing <public file> argument")?;
+    if fs::exists(file).map_err(|e| format!("read {file}: {e}"))? && public_key(file)? != NO_KEY {
+        return Err(format!("{file} already holds a key"));
+    }
     // ed25519-dalek 3 takes an RNG implementing rand_core 0.10's
     // `CryptoRng`, which `rand 0.8`'s `OsRng` is not. `generate` is just
     // `fill_bytes` into a 32-byte secret followed by `from_bytes`, so the
@@ -83,17 +95,27 @@ fn keygen() {
     let mut secret = [0u8; 32];
     getrandom::fill(&mut secret).expect("OS RNG unavailable");
     let sk = SigningKey::from_bytes(&secret);
-    let pk = sk.verifying_key();
-    println!("# Fresh ed25519 plugin-signing keypair.");
-    println!("#");
-    println!("# Bake the public half into PROD_PUBKEY in");
-    println!("# crates/oryxis-app/src/plugins/verify.rs:");
-    println!("public_hex   = {}", hex(&pk.to_bytes()));
-    println!("public_bytes = {}", rust_array(&pk.to_bytes()));
-    println!("#");
-    println!("# Store the private half in the ORYXIS_SIGNING_KEY CI secret.");
-    println!("# Keep it OUT of source control.");
-    println!("private_hex  = {}", hex(&sk.to_bytes()));
+    fs::write(file, format!("{}\n", hex(sk.verifying_key().as_bytes())))
+        .map_err(|e| format!("write {file}: {e}"))?;
+    println!("{}", hex(&sk.to_bytes()));
+    Ok(())
+}
+
+/// The public key in `file`.
+fn public_key(file: &str) -> Result<[u8; 32], String> {
+    let text = fs::read_to_string(file).map_err(|e| format!("read {file}: {e}"))?;
+    decode_hex(&text)
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| format!("{file}: not a public key (64 hex chars)"))
+}
+
+/// Check that `sk` is the private half of the key in `file`.
+fn is_private_half_of(sk: &SigningKey, file: &str) -> Result<(), String> {
+    match public_key(file)? {
+        NO_KEY => Err(format!("{file} holds no key yet: run scripts/new-signing-key.ps1")),
+        key if key == sk.verifying_key().to_bytes() => Ok(()),
+        _ => Err(format!("the signing key is not the private half of {file}")),
+    }
 }
 
 fn sign(args: &[String]) -> Result<(), String> {
@@ -121,6 +143,9 @@ fn sign(args: &[String]) -> Result<(), String> {
         seed.copy_from_slice(&bytes);
         SigningKey::from_bytes(&seed)
     };
+    if let Some(file) = &options.public {
+        is_private_half_of(&sk, file)?;
+    }
 
     let path = Path::new(binary);
     let data = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
@@ -151,6 +176,7 @@ struct Options {
     version: Option<String>,
     target: Option<String>,
     already: Option<String>,
+    public: Option<String>,
 }
 
 impl Options {
@@ -167,6 +193,7 @@ impl Options {
                 "--version" => &mut out.version,
                 "--target" => &mut out.target,
                 "--already" => &mut out.already,
+                "--public" => &mut out.public,
                 other => return Err(format!("unknown argument: {other}")),
             };
             *slot = Some(args.next().ok_or_else(|| format!("{arg} takes a value"))?.clone());
@@ -205,20 +232,6 @@ fn hex(bytes: &[u8]) -> String {
     for b in bytes {
         let _ = write!(s, "{b:02x}");
     }
-    s
-}
-
-/// Render `bytes` as a Rust array literal `[0xAA, 0xBB, ...]` for
-/// pasting straight into a `const [u8; 32]`.
-fn rust_array(bytes: &[u8]) -> String {
-    let mut s = String::from("[");
-    for (i, b) in bytes.iter().enumerate() {
-        if i > 0 {
-            s.push_str(", ");
-        }
-        s.push_str(&format!("0x{b:02x}"));
-    }
-    s.push(']');
     s
 }
 
@@ -289,9 +302,25 @@ mod tests {
         assert!(decode_hex("abc").is_none()); // odd length
     }
 
+    /// A release signed with any other key is one no installed app takes.
     #[test]
-    fn rust_array_format() {
-        assert_eq!(rust_array(&[0x01, 0xff]), "[0x01, 0xff]");
-        assert_eq!(rust_array(&[]), "[]");
+    fn only_the_private_half_of_the_published_key_signs() {
+        let file = env::temp_dir().join(format!("oryxis-signer-{}.pub", std::process::id()));
+        let path = file.to_str().unwrap().to_string();
+        let sk = SigningKey::from_bytes(&[7; 32]);
+        let public = hex(sk.verifying_key().as_bytes());
+
+        fs::write(&file, format!("{public}\r\n")).unwrap();
+        assert_eq!(is_private_half_of(&sk, &path), Ok(()));
+        assert!(is_private_half_of(&SigningKey::from_bytes(&[8; 32]), &path).is_err());
+        assert!(keygen(Some(&path)).is_err(), "a key is never replaced");
+        assert_eq!(fs::read_to_string(&file).unwrap(), format!("{public}\r\n"));
+
+        for bad in ["0".repeat(64), "ab".into(), String::new()] {
+            fs::write(&file, bad).unwrap();
+            assert!(is_private_half_of(&sk, &path).is_err());
+        }
+        fs::remove_file(&file).unwrap();
+        assert!(is_private_half_of(&sk, &path).is_err());
     }
 }

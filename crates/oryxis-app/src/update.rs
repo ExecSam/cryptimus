@@ -848,9 +848,9 @@ fn download_dir_in(root: &std::path::Path) -> std::io::Result<PathBuf> {
 /// reporting real progress through the closure.
 ///
 /// The artifact's release signature (the sibling `<asset>.release.sig`,
-/// published by the release/nightly workflows) is then checked against the
-/// same trust anchors the plugin pipeline uses, and against what was
-/// offered ([`check_release`]). A missing or invalid one deletes the
+/// published by the release/nightly workflows) is then checked against this
+/// repository's own key (`plugins::verify::verify_app_release`), and against
+/// what was offered ([`check_release`]). A missing or invalid one deletes the
 /// download and aborts the update: TLS alone is not the trust boundary for
 /// code we are about to execute.
 pub async fn download_installer(
@@ -973,7 +973,7 @@ fn check_release(
         Offered::Nightly(_) => release::PRODUCT_APP_NIGHTLY,
     };
     let claim = release::ReleaseClaim { product, version, target: file_name, sha256: &sha256 };
-    crate::plugins::verify::verify_release(&claim, signature).map_err(|e| e.to_string())?;
+    crate::plugins::verify::verify_app_release(&claim, signature).map_err(|e| e.to_string())?;
     let matches = match offered {
         Offered::Stable(want) => version == want,
         Offered::Nightly(commit) => version.split_once('.').is_some_and(|(time, sha)| {

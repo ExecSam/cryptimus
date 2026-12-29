@@ -425,7 +425,7 @@ jobs:
         run: cargo build --locked --release -p oryxis-plugin-signer
       - name: Sign nightly assets
         env:
-          ORYXIS_SIGNING_KEY: ${{ secrets.ORYXIS_SIGNING_KEY }}
+          ORYXIS_SIGNING_KEY: ${{ secrets.CRYPTIMUS_SIGNING_KEY }}
         run: |
           set -euo pipefail
           # The commit time gives nightlies an order: the updater takes
@@ -434,7 +434,8 @@ jobs:
           for f in dist/*; do
             case "$f" in *.sig) continue ;; esac
             ./target/release/oryxis-plugin-signer sign "$f" \
-              --product oryxis-nightly --version "$VERSION" --target "$(basename "$f")" > "$f.signinfo"
+              --product oryxis-nightly --version "$VERSION" --target "$(basename "$f")" \
+              --public resources/app-signing.pub > "$f.signinfo"
             grep '^signature_b64' "$f.signinfo" | awk '{print $3}' > "$f.sig"
             echo "$VERSION $(grep '^release_b64' "$f.signinfo" | awk '{print $3}')" > "$f.release.sig"
             rm "$f.signinfo"

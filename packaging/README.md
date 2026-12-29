@@ -18,6 +18,23 @@ Oryxis cannot be installed side by side from Arch or Debian packages.
 Without its key or token a job skips the publishing step and the release goes
 through.
 
+## Before the first release: the signing key
+
+Every release file is signed, and an installed app takes no update signed with
+another key. `release.yml` and `nightly.yml` stop at the signing step until
+there is one. Make it once:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\new-signing-key.ps1
+```
+
+It puts the private half on the clipboard for your password manager and stores
+it as the repository secret `CRYPTIMUS_SIGNING_KEY`. Then commit
+`resources/app-signing.pub`, the public half.
+
+Keep the private half. Without it, everyone who installed Cryptimus has to
+reinstall by hand to get another update.
+
 ## Arch (AUR): `cryptimus-bin`
 
 The `aur` job stamps `pkgver` and the `sha256sums` into `aur/PKGBUILD`,
